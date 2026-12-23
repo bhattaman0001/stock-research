@@ -274,11 +274,14 @@ def share_setup(card: dict, capital: float = config.MODEL_CAPITAL, tolerance: st
             v -= min(2, len(flags)) * 0.5 * fund; why.append(f"{len(flags)} warning(s)")
         val = card.get("value") or {}
         if h == "long" and val.get("ok"):                             # fair value counts for long holds only
-            seen, implied = val["inputs"].get("growth_seen"), val.get("implied_growth")
+            from stock_research import valuation
             if val["margin"] >= VALUE_CHEAP:
                 v += 0.5 * fund; why.append(f"below fair value (₹{val['cases']['base']:,.0f})")
-            elif implied is not None and seen is not None and implied - seen > VALUE_STRETCH:
-                v -= 0.5 * fund; why.append(f"price assumes {implied:.0%} growth, has shown {seen:.0%}")
+            elif valuation.is_stretched(val):
+                pb = val.get("method") == "pb"
+                implied = val["implied_roe"] if pb else val["implied_growth"]
+                actual = val["inputs"]["roe"] if pb else val["inputs"]["growth_seen"]
+                v -= 0.5 * fund; why.append(f"price assumes {implied:.0%} {'return on equity' if pb else 'growth'}, has shown {actual:.0%}")
         return v, why
 
     buy_profile = Profile(capital=capital, risk_tolerance=tolerance)
@@ -321,6 +324,7 @@ PLAIN_REASON = [   # (pattern in the rule's reason, good or bad for buying, plai
     (r"^(\d+) warning", -1, "{0} warning sign(s) in the company's numbers"),
     (r"^below fair value \((₹[\d,]+)\)", 1, "its cash flows are worth about {0} a share, well above the price"),
     (r"^price assumes (\d+%) growth, has shown (-?\d+%)", -1, "the price assumes {0} growth a year; the business has grown {1}"),
+    (r"^price assumes (\d+%) return on equity, has shown (-?\d+%)", -1, "the price assumes a {0} return on equity; it earns {1}"),
     (r"^little room to the next ceiling", -1, "not much room to rise before the price usually turns down"),
 ]
 

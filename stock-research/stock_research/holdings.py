@@ -173,10 +173,13 @@ def share_signs(symbol: str, price: float, buy_price: float, card_fn=None) -> li
         v = valuation.fair_value(symbol, price, "stock")
     except Exception:
         v = None
-    if v and v.get("ok") and v["implied_growth"] is not None and v["inputs"]["growth_seen"] is not None \
-            and v["implied_growth"] - v["inputs"]["growth_seen"] > 0.15:
-        out.append({"level": "orange", "sign": f"Price assumes {v['implied_growth']:.0%} growth a year; the business has shown "
-                    f"{v['inputs']['growth_seen']:.0%}", "check": "Stretched: a good time to book part of the gain if it is large."})
+    gap = valuation.stretch(v)
+    if gap and gap[0] > 1.5 * valuation.STRETCHED_GAP[gap[1]]:
+        pb = gap[1] == "roe"
+        implied, actual = (v["implied_roe"], v["inputs"]["roe"]) if pb else (v["implied_growth"], v["inputs"]["growth_seen"])
+        what = "return on equity" if pb else "growth a year"
+        out.append({"level": "orange", "sign": f"Price assumes {implied:.0%} {what}; the business shows {actual:.0%}",
+                    "check": "Stretched: a good time to book part of the gain if it is large."})
     return out
 
 

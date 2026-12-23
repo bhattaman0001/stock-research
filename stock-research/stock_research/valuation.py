@@ -24,7 +24,16 @@ TERMINAL_GROWTH = 0.05
 DISCOUNT = 0.12
 MAX_GROWTH, MIN_GROWTH = 0.20, 0.0
 CASES = {"bear": (0.5, 0.13), "base": (1.0, DISCOUNT), "bull": (1.3, 0.11)}     # growth multiple, discount rate
-LENDER_WORDS = re.compile(r"bank|credit services|capital markets|insurance|asset management|mortgage|financial", re.I)
+LENDER_WORDS = re.compile(r"bank|credit services|capital markets|insurance|asset management|mortgage|financial", re.I)   # any financial firm
+LENDING = re.compile(r"bank|credit|mortgage|insurance|financ|housing|lending|leasing", re.I)      # balance-sheet businesses: valued on P/B
+ASSET_LIGHT = re.compile(r"asset management|capital markets|exchange|financial data|depositor|registrar|broking|amc\b", re.I)
+
+# ---- Lenders (banks, NBFCs, insurers): fair P/B = (ROE - growth) / (cost of equity - growth), the 'justified P/B' (a Gordon growth
+# model on book value). Growth is long-run growth: the business's own profit growth, kept between 4% and 10% and below 60% of its ROE
+# (a lender can only grow as fast as the profit it keeps). Reverse: the ROE today's price assumes = growth + P/B x (cost - growth).
+BANK_COST = 0.13                       # yearly return an investor should want from an Indian lender (a bit above 12% for operating firms)
+BANK_CASES = {"bear": (0.85, 0.14), "base": (1.0, BANK_COST), "bull": (1.10, 0.12)}       # ROE multiple, cost of equity
+MIN_PB = 0.3
 CHEAP, DEAR = 0.20, -0.15          # base value this far above / below the price: a margin of safety / priced above value
 
 
@@ -109,15 +118,93 @@ def _nse_industry(symbol: str) -> str:
         return ""
 
 
+def _nse_name(symbol: str) -> str:
+    from contextlib import closing
+    from stock_research import storage
+    try:
+        with closing(storage.connect()) as conn:
+            row = conn.execute("SELECT name FROM index_members WHERE symbol=? LIMIT 1", (symbol,)).fetchone()
+        return row[0] if row else ""
+    except Exception:
+        return ""
+
+
+def financial_kind(symbol: str, info: dict | None = None) -> str | None:
+    """'lender' (banks, NBFCs, insurers: valued on P/B), 'asset_light' (exchanges, fund houses: little debt, valued on cash flow like
+    any company), or None for a non-financial company. Yahoo's industry first; NSE's own name and industry when Yahoo has none."""
+    info = info if info is not None else fundamentals.load_info(symbol)
+    yahoo = " ".join(x for x in (info.get("sector"), info.get("industry")) if x)
+    words = " ".join(x for x in (yahoo, _nse_industry(symbol), _nse_name(symbol)) if x)
+    if not LENDER_WORDS.search(words):
+        return None
+    if ASSET_LIGHT.search(info.get("industry") or "") or (not info.get("industry") and ASSET_LIGHT.search(_nse_name(symbol))):
+        return "asset_light"
+    if LENDING.search(info.get("industry") or "") or LENDING.search(_nse_name(symbol)):
+        return "lender"
+    return "asset_light" if (fundamentals.load_info(symbol).get("debtToEquity") or 0) < 1 else "lender"
+
+
+def lender_value(symbol: str, price: float) -> dict:
+    """Fair value of a bank, NBFC or insurer from its ROE and book value (see BANK_* above)."""
+    m = {r["metric"]: r["value"] for r in fundamentals.load_metrics(symbol)}
+    info = fundamentals.load_info(symbol)
+    pb = m.get("pb") or info.get("priceToBook")
+    roes = [x for x in (m.get("roe"), info.get("returnOnEquity")) if x is not None]
+    if not pb or not roes:
+        return {"ok": False, "why": "Price to book or return on equity is missing, so a lender's fair value cannot be worked out."}
+    roe = sum(roes) / len(roes)
+    seen = m.get("profit_cagr_all")
+    g = min(max(seen if seen is not None else 0.08, 0.04), 0.10, 0.6 * roe)
+    book = price / pb
+    cases = {name: max(MIN_PB, (roe * mult - g) / (cost - g)) * book for name, (mult, cost) in BANK_CASES.items()}
+    implied_roe = g + pb * (BANK_COST - g)
+    margin = cases["base"] / price - 1
+    verdict = ("below its fair value: a margin of safety" if margin >= CHEAP else
+               "above its fair value: the price asks for a higher return on equity than it earns" if margin <= DEAR else "around its fair value")
+    return {"ok": True, "method": "pb", "cases": cases, "price": price, "margin": margin, "verdict": verdict, "implied_growth": None,
+            "implied_roe": implied_roe, "inputs": {"roe": roe, "growth": g, "growth_seen": seen, "pb": pb, "book": book,
+                                                   "years_of_data": int(m.get("history_years") or 0) + 1}}
+
+
+def stretch(v: dict | None) -> tuple[float, str] | None:
+    """How far the price runs ahead of the business, for either method: (gap, what) where gap is implied minus actual growth (cash-flow
+    method) or implied minus actual ROE (lenders). None when it cannot be said."""
+    if not v or not v.get("ok"):
+        return None
+    if v.get("method") == "pb":
+        return v["implied_roe"] - v["inputs"]["roe"], "roe"
+    seen, implied = v["inputs"].get("growth_seen"), v.get("implied_growth")
+    return (implied - seen, "growth") if implied is not None and seen is not None else None
+
+
+FAIR_GAP = {"growth": 0.05, "roe": 0.03}        # the price may assume this much more than shown and still count as fair
+STRETCHED_GAP = {"growth": 0.10, "roe": 0.05}   # beyond this the price is stretched (a point against long holds)
+
+
+def is_fair(v: dict | None, margin_floor: float = DEAR) -> bool | None:
+    """The scanner's fair-price test: near or above fair value, or the price assumes little more than the business has shown."""
+    if not v or not v.get("ok"):
+        return None
+    st_ = stretch(v)
+    return v["margin"] >= margin_floor or (st_ is not None and st_[0] <= FAIR_GAP[st_[1]])
+
+
+def is_stretched(v: dict | None) -> bool:
+    st_ = stretch(v)
+    return st_ is not None and st_[0] > STRETCHED_GAP[st_[1]]
+
+
 def fair_value(symbol: str, price: float, kind: str = "operating") -> dict | None:
     """{'cases': {bear, base, bull per share}, 'price', 'margin', 'verdict', 'implied_growth', 'inputs', 'notes'}, or None/'ok': False."""
+    fin = financial_kind(symbol) if kind in ("stock", "bank", "operating") else None
     info = fundamentals.load_info(symbol)
-    industry = " ".join(x for x in (info.get("sector"), info.get("industry"), _nse_industry(symbol)) if x)
-    if kind == "stock" and LENDER_WORDS.search(industry):
-        kind = "bank"                                     # NBFCs, insurers, brokers: their 'debt' is the business, so DCF misleads
-    if kind in ("bank", "reit", "etf", "bond_fund", "index"):
-        return {"ok": False, "why": {"bank": "Banks, NBFCs and other financial companies are not valued on free cash flow (their borrowing is their business): use price to book value instead.",
-                                     "reit": "REITs and InvITs are valued on what they pay out: see the yield in the card."}.get(kind, "Not a company: no cash-flow value.")}
+    if re.search(r"insurance", info.get("industry") or "", re.I) or re.search(r"\b(life|insurance|assurance)\b", _nse_name(symbol), re.I):
+        return {"ok": False, "why": "Insurers are valued on embedded value (what the policies already sold will earn), which free data does not "
+                                    "publish; book value and cash flow both understate them, so no fair value is shown."}
+    if kind == "bank" or fin == "lender":                # banks, NBFCs, insurers: their borrowing is their business, so P/B vs ROE
+        return lender_value(symbol, price)
+    if kind in ("reit", "etf", "bond_fund", "index"):
+        return {"ok": False, "why": {"reit": "REITs and InvITs are valued on what they pay out: see the yield in the card."}.get(kind, "Not a company: no cash-flow value.")}
     x = inputs(symbol)
     if not x or not x.get("ok"):
         return x
@@ -143,7 +230,14 @@ def value_lines(v: dict | None, name: str = "") -> list[str]:
     if not v:
         return []
     if not v.get("ok"):
-        return [f"Fair value (cash-flow method): not worked out. {v.get('why', '')}"]
+        return [f"Fair value: not worked out. {v.get('why', '')}"]
+    if v.get("method") == "pb":
+        x, c = v["inputs"], v["cases"]
+        return [f"Fair value per share (lender: price to book value against return on equity, Python): bear ₹{c['bear']:,.0f}, base ₹{c['base']:,.0f}, "
+                f"bull ₹{c['bull']:,.0f}; price ₹{v['price']:,.2f}, so the price is {v['verdict']} (base value {v['margin']:+.0%} from the price).",
+                f"Lender value assumptions: return on equity {x['roe']:.1%}; long-run growth {x['growth']:.1%} a year; 13% cost of equity; book value "
+                f"₹{x['book']:,.0f} a share; fair price to book = (ROE - growth) / (13% - growth).",
+                f"Reverse: today's price to book of {x['pb']:.2f} assumes a return on equity of about {v['implied_roe']:.1%} for years; it earns {x['roe']:.1%}."]
     x, c = v["inputs"], v["cases"]
     seen = f"{x['growth_seen']:.1%} a year in the data" if x["growth_seen"] is not None else "no clear history, 8% assumed"
     out = [f"Fair value per share (discounted cash flow, Python): bear ₹{c['bear']:,.0f}, base ₹{c['base']:,.0f}, bull ₹{c['bull']:,.0f}; "

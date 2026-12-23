@@ -57,10 +57,8 @@ def lynch(m: dict, institutions: float | None, lender: bool) -> list[dict]:
 def buffett(m: dict, value: dict | None, lender: bool) -> list[dict]:
     roe, de, om, omc = m.get("roe"), m.get("debt_equity"), m.get("operating_margin"), m.get("operating_margin_change_2y")
     pg, fcf = m.get("profit_cagr_all"), m.get("fcf_conversion")
-    sensible = None
-    if value and value.get("ok"):
-        seen, implied = value["inputs"].get("growth_seen"), value.get("implied_growth")
-        sensible = value["margin"] >= -0.25 or (implied is not None and seen is not None and implied - seen <= 0.05)
+    from stock_research import valuation
+    sensible = valuation.is_fair(value, margin_floor=-0.25)
     return [
         _rule("Return on equity 15%+", roe, None if roe is None else roe >= 0.15, _pct(roe)),
         _rule("Debt at most half of equity", de, None if lender or de is None else de <= 0.5, "n/a (lender)" if lender else _num(de, 2)),

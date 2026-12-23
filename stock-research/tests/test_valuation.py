@@ -69,3 +69,38 @@ def test_fair_value_moves_the_long_term_call_only(monkeypatch):
     assert with_value["horizons"]["long"]["score"] > base["horizons"]["long"]["score"]
     good, _ = portfolio.plain_reasons(with_value["horizons"]["long"]["why"])
     assert any(g.startswith("its cash flows are worth about ₹999 a share") for g in good)
+
+
+def lender(monkeypatch, pb=1.5, roe=0.15, growth=0.14, industry="Banks - Regional", name="Abc Bank Ltd."):
+    monkeypatch.setattr(fundamentals, "load_metrics", lambda s: [{"metric": "pb", "value": pb}, {"metric": "roe", "value": roe},
+                                                                 {"metric": "profit_cagr_all", "value": growth}, {"metric": "history_years", "value": 3}])
+    monkeypatch.setattr(fundamentals, "load_info", lambda s: {"sector": "Financial Services", "industry": industry, "priceToBook": pb})
+    monkeypatch.setattr(valuation, "_nse_name", lambda s: name)
+
+
+def test_a_bank_is_valued_on_book_value_and_return_on_equity(monkeypatch):
+    lender(monkeypatch, pb=1.5, roe=0.15, growth=0.14)
+    v = valuation.fair_value("BANK", 150.0, "stock")
+    g = min(0.10, 0.6 * 0.15)                                            # long-run growth: capped at 10% and at 60% of ROE
+    assert v["ok"] and v["method"] == "pb" and v["inputs"]["growth"] == pytest.approx(g)
+    assert v["cases"]["base"] == pytest.approx((0.15 - g) / (0.13 - g) * 100.0)          # book value 150 / 1.5 = 100
+    assert v["implied_roe"] == pytest.approx(g + 1.5 * (0.13 - g)) and valuation.is_fair(v)
+    assert v["cases"]["bear"] < v["cases"]["base"] < v["cases"]["bull"]
+    lines = valuation.value_lines(v)
+    assert "price to book value against return on equity" in lines[0] and lines[-1].startswith("Reverse: today's price to book of 1.50")
+
+
+def test_a_bank_priced_for_much_more_than_it_earns_is_stretched(monkeypatch):
+    lender(monkeypatch, pb=4.0, roe=0.12, growth=0.10)
+    v = valuation.fair_value("DEAR", 400.0, "stock")
+    assert v["margin"] < -0.5 and not valuation.is_fair(v) and valuation.is_stretched(v)
+    assert valuation.stretch(v)[1] == "roe"
+
+
+def test_insurers_and_asset_light_financials_take_their_own_routes(monkeypatch):
+    lender(monkeypatch, industry="Insurance - Life", name="Abc Life Insurance Company Ltd.")
+    assert "embedded value" in valuation.fair_value("LIFE", 100.0, "stock")["why"]
+    lender(monkeypatch, industry="Asset Management", name="Abc Asset Management Company Ltd.")
+    assert valuation.financial_kind("AMC") == "asset_light"
+    lender(monkeypatch, industry="Credit Services", name="Abc Finance Ltd.")
+    assert valuation.financial_kind("NBFC") == "lender"

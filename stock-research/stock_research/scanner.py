@@ -2,8 +2,9 @@
 
 The three tests (each one is the same rule the share card uses):
   1. Strong business: health score 60/100 or more, and at most one warning in its numbers (fundamentals.py).
-  2. Fair price: base fair value no more than 15% below the price, or the price assumes at most 5 points more yearly growth than the
-     business has shown (valuation.py). Banks and other lenders are not valued on cash flow: for them this test is skipped.
+  2. Fair price: base fair value no more than 15% below the price, or the price assumes little more than the business has shown: at
+     most 5 points more yearly growth (cash-flow method), or for banks and NBFCs at most 3 points more return on equity (P/B method).
+     Insurers and shares with no usable numbers skip this test (valuation.py).
   3. Rising trend: the price above its 50-day average and that above its 200-day average (technicals.py).
 A share passing all three is a candidate to look at closely, not a buy order. Results are kept for the day.
 
@@ -27,7 +28,7 @@ from stock_research import fundamentals, market_data, news, storage, technicals,
 INDEXES = {"nifty100": "Nifty 100", "nifty200": "Nifty 200", "nifty500": "Nifty 500"}
 LIST_URL = "https://nsearchives.nseindia.com/content/indices/ind_{key}list.csv"
 STRONG_SCORE, MAX_FLAGS = 60, 1
-FAIR_MARGIN, FAIR_STRETCH = -0.15, 0.05
+FAIR_MARGIN = -0.15                    # fair-price test: base value at most this far below the price (valuation.is_fair has the rest)
 STATEMENTS_DAYS = 30
 
 _SCHEMA = """
@@ -84,18 +85,18 @@ def check(m: dict, refresh: bool = True) -> dict:
         score, flags = res["quality"].get("score"), res["red_flags"]
         val = valuation.fair_value(sym, price, "stock")
         strong = score is not None and score >= STRONG_SCORE and len(flags) <= MAX_FLAGS
-        if val and val.get("ok"):
-            seen, implied = val["inputs"]["growth_seen"], val["implied_growth"]
-            fair = val["margin"] >= FAIR_MARGIN or (implied is not None and seen is not None and implied - seen <= FAIR_STRETCH)
-        else:
-            fair = None                                              # not valued on cash flow (lenders, debt-heavy): test skipped
+        fair = valuation.is_fair(val, FAIR_MARGIN)                   # None when no fair value could be worked out: test skipped
+        gap = valuation.stretch(val)
+        pb = bool(val and val.get("method") == "pb")
         rising = snap.get("trend") == "uptrend"
         tests = [strong, fair, rising]
         row.update(price=price, score=score, flags=len(flags), strong=strong, fair=fair, rising=rising,
                    passed=sum(t is True for t in tests), out_of=sum(t is not None for t in tests),
                    fair_value=val["cases"]["base"] if val and val.get("ok") else None,
-                   implied_growth=val.get("implied_growth") if val and val.get("ok") else None,
-                   growth_seen=val["inputs"]["growth_seen"] if val and val.get("ok") else None,
+                   method="P/B vs ROE" if pb else "cash flow" if val and val.get("ok") else None,
+                   implied=(val["implied_roe"] if pb else val.get("implied_growth")) if val and val.get("ok") else None,
+                   actual=(val["inputs"]["roe"] if pb else val["inputs"].get("growth_seen")) if val and val.get("ok") else None,
+                   measure=gap[1] if gap else None,
                    return_1y=float(price / df["close"].iloc[-252] - 1) if len(df) > 252 else None)
     except Exception as exc:
         row["error"] = f"{type(exc).__name__}: {str(exc)[:80]}"

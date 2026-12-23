@@ -678,11 +678,17 @@ def _value_block(card: dict) -> None:
         st.info(val.get("why", "Not worked out."), icon=":material/info:")
         return
     c, x, price = val["cases"], val["inputs"], val["price"]
+    pb = val.get("method") == "pb"
     with st.container(horizontal=True):
         st.metric("Fair value (base case)", _money(c["base"]), f"{val['margin']:+.0%} from the price", delta_color="normal", border=True,
-                  help="What the cash it makes is worth per share today, at a 12% yearly return for you.")
+                  help=("A lender is worth more than its book value only if its return on equity beats the 13% a year an investor wants: "
+                        "fair price to book = (ROE - growth) / (13% - growth)." if pb else
+                        "What the cash it makes is worth per share today, at a 12% yearly return for you."))
         st.metric("Range", f"{_money(c['bear'])} – {_money(c['bull'])}", "bear to bull case", delta_color="off", border=True)
-        if val["implied_growth"] is not None:
+        if pb:
+            st.metric("Return on equity the price assumes", f"{val['implied_roe']:.1%}", f"it earns {x['roe']:.1%}", delta_color="off", border=True,
+                      help=f"Today's price is {x['pb']:.2f} times book value; that is fair only if it keeps earning this much on its equity for years.")
+        elif val["implied_growth"] is not None:
             seen = f"has shown {x['growth_seen']:.1%}" if x["growth_seen"] is not None else "no clear history"
             st.metric("Growth the price assumes", f"{val['implied_growth']:.1%} a year", seen, delta_color="off", border=True,
                       help="Reverse DCF: the steady yearly growth for 10 years (then 5%) that makes today's price fair.")
@@ -697,9 +703,14 @@ def _value_block(card: dict) -> None:
                       yaxis=dict(visible=False, range=[0, 1]))
     st.plotly_chart(fig, width="stretch", key=f"value_{card['symbol']}", config={"displayModeBar": False},
                     alt=f"Fair value range ₹{c['bear']:,.0f} to ₹{c['bull']:,.0f} against the price ₹{price:,.0f}")
-    st.caption(f"Starts from {x['basis']} averaged over 3 years, growth {x['growth']:.1%} a year fading to 5%, 12% discount rate, "
-               f"cash minus debt added. Only {x['years_of_data']} years of statements: a rough guide, best read as 'what must go right "
-               "for this price to make sense'.")
+    if pb:
+        st.caption(f"A bank, NBFC or other lender: valued on book value (₹{x['book']:,.0f} a share) and return on equity ({x['roe']:.1%}), long-run "
+                   f"growth {x['growth']:.1%} a year, 13% cost of equity. A cash-flow value would mislead: its borrowing is its business. "
+                   "Read it as 'what return on equity must it keep earning for this price to make sense'.")
+    else:
+        st.caption(f"Starts from {x['basis']} averaged over 3 years, growth {x['growth']:.1%} a year fading to 5%, 12% discount rate, "
+                   f"cash minus debt added. Only {x['years_of_data']} years of statements: a rough guide, best read as 'what must go right "
+                   "for this price to make sense'.")
 
 
 def _news_and_filings(card: dict, key: int | str) -> None:
@@ -739,13 +750,15 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         summary = " · ".join(f"{checklists.NAMES[k]} {r['passed']}/{r['out_of']}" for k, r in ck.items())
         bars.append((f"What would famous investors say? · {summary}", ":material/school:", lambda: _checklist_block(card)))
     if (val := card.get("value")) is not None:
-        gap = (val["implied_growth"] - val["inputs"]["growth_seen"]) if val.get("ok") and val.get("implied_growth") is not None \
-            and val["inputs"].get("growth_seen") is not None else None
+        from stock_research import valuation
+        pb = val.get("method") == "pb"
         word = ("not worked out" if not val.get("ok") else
-                "price looks low against its cash flows" if val["margin"] >= 0.20 else
+                "price looks low against " + ("its return on equity" if pb else "its cash flows") if val["margin"] >= 0.20 else
                 "around fair value" if val["margin"] > -0.15 else
-                f"price assumes {val['implied_growth']:.0%} growth, close to the {val['inputs']['growth_seen']:.0%} it has shown" if gap is not None and gap <= 0.05 else
-                "price is above its cash-flow value")
+                (f"price assumes {val['implied_roe']:.0%} return on equity, close to the {val['inputs']['roe']:.0%} it earns" if pb else
+                 f"price assumes {val['implied_growth']:.0%} growth, close to the {val['inputs']['growth_seen']:.0%} it has shown")
+                if valuation.is_fair(val) else
+                ("price asks for more return on equity than it earns" if pb else "price is above its cash-flow value"))
         bars.append((f"Is the price fair? · {word}" + (f" (base ₹{val['cases']['base']:,.0f})" if val.get("ok") else ""), ":material/balance:",
                      lambda: _value_block(card)))
     docs = card.get("official") or []
@@ -2042,16 +2055,19 @@ def _scanner_dialog() -> None:
     rows = ok if show_all else [r for r in ok if r["passed"] == r["out_of"]]
     st.caption(f"{scanner.INDEXES[key]} · {len(ok)} checked on {res['as_of']}" + (f", {res['failed']} could not be read" if res["failed"] else "")
                + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test. Strong business: health 60/100+, at most one warning. "
-               "Fair price: within 15% of fair value, or the price assumes at most 5 points more growth than shown (skipped for lenders). "
+               "Fair price: within 15% of fair value, or the price assumes little more than the business shows (growth for companies, return on "
+               "equity for banks and NBFCs; skipped for insurers). "
                "Rising: above its 50- and 200-day averages.")
     mark = {True: "✅", False: "—", None: "n/a"}
     st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Industry": r["industry"], "Passed": f"{r['passed']}/{r['out_of']}",
                                 "Strong": mark[r["strong"]], "Fair price": mark[r["fair"]], "Rising": mark[r["rising"]], "Health": r["score"],
-                                "Price": r["price"], "Fair value": r["fair_value"], "Price assumes": r["implied_growth"], "Has grown": r["growth_seen"],
+                                "Price": r["price"], "Fair value": r["fair_value"], "Valued on": r.get("method"),
+                                "Price assumes": r.get("implied"), "Business shows": r.get("actual"),
+                                "Of": {"roe": "return on equity", "growth": "growth a year"}.get(r.get("measure"), ""),
                                 "1 year": r["return_1y"]} for r in rows]),
                  hide_index=True, width="stretch", height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Fair value": st.column_config.NumberColumn(format="₹%.0f"),
-                                **{k: st.column_config.NumberColumn(format="percent") for k in ("Price assumes", "Has grown", "1 year")},
+                                **{k: st.column_config.NumberColumn(format="percent") for k in ("Price assumes", "Business shows", "1 year")},
                                 "Health": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
     if rows:
         c = st.columns([2, 1], vertical_alignment="bottom")
