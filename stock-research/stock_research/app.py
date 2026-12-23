@@ -153,8 +153,25 @@ def market_status() -> None:
         st.html(tint)
     word = {"open": ":green[Market open]", "pre-open": ":orange[Pre-open]"}.get(m["state"], ":blue[Market closed]")
     nxt = market_data.upcoming_holidays(m["now"].date(), limit=1)
-    st.caption(f"**{m['now']:%H:%M} IST** · {word}" + (f" · next holiday {nxt[0][0][:10]} ({nxt[0][1]})" if nxt else ""),
-               help=m["text"] + " Trading hours: 09:15 to 15:30, Monday to Friday.")
+    md = _mood(str(m["now"].date()))
+    mood = (f" · mood :{MOOD_COLOUR[md['mood']]}[{md['mood']}]" if md else "")
+    st.caption(f"**{m['now']:%H:%M} IST** · {word}{mood}" + (f" · next holiday {nxt[0][0][:10]} ({nxt[0][1]})" if nxt else ""),
+               help=m["text"] + " Trading hours: 09:15 to 15:30, Monday to Friday."
+                    + (f" Market mood: {md['mood']} ({md['points']} points: trend, {md['falls']} days of 1%+ falls in 25 sessions, "
+                       f"India VIX {md['vix']:.1f}). It sets how fast a plan's equity part goes in." if md else ""))
+
+
+MOOD_COLOUR = {"calm": "green", "nervous": "orange", "fearful": "red"}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _mood(today: str) -> dict | None:
+    """The market mood (market_mood.py), worked out at most once an hour."""
+    from stock_research import market_mood
+    try:
+        return market_mood.mood()
+    except Exception:
+        return None
 
 
 # ---------------------------------------------------------------- small building blocks
@@ -634,6 +651,26 @@ def _volume_block(card: dict, flow: dict, key: int | str) -> None:
                + (f" · the last 5 days were {abs(busier):.0%} {'busier' if busier > 0 else 'quieter'} than before" if busier is not None else ""))
 
 
+CHECK_ABOUT = {"graham": "Benjamin Graham: buy cheap, safe businesses with a margin of safety. Strict: few large Indian shares pass all of it.",
+               "lynch": "Peter Lynch: growth at a fair price, from companies not yet crowded by big investors.",
+               "buffett": "Warren Buffett: a wonderful business (high returns, little debt, cash-rich) at a sensible price."}
+
+
+def _checklist_block(card: dict) -> None:
+    """Graham, Lynch and Buffett's rules, side by side: what passes, what fails, and the number behind each."""
+    from stock_research import checklists
+    cols = st.columns(3, gap="small")
+    for col, (k, r) in zip(cols, card["checklists"].items()):
+        with col, st.container(border=True):
+            colour = "green" if r["out_of"] and r["passed"] / r["out_of"] >= 0.75 else "orange" if r["passed"] / max(r["out_of"], 1) >= 0.5 else "red"
+            st.markdown(f"#### {checklists.NAMES[k]} :{colour}[{r['passed']}/{r['out_of']}]")
+            st.caption(CHECK_ABOUT[k])
+            st.markdown("  \n".join(f"{':green[✓]' if x['pass'] else ':red[✗]' if x['pass'] is False else ':gray[–]'} {x['rule']} "
+                                    f":gray[({x['shown']})]" for x in r["rules"]))
+    st.caption("Each rule is fixed Python on the stored numbers; – means the number is missing or does not apply (debt and margin "
+               "rules for banks and lenders). A second opinion next to the health score, not a verdict.")
+
+
 def _value_block(card: dict) -> None:
     """Fair value from the cash the business makes (valuation.py): the three cases against today's price, and what the price assumes."""
     val = card["value"]
@@ -697,6 +734,10 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         qs = (card.get("quality") or {}).get("score")
         bars.append(("Is it a good business?" + (f" · {'Strong' if qs >= 65 else 'Average' if qs >= 45 else 'Weak'}, {qs:.0f}/100" if qs is not None else ""),
                      ":material/domain:", lambda: _health_block(card, key)))
+    if (ck := card.get("checklists")):
+        from stock_research import checklists
+        summary = " · ".join(f"{checklists.NAMES[k]} {r['passed']}/{r['out_of']}" for k, r in ck.items())
+        bars.append((f"What would famous investors say? · {summary}", ":material/school:", lambda: _checklist_block(card)))
     if (val := card.get("value")) is not None:
         gap = (val["implied_growth"] - val["inputs"]["growth_seen"]) if val.get("ok") and val.get("implied_growth") is not None \
             and val["inputs"].get("growth_seen") is not None else None
@@ -1494,7 +1535,17 @@ def _three_plans_block(t: dict) -> None:
                       xaxis_title="Years", yaxis_title="Value after tax (₹)", yaxis=dict(tickformat=",.0f"))
     st.plotly_chart(fig, width="stretch", key=f"plans_chart_{t['id']}", config={"displayModeBar": False},
                     alt="Typical value of each plan year by year, with a shaded band from the bad case to the good case")
-    st.caption("Lines: typical case. Shaded: bad to good case. Put the equity part in through monthly instalments over 6-12 months. "
+    if md := t["plans"].get("mood"):
+        rec = md["record"]
+        with st.container(border=True):
+            st.markdown(f"**:material/thermostat: Market right now: :{MOOD_COLOUR[md['mood']]}[{md['mood']}]** · put **{md['now_share']:.0%}** of "
+                        f"the equity part in now and the rest in equal monthly parts over **{md['months']} months**.")
+            st.caption(f"Nifty {md['nifty']:,.0f} ({md['from_high']:+.1%} from its 1-year high), {md['trend']}; {md['falls']} days of 1%+ falls in the "
+                       f"last 25 sessions; India VIX {md['vix']:.1f}. Since {md['since'][:4]}, Nifty was higher 3 months later "
+                       + ", ".join(f"{rec[k]['up_share']:.0%} of the time after {k}" for k in ("calm", "nervous", "fearful") if rec[k]["days"] >= 20)
+                       + " readings: fear has been a better time to buy than calm.")
+    st.caption("Lines: typical case. Shaded: bad to good case. " + ("Put the equity part in at the pace in the box above. " if t["plans"].get("mood") else
+               "Put the equity part in through monthly instalments over 6-12 months. ") +
                "Ranges replay up to 10 years of real fund history (a young fund's earlier months use its category's average); a crash worse "
                "than any in that history is not in them.")
 

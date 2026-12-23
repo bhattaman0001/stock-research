@@ -69,3 +69,10 @@ def no_fund_ranking(monkeypatch):
     def offline(*a, **k):
         raise ConnectionError("tests do not download fund histories")
     monkeypatch.setattr(fund_rank, "_navall_text", offline)          # so the planner's three-plan view falls back to the single plan
+
+
+@pytest.fixture(autouse=True)
+def no_market_mood(monkeypatch):
+    """The market mood downloads Nifty and India VIX: tests get no mood unless they set one up."""
+    from stock_research import market_mood
+    monkeypatch.setattr(market_mood, "mood", lambda *a, **k: None)

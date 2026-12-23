@@ -464,6 +464,12 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         except Exception as exc:
             card["value"] = None
             steps.append({"step": "fair value", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
+        from stock_research import checklists           # Graham, Lynch and Buffett's rules on the same numbers
+        try:
+            card["checklists"] = checklists.run(symbol, kind, card.get("value"))
+        except Exception as exc:
+            card["checklists"] = None
+            steps.append({"step": "investor checklists", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     if kind in ("stock", "bank", "reit"):               # official filings from NSE (once a day), read and indexed for questions
         t0 = time.time()
         try:
@@ -514,6 +520,9 @@ def card_lines(card: dict) -> list[str]:
     if card.get("value"):
         from stock_research import valuation
         out = valuation.value_lines(card["value"]) + out
+    if card.get("checklists"):
+        from stock_research import checklists
+        out = out + checklists.checklist_lines(card["checklists"])
     try:                                                  # if you hold this share, the answer can speak to your own lots and their tax
         from stock_research import holdings
         if any(l["kind"] == "share" and l["ident"] == card["symbol"] for l in holdings.lots()):

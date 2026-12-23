@@ -60,6 +60,11 @@ and how much waiting saves, which gains to book tax-free before 31 March, and wa
 business, stretched price, fund in the bottom half of its category). Find shares scans a Nifty index and opens any result as a card.
 `python -m stock_research.scanner nifty100` and `python -m stock_research.tune` run from the terminal.
 
+**Market mood** (top line and the plan screen): replayed on 2017-2026, Nifty was higher 3 months later 59% of the time after calm
+readings, 68% after nervous and 81% after fearful ones, so the pace leans in when others are afraid (fearful: 60% now, the rest over
+3 months; calm: 30% now, the rest over 6 months). **What would famous investors say?** on each share card: Graham, Lynch and Buffett's
+checklists as fixed rules, with the number behind each.
+
 ## Official sources and retrieval (RAG)
 | Source | What | How often |
 |---|---|---|
@@ -96,6 +101,8 @@ pytest
 | `holdings.py` | Your lots: value, exact tax if sold today, days (and rupees) to long-term, tax-free gain booking, warning signs to exit |
 | `scanner.py` | Nifty 100/200/500 checked for a strong business, a fair price and a rising trend; kept for the day |
 | `tune.py` | Tests other values of the decision rules on past prices; a change is kept only if it also wins on shares it was not tuned on |
+| `market_mood.py` | Nifty trend, days of 1%+ falls and India VIX → calm / nervous / fearful, and how fast a plan's equity part goes in |
+| `checklists.py` | Graham, Lynch and Buffett's rules on the stored numbers: pass, fail or n/a per rule |
 | `ledger.py` | Every share decision and plan written down and checked when due; the price rules backtested on each share's last 5 years |
 | `portfolio.py` | Position sizing; the decision panel (1 month, 3 months, 1 year+; quantities) |
 | `research.py` | The share card (prices, health, news, two paths, holding history, decision panel, official filings) and views of the stored data |

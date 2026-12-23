@@ -293,7 +293,7 @@ def plan_mixes(p: Profile) -> dict[str, float]:
     return {"safe": round(balanced / 2, 2), "balanced": balanced, "growth": round(min(cap, balanced * 1.5 + 0.10), 2)}
 
 
-def three_plans(p: Profile, top_fn=None, nav_fn=None, paths: int | None = None) -> dict:
+def three_plans(p: Profile, top_fn=None, nav_fn=None, paths: int | None = None, mood_fn=None) -> dict:
     """{'plans': [{'style', 'label', 'equity_share', 'parts', 'funds', 'sim'}...], 'subject'}: three versions of the plan, each with
     the funds it would use and its simulated range."""
     from stock_research import fund_rank, simulate
@@ -318,7 +318,15 @@ def three_plans(p: Profile, top_fn=None, nav_fn=None, paths: int | None = None) 
             weights = {f["name"]: f["weight"] for f in funds}
         sim = simulate.run(fixed, equity, returns, weights, p.years, **({"paths": paths} if paths else {}))
         plans.append({"style": style, "label": label, "equity_share": share, "equity": equity, "parts": fixed, "funds": funds, "sim": sim})
-    return {"plans": plans, "subject": _plans_subject(p, plans)}
+    from stock_research import market_mood
+    try:
+        mood = (mood_fn or market_mood.mood)()
+    except Exception:
+        mood = None
+    subject = _plans_subject(p, plans)
+    if mood:                                          # how fast the equity part should go in, given the market today
+        subject["notes"] = subject["notes"][:-1] + market_mood.mood_lines(mood)
+    return {"plans": plans, "subject": subject, "mood": mood}
 
 
 def _plans_subject(p: Profile, plans: list[dict]) -> dict:
