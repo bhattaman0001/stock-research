@@ -116,6 +116,14 @@ def history(code: int, get=None, force: bool = False) -> pd.Series:
     return pd.Series([v for _, v in rows], index=pd.to_datetime([d for d, _ in rows]), name=code, dtype=float)
 
 
+def meta(code: int) -> dict:
+    """{'name', 'house', 'category'} as mfapi.in gave them (downloads the history first if it is not stored)."""
+    history(code)
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT name, house, category FROM fund_meta WHERE code=?", (code,)).fetchone()
+    return {"name": row[0], "house": row[1], "category": row[2]} if row else {}
+
+
 def monthly(nav: pd.Series) -> pd.Series:
     """Month-end NAVs (the last published NAV of each month)."""
     return nav.resample("ME").last().dropna()

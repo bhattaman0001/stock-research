@@ -276,8 +276,8 @@ def test_a_fixed_deposit_is_worked_out_after_tax_and_inflation(app, monkeypatch)
     slab.set_value(10)
     app.get("form_submit_button")[0].click().run()
     assert not app.exception and [m.label for m in app.metric][-4:] == ["You get at maturity", "After tax", "Yearly growth after tax", "After inflation"]
-    assert app.metric[-4].value == "₹107,186"                                       # ₹1 lakh at 7% added quarterly for a year
-    assert app.metric[-3].value == "₹106,467"                                       # 10% slab: tax ₹718.59 on ₹7,185.90 interest
+    assert app.metric[-4].value == "₹1,07,186"                                       # ₹1 lakh at 7% added quarterly for a year
+    assert app.metric[-3].value == "₹1,06,467"                                       # 10% slab: tax ₹718.59 on ₹7,185.90 interest
 
 
 def test_something_else_is_handed_to_the_question_section(app, monkeypatch):
@@ -313,7 +313,7 @@ def test_post_office_monthly_income_scheme_is_found_and_pays_monthly(app, monkey
     app.number_input[0].set_value(100000.0)
     app.get("form_submit_button")[0].click().run()
     assert not app.exception and [m.label for m in app.metric] == ["You put in", "Paid to you every month", "Tax on the interest", "Back to you at the end"]
-    assert app.metric[1].value == "₹617" and app.metric[3].value == "₹100,000"           # 7.4% of ₹1 lakh / 12; the deposit comes back
+    assert app.metric[1].value == "₹617" and app.metric[3].value == "₹1,00,000"           # 7.4% of ₹1 lakh / 12; the deposit comes back
     seen = {}
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter(["ok"]))
     app.chat_input(key="chat_input").set_value("Is it good for income?").run()

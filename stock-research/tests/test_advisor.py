@@ -100,7 +100,7 @@ def test_a_plan_message_fills_the_form_and_works_out_the_split(screen, monkeypat
     assert parts[0] == "Public Provident Fund (PPF)" and parts[-1].startswith("Equity index fund")
     screen.selectbox(key="plan_risk_0").set_value("low")
     screen.get("form_submit_button")[0].click().run()
-    assert screen.dataframe[0].value["Amount"].iloc[-1] == "₹100,000"                        # low risk: 10% in equity
+    assert screen.dataframe[0].value["Amount"].iloc[-1] == "₹1,00,000"                        # low risk: 10% in equity
 
 
 def test_the_self_check_rewrites_a_bad_draft_once_and_keeps_the_better_one(screen, monkeypatch):

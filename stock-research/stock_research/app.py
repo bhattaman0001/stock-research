@@ -178,8 +178,9 @@ def dur(seconds: float) -> str:
 
 
 def _amt(v: float) -> str:
-    """An amount of money invested, kept or lost: whole rupees (₹50,000), unlike a share price (₹12.99)."""
-    return f"₹{v:,.0f}"
+    """An amount of money invested, kept or lost, in whole rupees with Indian digit grouping: ₹50,000 · ₹15,91,766 · ₹1,20,00,000
+    (unlike a share price, ₹12.99)."""
+    return portfolio.indian(v)
 
 
 def _money(v: float) -> str:
@@ -633,6 +634,37 @@ def _volume_block(card: dict, flow: dict, key: int | str) -> None:
                + (f" · the last 5 days were {abs(busier):.0%} {'busier' if busier > 0 else 'quieter'} than before" if busier is not None else ""))
 
 
+def _value_block(card: dict) -> None:
+    """Fair value from the cash the business makes (valuation.py): the three cases against today's price, and what the price assumes."""
+    val = card["value"]
+    if not val.get("ok"):
+        st.info(val.get("why", "Not worked out."), icon=":material/info:")
+        return
+    c, x, price = val["cases"], val["inputs"], val["price"]
+    with st.container(horizontal=True):
+        st.metric("Fair value (base case)", _money(c["base"]), f"{val['margin']:+.0%} from the price", delta_color="normal", border=True,
+                  help="What the cash it makes is worth per share today, at a 12% yearly return for you.")
+        st.metric("Range", f"{_money(c['bear'])} – {_money(c['bull'])}", "bear to bull case", delta_color="off", border=True)
+        if val["implied_growth"] is not None:
+            seen = f"has shown {x['growth_seen']:.1%}" if x["growth_seen"] is not None else "no clear history"
+            st.metric("Growth the price assumes", f"{val['implied_growth']:.1%} a year", seen, delta_color="off", border=True,
+                      help="Reverse DCF: the steady yearly growth for 10 years (then 5%) that makes today's price fair.")
+    fig = go.Figure()
+    top = max(c["bull"], price) * 1.1
+    fig.add_shape(type="rect", x0=c["bear"], x1=c["bull"], y0=0.3, y1=0.7, fillcolor="#0F766E", opacity=0.18, line_width=0)
+    for name, v_, col in (("Bear", c["bear"], "#DC2626"), ("Base", c["base"], "#0F766E"), ("Bull", c["bull"], "#16A34A")):
+        fig.add_trace(go.Scatter(x=[v_], y=[0.5], mode="markers+text", marker=dict(size=14, color=col), text=[f"{name} ₹{v_:,.0f}"],
+                                 textposition="top center", hoverinfo="skip", showlegend=False))
+    fig.add_vline(x=price, line=dict(color="#7C3AED", width=2.5), annotation_text=f"Price ₹{price:,.0f}", annotation_position="bottom")
+    fig.update_layout(height=150, margin=dict(t=30, b=30, l=10, r=10), dragmode=False, xaxis=dict(range=[0, top], tickprefix="₹"),
+                      yaxis=dict(visible=False, range=[0, 1]))
+    st.plotly_chart(fig, width="stretch", key=f"value_{card['symbol']}", config={"displayModeBar": False},
+                    alt=f"Fair value range ₹{c['bear']:,.0f} to ₹{c['bull']:,.0f} against the price ₹{price:,.0f}")
+    st.caption(f"Starts from {x['basis']} averaged over 3 years, growth {x['growth']:.1%} a year fading to 5%, 12% discount rate, "
+               f"cash minus debt added. Only {x['years_of_data']} years of statements: a rough guide, best read as 'what must go right "
+               "for this price to make sense'.")
+
+
 def _news_and_filings(card: dict, key: int | str) -> None:
     """Headlines and official filings side by side (one above the other on a phone)."""
     news_col, files_col = st.columns(2, gap="large") if card.get("official") else (st.container(), None)
@@ -665,6 +697,16 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         qs = (card.get("quality") or {}).get("score")
         bars.append(("Is it a good business?" + (f" · {'Strong' if qs >= 65 else 'Average' if qs >= 45 else 'Weak'}, {qs:.0f}/100" if qs is not None else ""),
                      ":material/domain:", lambda: _health_block(card, key)))
+    if (val := card.get("value")) is not None:
+        gap = (val["implied_growth"] - val["inputs"]["growth_seen"]) if val.get("ok") and val.get("implied_growth") is not None \
+            and val["inputs"].get("growth_seen") is not None else None
+        word = ("not worked out" if not val.get("ok") else
+                "price looks low against its cash flows" if val["margin"] >= 0.20 else
+                "around fair value" if val["margin"] > -0.15 else
+                f"price assumes {val['implied_growth']:.0%} growth, close to the {val['inputs']['growth_seen']:.0%} it has shown" if gap is not None and gap <= 0.05 else
+                "price is above its cash-flow value")
+        bars.append((f"Is the price fair? · {word}" + (f" (base ₹{val['cases']['base']:,.0f})" if val.get("ok") else ""), ":material/balance:",
+                     lambda: _value_block(card)))
     docs = card.get("official") or []
     bars.append((f"News and filings · {_news_mood(card)[0]}" + (f" · {len(docs)} official filing{'s' if len(docs) != 1 else ''}" if docs else ""),
                  ":material/newspaper:", lambda: _news_and_filings(card, key)))
@@ -1364,6 +1406,12 @@ def _plan_view(t: dict, model: str) -> None:
         st.warning("The three plans with ranges could not be worked out (" + t["plans_error"] + "). The single rule-based plan is below.",
                    icon=":material/cloud_off:")
     parts = t["result"]["parts"]
+    if t.get("plans"):                               # name the Balanced plan's real funds instead of a generic "equity index fund"
+        bal = next(pl for pl in t["plans"]["plans"] if pl["style"] == "balanced")
+        if bal["funds"]:
+            parts = [p for p in parts if p["rate"] is not None] + [
+                {"part": f"{f['name']} (#{f['rank']} in {f['category']})", "amount": f["amount"], "rate": None, "periodic": None,
+                 "every": None, "at_end": None, "after_tax_interest": None} for f in bal["funds"]]
     fixed = [p for p in parts if p["rate"] is not None]
     total = sum(p["amount"] for p in parts)
     _section("③" if t.get("plans") else "②", "Where the money goes" + (" · the Balanced plan in detail" if t.get("plans") else ""), f"{_amt(total)} split by fixed rules: "
@@ -1828,6 +1876,140 @@ def _track_record() -> None:
             st.caption("Nothing has fallen due yet: the first 1-month calls are checked 30 days after they were made.")
 
 
+SLABS = [0, 5, 10, 15, 20, 25, 30]
+
+
+@st.dialog("My holdings", width="large")
+def _holdings_dialog() -> None:
+    """What you own: value, exact tax if sold today, when waiting saves tax, tax-free gain booking, and warning signs per holding."""
+    from datetime import date
+    from stock_research import holdings
+    with st.expander("Add a purchase", icon=":material/add_circle:", expanded=not holdings.lots()):
+        kind = st.segmented_control("What", ["Share", "Mutual fund"], default="Share", key="h_kind")
+        if kind == "Mutual fund":
+            q = st.text_input("Fund name", key="h_fund_q", placeholder="e.g. Parag Parikh Flexi Cap")
+            found = products.search_funds(q) if len(q.strip()) >= 3 else []
+            pick = st.selectbox("Which one", found, format_func=lambda f: f["name"], key="h_fund_pick") if found else None
+        else:
+            sym = st.text_input("NSE symbol", key="h_sym", placeholder="e.g. ITC").strip().upper()
+        with st.form("h_add", border=False):
+            c = st.columns(3)
+            qty = c[0].number_input("Units" if kind == "Mutual fund" else "Shares", min_value=0.0, step=1.0, key="h_qty")
+            price = c[1].number_input("Buy price / NAV (₹)", min_value=0.0, step=1.0, format="%.2f", key="h_price")
+            when = c[2].date_input("Bought on", value=date.today(), max_value=date.today(), key="h_date")
+            if st.form_submit_button("Add", icon=":material/add:", type="primary"):
+                try:
+                    if kind == "Mutual fund":
+                        if not pick:
+                            raise ValueError("Search and pick the fund first.")
+                        from stock_research import fund_rank
+                        m = fund_rank.meta(pick["code"])
+                        holdings.add("fund", str(pick["code"]), pick["name"], qty, price, when, m.get("category", ""))
+                    else:
+                        if not sym:
+                            raise ValueError("Type the NSE symbol.")
+                        market_data.update_prices(sym)
+                        if market_data.load_prices(sym).empty:
+                            raise ValueError(f"No prices found for {sym} on NSE.")
+                        holdings.add("share", sym, sym, qty, price, when)
+                    st.rerun(scope="fragment")
+                except Exception as exc:
+                    st.error(str(exc))
+    if not holdings.lots():
+        st.caption("Nothing added yet. Each purchase is one line (a 'lot'), because each has its own date and price for tax.")
+        return
+    c = st.columns(2)
+    slab = c[0].selectbox("Your income-tax slab (%)", SLABS, index=SLABS.index(30), key="h_slab", help="For debt funds, taxed at your slab.")
+    booked = c[1].number_input("Long-term gains already booked since 1 April (₹)", min_value=0.0, step=10000.0, key="h_booked",
+                               help="Uses up part of the ₹1.25 lakh a year that is tax-free.")
+    with st.spinner("Checking prices, tax and warning signs…"):
+        rv = holdings.review(slab=slab, booked_long=booked)
+    t = rv["total"]
+    with st.container(horizontal=True):
+        st.metric("Worth today", _amt(t["value"]), f"{_amt(t['gain'])} ({t['gain'] / t['cost']:+.1%})" if t["cost"] else None, border=True)
+        st.metric("Tax if you sold everything today", _amt(max(t["tax_if_sold"], 0)), "after the yearly exemption", delta_color="off", border=True)
+        st.metric("Tax-free gain left this year", _amt(rv["harvest"]["exempt_left"]), f"{rv['harvest']['days_left']} days to 31 March",
+                  delta_color="off", border=True)
+    rows = []
+    for r in rv["rows"]:
+        lot, tx = r["lot"], r["tax"]
+        rows.append({"Holding": lot["name"], "Qty": lot["qty"], "Bought": lot["buy_date"], "Buy": lot["buy_price"], "Now": r["price"],
+                     "Gain": tx["gain"] if tx else None, "Term": {"long": "Long", "short": "Short", "slab": "Slab"}.get(tx["term"]) if tx else "no price",
+                     "Tax if sold now": tx["tax"] if tx else None,
+                     "Long-term in": f"{tx['days_to_long']} days" if tx and tx.get("days_to_long") else "",
+                     "Signs": len(r["signs"])})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+                 column_config={"Buy": st.column_config.NumberColumn(format="₹%.2f"), "Now": st.column_config.NumberColumn(format="₹%.2f"),
+                                "Gain": st.column_config.NumberColumn(format="₹%.0f"), "Tax if sold now": st.column_config.NumberColumn(format="₹%.0f"),
+                                "Signs": st.column_config.NumberColumn(help="Warning signs: see below")})
+    if rv["waits"]:
+        st.markdown("**:material/hourglass_top: Wait before selling these**")
+        for r in rv["waits"]:
+            tx = r["tax"]
+            st.markdown(f"- **{r['lot']['name']}** ({r['lot']['qty']:g}, bought {r['lot']['buy_date']}): long-term from **{tx['long_from']}**, "
+                        f"in {tx['days_to_long']} days. Waiting cuts the tax from 20% to 12.5% and saves about **{_amt(tx['saving_if_wait'])}**.")
+    h = rv["harvest"]
+    if h["picks"]:
+        st.markdown(f"**:material/savings: Book tax-free gains before {h['deadline']}**")
+        st.markdown("\n".join(f"- Sell and buy back **{p['units']:g}** of {p['lot']['name']}: books {_amt(p['gain'])} of gain tax-free" for p in h["picks"]))
+        st.caption(f"That uses {_amt(h['booked_tax_free'])} of the yearly exemption and raises your buy price, so a later sale pays about "
+                   f"{_amt(h['future_tax_saved'])} less tax. Buy back the same day; shares sold and bought back count as a new purchase date.")
+    if h["losses"]:
+        st.caption(":material/trending_down: In a loss now: " + ", ".join(f"{x['lot']['name']} ({_amt(x['loss'])}, {x['term']}-term)" for x in h["losses"])
+                   + ". Booking a loss this year cuts this year's taxable gains (short-term losses count against both kinds).")
+    signs = [(r["lot"], s) for r in rv["rows"] for s in r["signs"]]
+    st.markdown(f"**:material/warning: Warning signs** · {len(signs) or 'none'}")
+    for lot, s in signs:
+        st.markdown(f"- :{s['level']}[**{lot['name']}: {s['sign']}**]  \n  {s['check']}")
+    with st.expander("Remove a purchase", icon=":material/delete:"):
+        for r in rv["rows"]:
+            lot = r["lot"]
+            if st.button(f"Remove {lot['qty']:g} of {lot['name']} ({lot['buy_date']})", key=f"h_del_{lot['id']}", type="tertiary"):
+                holdings.remove(lot["id"])
+                st.rerun(scope="fragment")
+
+
+@st.dialog("Find shares", width="large")
+def _scanner_dialog() -> None:
+    """Every share in a Nifty index checked for a strong business, a fair price and a rising trend; open any of them as a full card."""
+    from stock_research import scanner
+    c = st.columns([2, 1], vertical_alignment="bottom")
+    key = c[0].segmented_control("Index", list(scanner.INDEXES), default="nifty100", format_func=scanner.INDEXES.get, key="scan_idx") or "nifty100"
+    fresh = c[1].button("Scan again", icon=":material/refresh:", key="scan_force", help="Results are kept for the day; this checks again now.")
+    bar = st.progress(0.0, text="Starting…")
+    def step(n, total, sym):
+        bar.progress(n / total, text=f"Checking {sym} ({n} of {total}). The first scan of an index downloads its prices and statements.")
+    try:
+        res = scanner.scan(key, progress=step, force=fresh)
+    except Exception as exc:
+        bar.empty()
+        st.error(f"Could not get the {scanner.INDEXES[key]} list from NSE: {exc}")
+        return
+    bar.empty()
+    ok = [r for r in res["rows"] if not r["error"]]
+    show_all = st.toggle("Show every share, not only those passing all tests", key="scan_all")
+    rows = ok if show_all else [r for r in ok if r["passed"] == r["out_of"]]
+    st.caption(f"{scanner.INDEXES[key]} · {len(ok)} checked on {res['as_of']}" + (f", {res['failed']} could not be read" if res["failed"] else "")
+               + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test. Strong business: health 60/100+, at most one warning. "
+               "Fair price: within 15% of fair value, or the price assumes at most 5 points more growth than shown (skipped for lenders). "
+               "Rising: above its 50- and 200-day averages.")
+    mark = {True: "✅", False: "—", None: "n/a"}
+    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Industry": r["industry"], "Passed": f"{r['passed']}/{r['out_of']}",
+                                "Strong": mark[r["strong"]], "Fair price": mark[r["fair"]], "Rising": mark[r["rising"]], "Health": r["score"],
+                                "Price": r["price"], "Fair value": r["fair_value"], "Price assumes": r["implied_growth"], "Has grown": r["growth_seen"],
+                                "1 year": r["return_1y"]} for r in rows]),
+                 hide_index=True, width="stretch", height=380,
+                 column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Fair value": st.column_config.NumberColumn(format="₹%.0f"),
+                                **{k: st.column_config.NumberColumn(format="percent") for k in ("Price assumes", "Has grown", "1 year")},
+                                "Health": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
+    if rows:
+        c = st.columns([2, 1], vertical_alignment="bottom")
+        pick = c[0].selectbox("Open one as a full card", [r["symbol"] for r in rows], key="scan_pick")
+        if c[1].button("Open", icon=":material/open_in_new:", type="primary", key="scan_open"):
+            st.session_state["pending_question"] = pick
+            st.rerun()
+
+
 def _history_sidebar(rows: list[dict]) -> None:
     """Saved queries as a short list in the sidebar; clicking one opens it in its own tab next to the current chat."""
     icon = {"lookup": ":material/search:", "analysis": ":material/calculate:", "ask": ":material/forum:"}
@@ -1837,6 +2019,12 @@ def _history_sidebar(rows: list[dict]) -> None:
         if rows and st.session_state.get("role") != "guest" and head[1].button("Clear", icon=":material/delete_sweep:", key="clear_history",
                                                                               help="Delete every saved query and answer"):
             _confirm_clear()
+        if st.session_state.get("role") != "guest":          # your own money: not shown to a guest of the public copy
+            c = st.columns(2)
+            if c[0].button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
+                _holdings_dialog()
+            if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch"):
+                _scanner_dialog()
         _track_record()
         if not rows:
             st.caption("Nothing saved yet.")

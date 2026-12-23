@@ -26,7 +26,7 @@ def test_a_healthy_uptrend_at_support_is_a_buy_with_a_sized_quantity():
 
 
 def test_an_overheated_downtrend_under_resistance_says_avoid_and_sells_half_of_a_holding():
-    s = portfolio.share_setup(card(trend="downtrend", rsi=78, price=110.5, sup=90.0, res=111.5, score=40, flags=("a", "b"), bias="bearish"),
+    s = portfolio.share_setup(card(trend="downtrend", rsi=85, price=110.5, sup=90.0, res=111.5, score=40, flags=("a", "b"), bias="bearish"),
                               capital=500000, held=100, df=prices())
     short = s["horizons"]["short"]
     assert short["level"] == -2 and short["decision"] == "Don't buy now" and short["qty"] == 0 and short["planned_qty"] >= 0

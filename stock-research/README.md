@@ -51,6 +51,15 @@ put in, and the year from which even the bad case is above it.
 against any day; the sidebar's Track record shows how often the app's own calls turned out right once they fell due.
 `python -m stock_research.fund_rank "Mid Cap"` prints a category's ranking.
 
+**Is the price fair?** (`valuation`): each share card shows a bear, base and bull value per share from its free cash flow (10 years of
+growth fading to 5%, 12% discount rate) and the growth today's price assumes. With 4-5 years of statements it is a rough guide; the
+reverse DCF ("the price assumes 12% growth a year; it has grown 2.5%") is usually the most useful line. It nudges only the 1-year call.
+
+**My holdings** and **Find shares** (sidebar, owner only): add each purchase; see the tax if sold today, which lots turn long-term soon
+and how much waiting saves, which gains to book tax-free before 31 March, and warning signs (down 20% from cost, downtrend, weaker
+business, stretched price, fund in the bottom half of its category). Find shares scans a Nifty index and opens any result as a card.
+`python -m stock_research.scanner nifty100` and `python -m stock_research.tune` run from the terminal.
+
 ## Official sources and retrieval (RAG)
 | Source | What | How often |
 |---|---|---|
@@ -83,6 +92,10 @@ pytest
 | `products.py` | Mutual funds (AMFI NAVs via mfapi.in) and the finder that lists everything a typed name could be |
 | `fund_rank.py` | Ranks every Direct-Growth fund in an AMFI category (3-yr SIP XIRR 35%, Sortino 25%, worst fall 20%, beating the median 20%); NAVs cached weekly |
 | `simulate.py` | Monte Carlo of a plan: real monthly fund returns replayed in 12-month blocks, 5,000 paths, after tax: bad / typical / good case per year |
+| `valuation.py` | Fair value from cash flows (DCF: bear / base / bull) and the growth today's price assumes (reverse DCF); lenders skipped |
+| `holdings.py` | Your lots: value, exact tax if sold today, days (and rupees) to long-term, tax-free gain booking, warning signs to exit |
+| `scanner.py` | Nifty 100/200/500 checked for a strong business, a fair price and a rising trend; kept for the day |
+| `tune.py` | Tests other values of the decision rules on past prices; a change is kept only if it also wins on shares it was not tuned on |
 | `ledger.py` | Every share decision and plan written down and checked when due; the price rules backtested on each share's last 5 years |
 | `portfolio.py` | Position sizing; the decision panel (1 month, 3 months, 1 year+; quantities) |
 | `research.py` | The share card (prices, health, news, two paths, holding history, decision panel, official filings) and views of the stored data |

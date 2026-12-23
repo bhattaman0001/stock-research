@@ -77,6 +77,17 @@ def round_trip_loss(qty: int, entry: float, exit_price: float) -> float:
     return (buy - sell) + technicals.side_costs("buy", buy) * buy + technicals.side_costs("sell", sell) * sell
 
 
+def indian(v: float) -> str:
+    """Whole rupees with Indian digit grouping (the last three digits, then pairs): ₹1,07,186 · ₹15,91,766 · -₹2,495."""
+    n = round(abs(v))
+    s = str(n)
+    if len(s) > 3:
+        head, tail = s[:-3], s[-3:]
+        head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+        s = f"{head},{tail}"
+    return ("-" if v < 0 and n else "") + "₹" + s
+
+
 def inr(v: float) -> str:
     """Rupees in Indian style: ₹5,111 · ₹1.5 lakh · ₹1.02 crore."""
     if v >= 1e7:
@@ -151,6 +162,15 @@ def size_position(profile: Profile, entry: float, atr: float, supports: list[dic
 # Python decides everything below from fixed, visible rules: a score per holding period, the price zones, when not to buy or sell, how
 # many shares fit your risk budget, and how many of your holding the rules would sell.
 
+RULES = {          # the decision panel's tunable numbers; tune.py tests other values on past prices before any is changed
+    "rsi_hot": 80,     # RSI above this: overheated (counts against buying). Tuned 2026-12-23 from 70 (tune.py: shares above 70 often kept rising)
+    "rsi_cold": 30,    # RSI below this: oversold (counts for buying)
+    "near_atr": 0.5,   # within this many days' normal swing (ATR) of a support or resistance level counts as 'at' it. Tuned from 1.0
+    "momentum": 0.5,   # weight of strong momentum, as a share of the chart's weight
+    "oversold": 0.5,   # weight of being oversold, as a share of the chart's weight
+}
+VALUE_CHEAP = 0.20         # base fair value at least this far above the price: a margin of safety (long holds)
+VALUE_STRETCH = 0.10       # the price assumes this much more yearly growth than the business has shown: stretched (long holds)
 HORIZONS = {"short": "A few days to 1 month", "medium": "About 3 months", "long": "1 year or more"}
 DECISION = {2: "Good time to buy", 1: "Okay to buy", 0: "Wait and watch", -1: "Better not to buy yet", -2: "Don't buy now"}
 HOLD_DECISION = {2: "Keep holding", 1: "Keep holding", 0: "Keep, but watch the exit price", -1: "Think about selling a little", -2: "Sell some"}
@@ -201,13 +221,13 @@ def share_setup(card: dict, capital: float = config.MODEL_CAPITAL, tolerance: st
     r1 = min(res, key=lambda z: z["level"]) if res else None
     score, flags = (card.get("quality") or {}).get("score"), card.get("flags") or []
     trend, strength, pos = snap.get("trend"), snap.get("strength"), facts.get("pos52")
-    near_sup = s1 is not None and price - s1["level"] <= 1.0 * atr
-    near_res = r1 is not None and r1["level"] - price <= 1.0 * atr
+    near_sup = s1 is not None and price - s1["level"] <= RULES["near_atr"] * atr
+    near_res = r1 is not None and r1["level"] - price <= RULES["near_atr"] * atr
     up, down = trend == "uptrend", trend == "downtrend"
 
     # conditions, each a plain sentence: what argues against buying now, and against selling now
     no_buy, no_sell = [], []
-    if rsi > 70:
+    if rsi > RULES["rsi_hot"]:
         no_buy.append("It rose very fast lately: buying right after a sprint often means buying just before a pause.")
     if near_res:
         no_buy.append(f"The price is within one day's swing of a ceiling at ₹{r1['level']:,.2f} where it turned down {r1['touches']} times before.")
@@ -221,7 +241,7 @@ def share_setup(card: dict, capital: float = config.MODEL_CAPITAL, tolerance: st
         no_sell.append(f"The price is at a floor (₹{s1['level']:,.2f}, held {s1['touches']} times): selling at a floor often means selling the low.")
     if up:
         no_sell.append("The uptrend is intact (above its 50- and 200-day averages).")
-    if rsi < 30:
+    if rsi < RULES["rsi_cold"]:
         no_sell.append("It fell very fast lately: falls that fast often bounce back.")
     if score is not None and score >= 65 and not flags:
         no_sell.append(f"The business is healthy (score {score:.0f}/100, no warnings): a dip alone is weak reason to sell a long-term holding.")
@@ -236,11 +256,11 @@ def share_setup(card: dict, capital: float = config.MODEL_CAPITAL, tolerance: st
         if down:
             v -= tech; why.append("downtrend")
         if strength == "strong" and snap.get("momentum_bias") == "bullish":
-            v += 0.5 * tech; why.append("strong momentum")
-        if rsi > 70:
+            v += RULES["momentum"] * tech; why.append("strong momentum")
+        if rsi > RULES["rsi_hot"]:
             v -= tech; why.append(f"overheated (RSI {rsi:.0f})")
-        if rsi < 30:
-            v += 0.5 * tech; why.append(f"oversold (RSI {rsi:.0f})")
+        if rsi < RULES["rsi_cold"]:
+            v += RULES["oversold"] * tech; why.append(f"oversold (RSI {rsi:.0f})")
         if near_sup:
             v += tech; why.append(f"at support ₹{s1['level']:,.0f}")
         if near_res:
@@ -252,6 +272,13 @@ def share_setup(card: dict, capital: float = config.MODEL_CAPITAL, tolerance: st
                 v -= fund; why.append(f"weak business ({score:.0f}/100)")
         if flags and fund:
             v -= min(2, len(flags)) * 0.5 * fund; why.append(f"{len(flags)} warning(s)")
+        val = card.get("value") or {}
+        if h == "long" and val.get("ok"):                             # fair value counts for long holds only
+            seen, implied = val["inputs"].get("growth_seen"), val.get("implied_growth")
+            if val["margin"] >= VALUE_CHEAP:
+                v += 0.5 * fund; why.append(f"below fair value (₹{val['cases']['base']:,.0f})")
+            elif implied is not None and seen is not None and implied - seen > VALUE_STRETCH:
+                v -= 0.5 * fund; why.append(f"price assumes {implied:.0%} growth, has shown {seen:.0%}")
         return v, why
 
     buy_profile = Profile(capital=capital, risk_tolerance=tolerance)
@@ -292,6 +319,8 @@ PLAIN_REASON = [   # (pattern in the rule's reason, good or bad for buying, plai
     (r"^healthy business \((\d+)/100\)", 1, "the company itself is strong ({0} out of 100)"),
     (r"^weak business \((\d+)/100\)", -1, "the company itself looks weak ({0} out of 100)"),
     (r"^(\d+) warning", -1, "{0} warning sign(s) in the company's numbers"),
+    (r"^below fair value \((₹[\d,]+)\)", 1, "its cash flows are worth about {0} a share, well above the price"),
+    (r"^price assumes (\d+%) growth, has shown (-?\d+%)", -1, "the price assumes {0} growth a year; the business has grown {1}"),
     (r"^little room to the next ceiling", -1, "not much room to rise before the price usually turns down"),
 ]
 

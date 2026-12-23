@@ -457,6 +457,13 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         "stats": stats, "holding": choose_holding(stats, quality.get("score"), len(flags), snap.get("trend")),
         "note": KIND_NOTES.get(kind, ""), "steps": steps, "made": date.today().isoformat(),
     }
+    if kind in FUNDAMENTAL_KINDS:                       # fair value from cash flows (valuation.py), before the decision panel uses it
+        from stock_research import valuation
+        try:
+            card["value"] = valuation.fair_value(symbol, float(df["close"].iloc[-1]), kind)
+        except Exception as exc:
+            card["value"] = None
+            steps.append({"step": "fair value", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     if kind in ("stock", "bank", "reit"):               # official filings from NSE (once a day), read and indexed for questions
         t0 = time.time()
         try:
@@ -504,4 +511,16 @@ def card_lines(card: dict) -> list[str]:
         from stock_research import portfolio
         from stock_research import ledger
         out = portfolio.setup_lines(card["setup"]) + ledger.backtest_lines(card.get("backtest")) + out   # the decision first, then how far to trust it
+    if card.get("value"):
+        from stock_research import valuation
+        out = valuation.value_lines(card["value"]) + out
+    try:                                                  # if you hold this share, the answer can speak to your own lots and their tax
+        from stock_research import holdings
+        if any(l["kind"] == "share" and l["ident"] == card["symbol"] for l in holdings.lots()):
+            rv = holdings.review(signs=False)
+            rv["rows"] = [r for r in rv["rows"] if r["lot"]["ident"] == card["symbol"]]
+            rv["harvest"]["picks"] = [p for p in rv["harvest"]["picks"] if p["lot"]["ident"] == card["symbol"]]
+            out = holdings.holding_lines(rv) + out
+    except Exception:
+        pass
     return out
