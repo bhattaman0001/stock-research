@@ -38,13 +38,9 @@ DECISION_NOTE = ("Figures come from free public sources (Yahoo Finance, Google N
 BUY_LABEL = {"pro": ("Looks good", "green"), "con": ("Be careful", "orange"), "neutral": ("Good to know", "gray")}
 SELL_LABEL = {"pro": ("A reason to sell", "red"), "con": ("A reason to stay", "green"), "neutral": ("Good to know", "gray")}
 
-ABOUT_APP = """- **Look up any investment:** shares, exchange-traded and mutual funds, property trusts, bonds, FDs and government schemes: buy, wait or avoid, how many, and whether the price is fair.
-- **Plan a sum:** "10 lakh for 7 years": three plans (safe, balanced, growth) with the funds to use and a bad, typical and good case.
-- **Compare options:** two or more side by side, after tax, to see which leaves you the most.
-- **IPOs:** apply or skip, the likely listing-day move, how long to hold and when to get out (sidebar).
-- **My holdings and Find shares:** the tax if you sold today and when to sell; good shares in a Nifty index (sidebar).
+ABOUT_APP = """Pick a type, type a name: **buy, wait or avoid**, how much, and why. Also: **plan** a sum, **compare** options after tax, **IPOs**, **my holdings** and **find shares** (sidebar).
 
-:gray[Python works out every number from free public data; the local AI only writes it up.]"""
+:gray[Python does the numbers from free public data; the local AI only writes them up.]"""
 USER_AVATAR, BOT_AVATAR = ":material/person:", ":material/insights:"
 
 # One five-step signal scale for the whole screen: the stronger the evidence, the darker the shade; leaning evidence is pale; information
