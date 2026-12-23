@@ -409,6 +409,27 @@ PLANS_FORMAT = """ANSWER FORMAT (plain words, short sentences, Indian number sty
 **Not covered:** one line on what is missing (leave out if nothing)."""
 
 
+PLAN_FIELDS = ("amount", "years", "goal", "risk", "slab", "senior")
+
+
+def plan_change(used: dict, text: str) -> dict:
+    """What a follow-up message changes in the plan that was made: {field: new value}, or {} to keep the plan and just answer.
+
+    `used` holds the inputs the last plan ran with (the PLAN_FIELDS). `text` is the follow-up, e.g. "what if I keep it 10 years?",
+    "make it safer", "I am in the 20% slab", "add 50,000 more", or "why so much in NSC?" (no change)."""
+    said = profile_from_text(text)                       # what the message states; None for anything it does not mention
+    low = text.lower()
+    if not said["senior"]:
+        said["senior"] = None                            # never mentioned is not 'under 60'
+    if said["amount"] and re.search(r"\b(more|another|extra|add|additional|top up)\b", low):
+        said["amount"] += used["amount"]                 # 'add 50,000 more' adds to the plan
+    if said["risk"] is None and (step := -1 if re.search(r"\b(safer|less risk|lower risk)\b", low) else
+                                 1 if re.search(r"\b(riskier|more risk|higher risk|more aggressive)\b", low) else 0):
+        keys = list(RISKS)
+        said["risk"] = keys[max(0, min(len(keys) - 1, keys.index(used["risk"]) + step))]
+    return {k: said[k] for k in PLAN_FIELDS if said.get(k) is not None and said[k] != used.get(k)}
+
+
 def profile_from_text(text: str) -> dict:
     """What can be read from the message; the app asks for the rest in a small form."""
     low = text.lower()

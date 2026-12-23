@@ -855,10 +855,7 @@ def detect_intent(text: str, has_subject: bool = False, classify=None) -> dict:
         names = advisor.split_names(t)
         if len(names) >= 2:
             return {"intent": "compare", "name": "", "names": names, "how": "rules"}
-    if PLAN_RE.search(t) and BOND_WORDS_RE.search(t):          # 'invest 20,000 in bonds': compare the bond options, not a general split
-        from stock_research import advisor
-        return {"intent": "compare", "name": "", "names": list(advisor.BOND_CHOICES), "how": "rules"}
-    if PLAN_RE.search(t):
+    if PLAN_RE.search(t):                       # 'invest 20,000 in bonds' too: the app asks years and slab, then compares the bond options
         return {"intent": "plan", "name": "", "how": "rules"}
     words = re.findall(r"[\w&'.%-]+", t.lower())
     first = words[0] if words else ""

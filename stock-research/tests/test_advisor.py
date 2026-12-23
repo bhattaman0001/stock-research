@@ -96,6 +96,8 @@ def test_a_plan_message_fills_the_form_and_works_out_the_split(screen, monkeypat
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
     screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth?").run()
     assert not screen.exception and screen.number_input(key="plan_amount_0").value == 1000000 and screen.number_input(key="plan_years_0").value == 15
+    assert not screen.dataframe                                                                  # no slab in the message: it waits for the form
+    screen.get("form_submit_button")[0].click().run()
     parts = list(screen.dataframe[0].value["Part"])
     assert parts[0] == "Public Provident Fund (PPF)" and parts[-1].startswith("Equity index fund")
     screen.selectbox(key="plan_risk_0").set_value("low")
@@ -216,8 +218,7 @@ def test_questions_naming_no_investment_skip_the_model_router():
 def test_money_questions_about_bonds_compare_the_bond_options(monkeypatch):
     from stock_research import advisor, assistant, fixed_income, fund_rank
     for q in ("I am planning to invest 20000 in bonds what is the plan?", "Where should I put 5 lakh in government bonds?"):
-        r = assistant.detect_intent(q)
-        assert r["intent"] == "compare" and r["names"] == advisor.BOND_CHOICES
+        assert assistant.detect_intent(q)["intent"] == "plan" and assistant.BOND_WORDS_RE.search(q)     # the plan form asks years and slab first
     assert assistant.detect_intent("Where should I put 10 lakh for 7 years?")["intent"] == "plan"
     monkeypatch.setattr(fixed_income, "gsec_yield", lambda: (0.07, "2026-12-23"))
     monkeypatch.setattr(fund_rank, "top", lambda cat, n=1: [{"name": f"Best {cat} Fund", "score": 90, "cagr3": 0.075, "max_drawdown": -0.01}])
@@ -227,3 +228,16 @@ def test_money_questions_about_bonds_compare_the_bond_options(monkeypatch):
     assert frsb["before_tax"] == pytest.approx((fixed_income.SCHEMES["nsc"].rate + 0.35) / 100) and frsb["after_tax"] < frsb["before_tax"]
     assert rows["Best short duration debt fund"]["matched"] == "Best Short Duration Debt Fund (#1 Short Duration Debt)"
     assert rows["Best corporate bond fund"]["past"] == 0.075
+
+
+def test_a_follow_up_changes_the_plan_only_when_it_changes_an_input(screen, monkeypatch):
+    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
+    screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth at 30% slab?").run()
+    assert not screen.exception and screen.dataframe                                            # amount, years and slab given: runs at once
+    screen.chat_input(key="chat_input").set_value("what if I keep it 4 years?").run()
+    assert not screen.exception and any("years 15.0 → 4.0" in c.value for c in screen.caption)
+    screen.chat_input(key="chat_input").set_value("why is so much in the post office deposit?").run()
+    assert not screen.exception and len([w for w in screen.number_input if w.key.startswith("plan_years_")]) == 2   # answered, no third plan
+    from stock_research import advisor
+    assert advisor.plan_change({"amount": 1e6, "years": 4.0, "goal": "growth", "risk": "medium", "slab": 30.0, "senior": False},
+                               "why is so much in the post office deposit?") == {}

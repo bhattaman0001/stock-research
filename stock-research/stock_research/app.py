@@ -845,9 +845,10 @@ TAX_SLABS = {0: "0% · income up to ₹12 lakh (no tax after the rebate)", 5: "5
              15: "15% · ₹12-16 lakh", 20: "20% · ₹16-20 lakh (old regime: ₹5-10 lakh)", 25: "25% · ₹20-24 lakh", 30: "30% · above ₹24 lakh (old regime: above ₹10 lakh)"}
 
 
-def _slab(col, help_: str, key: str, disabled: bool = False) -> float:
+def _slab(col, help_: str, key: str, disabled: bool = False, value: float | None = None) -> float:
     """Income-tax slab as a fixed list: the slabs are set by law, so there is nothing to type."""
-    return float(col.selectbox("Your income-tax slab", list(TAX_SLABS), index=len(TAX_SLABS) - 1, format_func=TAX_SLABS.get, disabled=disabled, key=key,
+    keys = list(TAX_SLABS)
+    return float(col.selectbox("Your income-tax slab", keys, index=keys.index(int(value)) if value is not None and int(value) in keys else len(keys) - 1, format_func=TAX_SLABS.get, disabled=disabled, key=key,
                                help=help_ + " Pick the highest slab your income reaches: extra interest is taxed at that rate. A 4% cess is added on top."))
 
 
@@ -1047,6 +1048,8 @@ def _answer(t: dict, model: str) -> None:
 
 def _subject_of(t: dict) -> dict | None:
     """The fact sheet subject for an investment turn, once its analysis exists."""
+    if t.get("kind") == "plan" and t.get("result"):
+        return _plan_subject(t)
     if t.get("kind") != "investment":
         return None
     if t.get("view") == "listed" and (c := st.session_state.get("cards", {}).get(t.get("symbol"))):
@@ -1372,10 +1375,26 @@ def _plan_view(t: dict, model: str) -> None:
         c = st.columns(3)
         risk = c[0].selectbox("How much risk is fine", list(advisor.RISKS), index=list(advisor.RISKS).index(pf.get("risk") or "medium"), format_func=str.capitalize,
                               key=f"plan_risk_{i}", help="Low: you would not want to see the money fall. High: a 30-50% fall for a while would not change your plans.")
-        slab = _slab(c[1], "Interest from the fixed parts is taxed at your slab.", key=f"plan_slab_{i}")
+        slab = _slab(c[1], "Interest from the fixed parts is taxed at your slab.", key=f"plan_slab_{i}", value=pf.get("slab"))
         senior = c[2].toggle("Aged 60 or over", value=bool(pf.get("senior")), key=f"plan_senior_{i}", help="Opens the Senior Citizens Savings Scheme (SCSS).")
         go = st.form_submit_button("Make the plan", icon=":material/calculate:", type="primary")
-    if go or ("result" not in t and pf.get("amount") and pf.get("years")):
+    if t.get("changed"):
+        st.caption(":material/edit_note: Changed from your last plan: " + ", ".join(t["changed"]))
+    ready = all(pf.get(k) is not None for k in ("amount", "years", "slab"))      # run on its own only when the message gave all three
+    if pf.get("focus") == "bonds":
+        if go or ("bond_ran" not in t and ready):
+            t.update(names=list(advisor.BOND_CHOICES), amount=amount, slab=slab, bond_ran=True,
+                     used={"amount": amount, "years": years, "goal": goal, "risk": risk, "slab": slab, "senior": senior})
+            t.pop("result", None); t.pop("answer", None); t.pop("revised", None)
+        if "bond_ran" not in t:
+            st.caption("Check the amount, years and your tax slab, then press the button.")
+            return
+        if years < 3:
+            st.info("Under 3 years: prefer the short duration fund or a G-Sec maturing by then. The RBI bond locks money for 7 years.", icon=":material/schedule:")
+        _compare_view(t, model)
+        return
+    if go or ("result" not in t and ready):
+        t["used"] = {"amount": amount, "years": years, "goal": goal, "risk": risk, "slab": slab, "senior": senior}
         try:
             profile = advisor.Profile(amount, years, goal, risk, slab, senior)
             t["result"] = advisor.plan(profile)
@@ -1395,7 +1414,7 @@ def _plan_view(t: dict, model: str) -> None:
             st.error(str(exc))
             return
     if "result" not in t:
-        st.caption("Fill in the amount and years, then press the button.")
+        st.caption("Check the amount, years and your tax slab, then press the button.")
         return
     if t.get("plans"):
         _three_plans_block(t)
@@ -1566,6 +1585,16 @@ def _conversation_body(model: str, prompt: str | None) -> None:
         st.rerun()                                            # done: redraw with the chat box back
 
 
+def _open_plan(turns: list[dict]) -> dict | None:
+    """The plan the chat is on: the latest turn if it is a plan that has run, or the plan the latest follow-up was about."""
+    if not turns:
+        return None
+    last = turns[-1]
+    if last.get("plan_of"):
+        last = next((x for x in turns if x["id"] == last["plan_of"]), {})
+    return last if last.get("kind") == "plan" and last.get("used") else None
+
+
 def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(prompt)
@@ -1573,14 +1602,25 @@ def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
         with st.spinner("Working out what you are asking..."):
             subject = _latest_subject()
             r = assistant.route(prompt, has_subject=subject is not None)
+        last_plan = _open_plan(turns)                         # the plan chat carries on while the talk stays on the plan
         if r["agent"] in ("compare", "plan", "investment") or r["intent"] == "followup":
             _warm_now(model)                                  # load the answer model while the investment's data is fetched
         if r["agent"] == "compare":
             t = {"id": _new_id(), "kind": "compare", "text": prompt, "names": r["names"], "amount": advisor.parse_amount(prompt) or 100000.0,
                  "slab": advisor.parse_slab(prompt) or 30.0}
             turns.append(t)
-        elif r["agent"] == "plan":
-            t = {"id": _new_id(), "kind": "plan", "text": prompt, "profile": advisor.profile_from_text(prompt)}
+        elif r["agent"] == "plan" and not last_plan:
+            t = {"id": _new_id(), "kind": "plan", "text": prompt,
+                 "profile": {**advisor.profile_from_text(prompt), "focus": "bonds" if assistant.BOND_WORDS_RE.search(prompt) else None}}
+            turns.append(t)
+        elif last_plan and r["agent"] not in ("investment", "compare"):
+            changed = advisor.plan_change(last_plan["used"], prompt)          # {field: new value}, empty when nothing should change
+            if changed:
+                t = {"id": _new_id(), "kind": "plan", "text": prompt, "profile": {**last_plan["used"], **changed, "focus": last_plan["profile"].get("focus")},
+                     "changed": [f"{k} {last_plan['used'][k]} → {v}" for k, v in changed.items()]}
+            else:                                             # nothing to change: answer it from the plan's own facts
+                t = {"id": _new_id(), "kind": "question", "text": prompt, "intent": "followup", "subject": _subject_of(last_plan), "plan_of": last_plan["id"]}
+                r = {**r, "intent": "followup"}
             turns.append(t)
         elif r["agent"] == "investment":
             t = _lookup(r["name"], r.get("found"), question=prompt if r["intent"] == "investment_question" else "")
