@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from stock_research import config, market_data, news
 
@@ -524,6 +524,18 @@ def find_bond_terms(issuer: str, get=None, limit: int = 5) -> list[dict]:
 
 def best_bond(terms: list[dict], typed: str) -> int:
     """Index of the bond whose maturity or coupon matches what was typed ('May 28', '2028', '10.3%'), else 0."""
+    i = bond_match(terms, typed)
+    return 0 if i is None else i
+
+
+def typed_terms(typed: str) -> bool:
+    """Did the person type a maturity or a coupon ('dec 27', '2028', '10.3%') that the found bonds should match?"""
+    low = typed.lower()
+    return bool(re.search(r"\b(20\d\d|'?\d\d)\b|\d%", low) and (re.search(r"20\d\d|\d%", low) or any(m in low.split() for m in MONTHS)))
+
+
+def bond_match(terms: list[dict], typed: str) -> int | None:
+    """Index of the bond matching the typed maturity or coupon, None when none does."""
     low = typed.lower()
     for i, t in enumerate(terms):
         mon, yr = (t["maturity"].lower().split() + ["", ""])[:2]
@@ -531,7 +543,7 @@ def best_bond(terms: list[dict], typed: str) -> int:
             return i
         if f"{t['coupon']:g}%" in low:
             return i
-    return 0
+    return None
 
 
 # ====================================================================================================
@@ -652,7 +664,7 @@ def lookup(query: str, progress=None, *, search_fn=None, fetch=None, items_fn=No
     if company_bond:
         tasks["listed company behind it"] = lambda: [c for c in market_data.search_listed(issuer, search_fn=search_fn, exists=exists) if c["kind"] in ("stock", "bank", "reit")][:5]
         tasks["bond and rating news"] = lambda: bond_news(issuer, items_fn)
-        tasks["the bond's own terms"] = lambda: find_bond_terms(issuer, get=terms_get)
+        tasks["the bond's own terms"] = lambda: all_bond_terms(issuer, get=terms_get, nse_get=terms_get and (lambda u: "{\"data\": []}"))
 
     def run(label, fn):
         t0 = time.time()
@@ -671,3 +683,73 @@ def lookup(query: str, progress=None, *, search_fn=None, fetch=None, items_fn=No
     get = lambda label: (steps.get(label) or {}).get("value")
     return {"issuer": issuer, "kind_guess": kind, "benchmark": get("government bond yield"), "candidates": get("listed company behind it") or [],
             "news": get("bond and rating news"), "terms": get("the bond's own terms") or [], "steps": list(steps.values())}
+
+
+NSE_BONDS_PATH = "/api/liveBonds-traded-on-cm?type=bonds"
+NSE_SYMBOL = re.compile(r"^(\d{2,4})([A-Z]+?)(\d{2})[A-Z]?$")       # '1065NFL27': 10.65% coupon, issuer 'NFL', matures 2027
+_nse_bonds: dict = {}
+
+
+def nse_bond_rows(get=None) -> list[dict]:
+    """Every bond traded on NSE's cash market today (coupon, maturity, last price, rating, ISIN), kept for 6 hours."""
+    if get is None and _nse_bonds.get("t", 0) > time.time() - BENCH_MAX_AGE_S:
+        return _nse_bonds["rows"]
+    rows = __import__("json").loads((get or news._nse)(news.NSE + NSE_BONDS_PATH)).get("data", [])
+    if get is None:
+        _nse_bonds.update(t=time.time(), rows=rows)
+    return rows
+
+
+def _initials(issuer: str) -> set[str]:
+    """'Navi Finserv' -> {'NFL', 'NF'}: the short names NSE bond symbols use for a borrower."""
+    first = "".join(w[0] for w in issuer.upper().split() if w[:1].isalpha())
+    return {first + "L", first} if len(first) >= 2 else set()
+
+
+def nse_bond_terms(issuer: str, isin_prefixes: set[str] = frozenset(), get=None, today: date | None = None) -> list[dict]:
+    """The borrower's bonds trading on NSE. Matched by ISIN issuer code when another source gave one (exact), else by the symbol's
+    short name (the same short name can belong to another borrower, so those are marked 'check the ISIN')."""
+    today, out = today or date.today(), []
+    for r in nse_bond_rows(get):
+        m, isin = NSE_SYMBOL.match(str(r.get("symbol", ""))), str(r.get("isin") or "")
+        by_isin = bool(isin_prefixes) and isin[:7] in isin_prefixes
+        if not m or not (by_isin or (not isin_prefixes and m.group(2) in _initials(issuer))):
+            continue
+        try:
+            mat = datetime.strptime(r["maturity_date"], "%d-%b-%Y").date()
+            coupon, face = float(r["coupr"]), float(r["face_value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        years = (mat - today).days / 365.25
+        if years <= 0:
+            continue
+        price = next((float(str(v).replace(",", "")) for v in (r.get("ltP"), r.get("close")) if v not in (None, "", "-", "0")), None)
+        no_trade, price = price is None, price or face
+        b = Bond("corporate", face, coupon, price, round(years, 2), 12)
+        y = ytm(b)
+        odd = y is None or abs(y * 100 - coupon) > 5                    # a cumulative series (interest paid at the end) or a thin trade
+        rating = str(r.get("credit_rating") or "").split("/")[0].strip()
+        out.append({"isin": isin, "name": f"{issuer.title()} {coupon:g}% {mat:%b %Y} (NSE {r['symbol']}, series {r.get('series', '')})",
+                    "url": "https://www.nseindia.com/market-data/bonds-traded-in-capital-market", "ytm": coupon if odd else round(y * 100, 2),
+                    "coupon": coupon, "rating": rating, "agency": "", "freq": 12, "freq_text": "not shown by NSE: check it (set to monthly)",
+                    "maturity": f"{mat:%b %Y}", "years": round(years, 2), "face": face, "price": round(price, 2), "source": "NSE",
+                    "check": "; ".join(x for x in ("" if by_isin else "matched by the NSE short name only: check the ISIN is your borrower's",
+                                                       f"the last price's yield looks wrong (perhaps interest is paid at the end): the coupon is used, check the price" if odd else "",
+                                                       "no trade today: the price is set to face value, check your broker app" if no_trade else "") if x)})
+    return out
+
+
+def all_bond_terms(issuer: str, get=None, nse_get=None) -> list[dict]:
+    """Bond terms from the bond platform and from NSE together; NSE rows are tied to the borrower by the platform's ISIN codes when it found any."""
+    site = []
+    try:
+        site = find_bond_terms(issuer, get=get)
+    except Exception as exc:
+        log.info("bond platform lookup failed: %s", exc)
+    try:
+        nse = nse_bond_terms(issuer, {t["isin"][:7] for t in site if t.get("isin")}, get=nse_get)
+    except Exception as exc:
+        log.info("NSE bond lookup failed: %s", exc)
+        nse = []
+    seen = {t["isin"] for t in site}
+    return site + [t for t in nse if t["isin"] not in seen]

@@ -782,6 +782,9 @@ def _lookup(text: str, found: dict | None = None, question: str = "") -> dict:
     elif online and question:
         _choose(t["id"], online[0])                                         # a question about a name: take the closest match and say so
         t["auto_picked"] = True
+    elif (assistant.BOND_WORDS_RE.search(text) and not re.search(r"\b(funds?|etfs?|bees)\b", text, re.I)
+          and not (online and online[0]["category"] == "scheme") and (bond := next((m for m in matches if m["category"] == "bond"), None))):
+        _choose(t["id"], bond)                                              # "keertana finserv bond": straight to the bond, no menu
     elif not online and matches:
         digits = " Yahoo Finance cannot look up BSE scrip codes, so type the name instead." if text.strip().isdigit() else ""
         try:
@@ -1682,12 +1685,18 @@ def _bond_found(t: dict, found: dict) -> None:
             terms = found["terms"]
             pick = st.selectbox("Which bond is it?", range(len(terms)), index=fixed_income.best_bond(terms, t["text"]), key=f"bond_pick_{t['id']}",
                                 format_func=lambda n: f"{terms[n]['name']} · {terms[n]['isin']} · {terms[n]['coupon']:g}% · {terms[n]['freq_text'] or 'payouts n/a'} · "
-                                                      f"matures {terms[n]['maturity']} · {terms[n]['rating']} ({terms[n]['agency']}) · yield {terms[n]['ytm']:g}%",
-                                help="Found on a bond platform's public page. The form below is filled from it: check it against your broker app before relying on it.")
+                                                      f"matures {terms[n]['maturity']} · {terms[n]['rating'] or 'rating n/a'}{' (' + terms[n]['agency'] + ')' if terms[n]['agency'] else ''} · yield {terms[n]['ytm']:g}%",
+                                help=f"{len(terms)} found on a bond platform and on NSE's list of bonds traded today. The form below is filled from the one picked: check it against your broker app.")
             tm = terms[pick]
-            st.caption(f":green[✓] Terms filled in from [its public page]({tm['url']}). The price is worked out from the quoted {tm['ytm']:g}% yield.")
+            if fixed_income.typed_terms(t["text"]) and fixed_income.bond_match(terms, t["text"]) is None:
+                st.warning(f"No bond matching \"{t['text']}\" was found; the ones listed are this borrower's other bonds. If yours is not there, "
+                           "type its terms from your broker app below.", icon=":material/search_off:")
+            src = (f"NSE's list of bonds traded today (last price ₹{tm['price']:,.2f})" if tm.get("source") == "NSE"
+                   else f"[its public page]({tm['url']}), price worked out from the quoted {tm['ytm']:g}% yield")
+            st.caption(f":green[✓] Terms filled in from {src}." + (f" :orange[Check: {tm['check']}.]" if tm.get("check") else ""))
         else:
-            st.caption("This bond's terms were not found online, so type them below.")
+            st.warning("No listed bonds were found for this borrower on the bond platform or on NSE today. Many NCDs trade only on BSE or "
+                       "rarely trade: type the terms from your broker app or the offer document below.", icon=":material/search_off:")
         if found["news"]:
             st.markdown("**Recent news about its bonds and borrowing**")
             for n in found["news"][:5]:

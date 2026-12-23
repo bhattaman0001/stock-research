@@ -138,8 +138,7 @@ FOUND = {"issuer": "Jio Credit", "kind_guess": "corporate", "benchmark": (0.0722
 def bond_app(app, monkeypatch):
     monkeypatch.setattr(fixed_income, "lookup", lambda text, progress=None, **k: [progress(s) for s in FOUND["steps"]] and FOUND)
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("Jio Credit bonds").run()
-    app.button(key="choice_0_0").click().run()                                    # "Bond, NCD, G-Sec or gold bond"
+    app.chat_input(key="chat_input").set_value("Jio Credit bonds").run()           # says "bonds": straight to the bond, no menu
     return app
 
 
@@ -174,7 +173,6 @@ def test_the_form_still_works_when_nothing_could_be_looked_up_online(app, monkey
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
     monkeypatch.setattr(fixed_income, "lookup", lambda *a, **k: (_ for _ in ()).throw(ValueError("Type the borrower's name, for example 'Jio Credit'.")))
     app.chat_input(key="chat_input").set_value("bonds").run()
-    app.button(key="choice_0_0").click().run()
     assert not app.exception and "Type the borrower's name" in md(app)
     app.get("form_submit_button")[0].click().run()
     assert not app.exception and "nothing (every online lookup failed or found no match)" in md(app) and "How safe is the borrower?" in md(app)
