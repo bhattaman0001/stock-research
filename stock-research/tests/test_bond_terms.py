@@ -27,6 +27,6 @@ def test_search_follows_bond_links_and_skips_unreadable_pages():
 
 
 def test_ratings_map_onto_the_form_and_the_typed_maturity_picks_the_bond():
-    assert [T.rating_choice(r) for r in ("A+", "A-", "AA", "BB+", "D", "SOV", "??")] == ["A+", "A", "AA", "BBB or below", "BBB or below", "Sovereign (government)", "Not sure"]
+    assert [T.rating_choice(r) for r in ("A+", "A-", "AA", "BB+", "D", "SOV", "??")] == ["A+", "A-", "AA", "BBB or below", "BBB or below", "Sovereign (government)", "Not sure"]
     a, b = dict(T.parse_bond_page(PAGE), maturity="Jan 2027", coupon=9.5), T.parse_bond_page(PAGE)
     assert T.best_bond([a, b], "Navi Finserv Ltd. May '28") == 1 and T.best_bond([a, b], "navi 9.5%") == 0 and T.best_bond([a, b], "navi") == 0

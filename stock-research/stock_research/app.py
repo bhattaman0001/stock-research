@@ -1,7 +1,6 @@
-"""The Streamlit screen and its charts. Run: stock_research/run_dashboard.sh
+"""The Streamlit screen. Run: stock_research/run_dashboard.sh
 
 Parts (each section below keeps its own notes):
-  charts: Candlestick chart with indicators (Plotly).
   home: The one screen: live clock and market state (green while open), a model picker, and two sections.
 """
 
@@ -11,58 +10,10 @@ import time
 import uuid
 from datetime import date, datetime, timedelta
 
-import plotly.graph_objects as go
 import pandas as pd
 import streamlit as st
 
-from stock_research import advisor, assistant, config, fixed_income, llm, market_data, news, portfolio, products, research, storage
-
-
-# ====================================================================================================
-# charts
-# Candlestick chart with indicators (Plotly).
-# ====================================================================================================
-
-# ---------------------------------------------------------------- candlestick chart
-
-# Plain-language names and explanations. Plotly legends cannot show tooltips, so each line explains
-# itself when you hover over it, and the dashboard lists the same text under the chart.
-CHART_TERMS = {
-    "candles": ("Price (daily candles)",
-                "One candle = one trading day. Green: closed higher than it opened. Red: closed lower. "
-                "The thin line shows the day's highest and lowest price."),
-    "sma20": ("Average, last 20 days",
-              "Average closing price over the last 20 trading days (about a month). Follows price closely; "
-              "price above it means a short-term upswing."),
-    "sma50": ("Average, last 50 days",
-              "Average closing price over 50 trading days (about 2.5 months). The medium-term trend line."),
-    "sma200": ("Average, last 200 days",
-               "Average closing price over 200 trading days (about 10 months). The long-term trend line; "
-               "price above it is usually called a healthy uptrend."),
-    "bb_upper": ("Upper price band",
-                 "Top of the usual range: the 20-day average plus 2 standard deviations. "
-                 "Price touching it means it is stretched high compared with recent days."),
-    "bb_lower": ("Lower price band",
-                 "Bottom of the usual range: the 20-day average minus 2 standard deviations. "
-                 "Price touching it means it is stretched low compared with recent days."),
-    "volume": ("Shares traded",
-               "How many shares changed hands that day. Big bars mean many people were trading; "
-               "a price move on high volume is taken more seriously."),
-    "rsi14": ("Momentum (RSI, 14 days)",
-              "Speed of recent price moves on a 0 to 100 scale. Above 70 = hot (may cool off). "
-              "Below 30 = cold (may bounce). Between = normal. Says nothing about the company's quality."),
-}
-
-
-def _wrap(text: str, width: int) -> list[str]:
-    lines, line = [], ""
-    for word in text.split():
-        if line and len(line) + len(word) + 1 > width:
-            lines.append(line)
-            line = word
-        else:
-            line = f"{line} {word}".strip()
-    return lines + [line] if line else lines
+from stock_research import advisor, assistant, bond_research, config, fixed_income, llm, market_data, news, portfolio, products, research, storage
 
 
 # ====================================================================================================
@@ -416,14 +367,13 @@ def next_step(h: dict, setup: dict) -> tuple[str, str, str]:
 
 def _horizons(card: dict, setup: dict, key: int | str) -> None:
     """The decision for the time frame you pick, kept to what the decision needs: the call and what would change it, how many to
-    buy, the sell price and the target in rupees, the two strongest reasons, and a compact chart beside it. The rest (track record,
+    buy, the sell price and the target in rupees, the two strongest reasons. The rest (track record,
     usual holding time, the main concerns) sits in one short 'good to know' block underneath."""
     pick = st.segmented_control("How long would you hold?", list(HORIZON_PICK), default="medium", format_func=HORIZON_PICK.get,
                                 key=f"hz_{key}", label_visibility="collapsed") or "medium"
     h = setup["horizons"][pick]
     unit = "share" if card.get("kind") in ("stock", "bank") else "unit"
-    left, right = st.columns([1.05, 1], gap="medium")
-    with left, _sig_box(h["level"]):
+    with _sig_box(h["level"]):
         what, trigger, colour = next_step(h, setup)
         buying = bool(h["qty"])
         st.markdown(f"### :{colour}[{'Buy now' if buying else what}]")
@@ -452,9 +402,6 @@ def _horizons(card: dict, setup: dict, key: int | str) -> None:
         reasons = [f":green[▲] {g}" for g in good[:1]] + [f":red[▼] {b}" for b in bad[:1]]
         if reasons:
             st.markdown("  \n".join(reasons))
-    with right:
-        st.plotly_chart(compact_chart(card["symbol"], setup, h), width="stretch", key=f"setup_chart_{key}", config={"displayModeBar": False},
-                        alt=f"{card['name']}: the last 3 months, with the sell price, the target, and the prices it bounced from and turned down at")
     _before_you_decide(card, setup, pick)
 
 
@@ -477,26 +424,6 @@ def _before_you_decide(card: dict, setup: dict, pick: str | None = None) -> None
     if lines:
         with st.container(border=True):
             st.markdown("**Good to know**  \n" + "  \n".join(lines))
-
-
-def compact_chart(symbol: str, setup: dict, h: dict, bars: int = 60) -> go.Figure:
-    """3 months of candles with only what the decision needs, labelled at the right edge: exit and target (dashed), the price it bounced
-    up from (green band) and the price it turned down at (red band). Small enough to sit beside the card."""
-    d = market_data.load_prices(symbol).tail(bars)
-    z = setup.get("zones") or {}
-    fig = go.Figure(go.Candlestick(x=d.index, open=d.open, high=d.high, low=d.low, close=d.close, increasing_line_color="#16A34A",
-                                   decreasing_line_color="#DC2626", showlegend=False, hoverinfo="skip"))
-    if z.get("buy_low"):
-        fig.add_hrect(y0=z["buy_low"], y1=z["buy_high"], fillcolor="#16A34A", opacity=0.13, line_width=0)
-    if z.get("sell_low"):
-        fig.add_hrect(y0=z["sell_low"], y1=z["sell_high"], fillcolor="#DC2626", opacity=0.11, line_width=0)
-    for y, colour, label in ((h["stop"], "#EF4444", "Exit"), (h["target"], "#22C55E", "Target")):
-        fig.add_hline(y=y, line=dict(color=colour, dash="dash", width=1.3),
-                      annotation=dict(text=f"{label} {y:,.2f}", font=dict(color=colour, size=11), xanchor="right", x=1, yanchor="bottom"))
-    fig.update_layout(height=260, xaxis_rangeslider_visible=False, margin=dict(t=6, b=6, l=6, r=6), showlegend=False, dragmode=False,
-                      yaxis=dict(side="right", tickfont=dict(size=10)), xaxis=dict(tickfont=dict(size=10)))
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
-    return fig
 
 
 OFFICIAL_ICON = {"results": ":material/receipt_long:", "presentation": ":material/slideshow:", "transcript": ":material/record_voice_over:",
@@ -638,17 +565,6 @@ def _value_block(card: dict) -> None:
             seen = f"has shown {x['growth_seen']:.1%}" if x["growth_seen"] is not None else "no clear history"
             st.metric("Growth the price assumes", f"{val['implied_growth']:.1%} a year", seen, delta_color="off", border=True,
                       help="Reverse DCF: the steady yearly growth for 10 years (then 5%) that makes today's price fair.")
-    fig = go.Figure()
-    top = max(c["bull"], price) * 1.1
-    fig.add_shape(type="rect", x0=c["bear"], x1=c["bull"], y0=0.3, y1=0.7, fillcolor="#0F766E", opacity=0.18, line_width=0)
-    for name, v_, col in (("Bear", c["bear"], "#DC2626"), ("Base", c["base"], "#0F766E"), ("Bull", c["bull"], "#16A34A")):
-        fig.add_trace(go.Scatter(x=[v_], y=[0.5], mode="markers+text", marker=dict(size=14, color=col), text=[f"{name} ₹{v_:,.0f}"],
-                                 textposition="top center", hoverinfo="skip", showlegend=False))
-    fig.add_vline(x=price, line=dict(color="#7C3AED", width=2.5), annotation_text=f"Price ₹{price:,.0f}", annotation_position="bottom")
-    fig.update_layout(height=150, margin=dict(t=30, b=30, l=10, r=10), dragmode=False, xaxis=dict(range=[0, top], tickprefix="₹"),
-                      yaxis=dict(visible=False, range=[0, 1]))
-    st.plotly_chart(fig, width="stretch", key=f"value_{card['symbol']}", config={"displayModeBar": False},
-                    alt=f"Fair value range ₹{c['bear']:,.0f} to ₹{c['bull']:,.0f} against the price ₹{price:,.0f}")
     if pb:
         st.caption(f"A bank, NBFC or other lender: valued on book value (₹{x['book']:,.0f} a share) and return on equity ({x['roe']:.1%}), long-run "
                    f"growth {x['growth']:.1%} a year, 13% cost of equity. A cash-flow value would mislead: its borrowing is its business. "
@@ -762,7 +678,7 @@ def _choose(tid: int, match: dict) -> None:
     t["pending"], t["picked"] = match, match
 
 
-def _lookup(text: str, found: dict | None = None, question: str = "") -> dict:
+def _lookup(text: str, found: dict | None = None, question: str = "", only: tuple[str, ...] | None = None) -> dict:
     """An investment turn. `found` comes from the router's investment agent; `question` is set when the message also asked something
     about this investment, which is then answered as soon as its analysis is ready."""
     t = {"id": _new_id(), "kind": "investment", "text": question or text, "name": text, "question": question,
@@ -774,6 +690,24 @@ def _lookup(text: str, found: dict | None = None, question: str = "") -> dict:
         except ValueError as exc:
             found = {"matches": [], "errors": [], "notice": str(exc)}
     t["notice"], t["errors"], matches = found.get("notice", ""), found["errors"], found["matches"]
+    if only:                                                  # the type picked in the dropdown: only that kind of match
+        matches = [m for m in matches if m["category"] in only]
+        if not matches and not t["notice"]:
+            hint, digits = "", " Yahoo Finance cannot look up BSE scrip codes, so type the name instead." if text.strip().isdigit() else ""
+            if "listed" in only:
+                try:
+                    close = market_data.suggest(text)
+                except Exception:
+                    close = []
+                hint = f" Did you mean {' or '.join(close)}? Type it again." if close else ""
+            what = {"listed": "listed on NSE or BSE", "fund": "among mutual funds", "scheme": "among government schemes"}.get(only[0], "")
+            t["notice"] = f"Nothing {what} matched “{text}”.{hint}{digits} Check the spelling, or pick another type above."
+        elif matches and matches[0]["category"] == "fd":
+            only = None
+            t["choices"] = matches
+            _log("lookup", text, matches[0]["label"], notice="", errors=t["errors"], matches=1)
+            _choose(t["id"], matches[0])                     # an FD or a bond has no list to pick from: straight to its form
+            return t
     online = [m for m in matches if m["category"] in ("scheme", "listed", "fund")]
     t["choices"] = matches
     _log("lookup", text, "\n".join(f"{m['label']} · {m['detail']}" for m in matches), notice=t["notice"], errors=t["errors"], matches=len(matches))
@@ -782,9 +716,6 @@ def _lookup(text: str, found: dict | None = None, question: str = "") -> dict:
     elif online and question:
         _choose(t["id"], online[0])                                         # a question about a name: take the closest match and say so
         t["auto_picked"] = True
-    elif (assistant.BOND_WORDS_RE.search(text) and not re.search(r"\b(funds?|etfs?|bees)\b", text, re.I)
-          and not (online and online[0]["category"] == "scheme") and (bond := next((m for m in matches if m["category"] == "bond"), None))):
-        _choose(t["id"], bond)                                              # "keertana finserv bond": straight to the bond, no menu
     elif not online and matches:
         digits = " Yahoo Finance cannot look up BSE scrip codes, so type the name instead." if text.strip().isdigit() else ""
         try:
@@ -813,9 +744,6 @@ def _open(t: dict, match: dict) -> None:
         t.update(view="fund", fund=p["code"])
         _log("analysis", t["text"], "\n".join(st.session_state["funds"][p["code"]]["notes"]), picked=p["name"], category=cat, code=p["code"])
         st.session_state["current"] = None
-    elif cat == "bond":
-        t["view"] = "bond"
-        _bond_lookup(t, p["text"])
     elif cat == "scheme":
         t.update(view="scheme", scheme=p["key"])
     else:
@@ -888,9 +816,6 @@ def _fund_view(t: dict) -> None:
                 st.metric(f"Last {period}", "too new" if r is None else f"{r:.1%} a year",
                           None if r is None else f"{_amt(example)} → {_amt(example * (1 + r) ** years)}", delta_color="off", border=True,
                           help="Average yearly growth over that time. Past returns do not promise future ones.")
-        if f["history"]:
-            st.line_chart(pd.DataFrame(f["history"], columns=["Date", "NAV"]).set_index("Date"), height=240,
-                          alt=f"Price per unit (NAV) of {f['name']} over its recent history; worst fall from a high {f['worst_fall']:.0%}")
     fall = "hardly any fall so far" if f["worst_fall"] > -0.005 else f"fell {-f['worst_fall']:.0%} at its worst"
     with st.expander(f"② The rough patches · {fall}", icon=":material/trending_down:", key=f"fund_bar2_{t['id']}"):
         st.caption("How far it has fallen before. A fall like this can happen again.")
@@ -1008,7 +933,7 @@ def _other_view(t: dict) -> None:
     st.button("Ask the model about it", icon=":material/forum:", on_click=_ask_instead, args=(t.get("typed", ""),), type="primary", key=f"ask_other_{t['id']}")
 
 
-VIEWS = {"scheme": _scheme_view, "listed": _listed_view, "fund": _fund_view, "bond": lambda t: _bond_view(t), "fd": _fd_view, "other": _other_view}
+VIEWS = {"scheme": _scheme_view, "listed": _listed_view, "fund": _fund_view, "fd": _fd_view, "other": _other_view}
 
 
 def _answer(t: dict, model: str) -> None:
@@ -1022,6 +947,9 @@ def _answer(t: dict, model: str) -> None:
         return
     if t["kind"] == "plan":
         _plan_view(t, model)
+        return
+    if t["kind"] == "bond_research":
+        _bond_research_view(t, model)
         return
     if t["notice"]:
         st.warning(t["notice"], icon=":material/search_off:")
@@ -1045,7 +973,7 @@ def _answer(t: dict, model: str) -> None:
         if subject:
             st.markdown(f"##### :material/forum: Your question: “{t['question']}”")
             _question_answer(t, model, subject)
-        elif t["view"] in ("bond", "fd"):
+        elif t["view"] == "fd":
             st.caption(f"Fill in the form above and press the button: then your question “{t['question']}” is answered from the result.")
 
 
@@ -1053,6 +981,8 @@ def _subject_of(t: dict) -> dict | None:
     """The fact sheet subject for an investment turn, once its analysis exists."""
     if t.get("kind") == "plan" and t.get("result"):
         return _plan_subject(t)
+    if t.get("kind") == "bond_research" and t.get("result"):
+        return bond_research.subject(t["result"], t["text"])
     if t.get("kind") != "investment":
         return None
     if t.get("view") == "listed" and (c := st.session_state.get("cards", {}).get(t.get("symbol"))):
@@ -1064,9 +994,6 @@ def _subject_of(t: dict) -> dict | None:
         sr = t.get("scheme_result") or fixed_income.analyse_scheme(s.key, min(fixed_income.DEFAULT_AMOUNT[s.how], s.max_amount or 1e12), 30.0)
         return {"symbol": None, "name": s.name, "sector": "Government small-savings scheme", "kind": "scheme", "amount": sr["amount"],
                 "slab": sr.get("slab", 30.0), "notes": sr["notes"]}
-    if br := t.get("bond_result"):
-        return {"symbol": None, "name": t["name"], "sector": "Bond", "kind": "gsec" if br["bond"].kind in ("gsec", "sdl") else "bond",
-                "slab": br["bond"].tax_pct, "amount": br["bond"].price, "notes": fixed_income.bond_notes(br)}
     if fd := t.get("fd_result"):
         return {"symbol": None, "name": "Fixed deposit", "sector": "Bank deposit", "kind": "fd", "amount": fd["deposit"].amount,
                 "slab": fd["deposit"].tax_pct, "notes": fd["notes"]}
@@ -1292,8 +1219,7 @@ def _finish_answer(t: dict, model: str, subject: dict | None, question: str) -> 
     answer, checks, context = job["answer"], job["checks"], job["context"]
     t.update(answer=answer, checks=checks, unsupported=assistant.unsupported_numbers(answer, context), seconds=job["seconds"], revised=job.get("revised", False),
              context=context)
-    steps = [s for s in [("Understood the message", t["route"].split("· ")[0].replace(":material/alt_route: ", "") + " · decided by " + t["route"].split("decided by ")[-1])
-                         if t.get("route") else None] if s]
+    steps = [("Type", t["route"].replace(":material/category: ", ""))] if t.get("route") else []
     steps.append(("Prepared the fact sheet", f"{len(re.findall(r'^\[F\d+\]', context, re.M))} numbered facts worked out by Python"
                   + (f" about **{subject['name']}**" if subject else " (the comparison map of investment types)")))
     steps.append(("Wrote the answer", f"{model}, no hidden reasoning, temperature 0.1"))
@@ -1340,17 +1266,6 @@ def _compare_view(t: dict, model: str) -> None:
             else:
                 st.metric(r["name"][:32], f"{_amt(r['after_tax'] * t['amount'])} a year", f"{r['after_tax']:.2%} after tax · {r['before_tax']:.2%} before",
                           delta_color="off", border=True, help=f"Matched as {r['matched']}. Risk: {risk_of(r)}. {_verdict(r)}.")
-    fixed = [r for r in rows if r["before_tax"] is not None]
-    if fixed:
-        df = pd.DataFrame({"Option": [r["name"][:40] for r in fixed], "Before tax": [round(r["before_tax"] * 100, 2) for r in fixed],
-                           "After tax": [round(r["after_tax"] * 100, 2) for r in fixed]})
-        best_name = df.loc[df["After tax"].idxmax(), "Option"]
-        st.echarts_chart({"legend": {}, "tooltip": {"trigger": "axis", "valueFormatter": "%.2f%%"}, "dataset": {"source": df},
-                          "xAxis": {"type": "value", "axisLabel": {"formatter": "{value}%"}}, "yAxis": {"type": "category", "inverse": True},
-                          "series": [{"type": "bar", "name": "Before tax", "itemStyle": {"color": "#9CA3AF"}},
-                                     {"type": "bar", "name": "After tax", "itemStyle": {"color": "#0F766E"}}]},
-                         height=90 + 55 * len(fixed), key=f"compare_chart_{t['id']}",
-                         alt=f"Yearly return before and after tax for each option; {best_name} keeps the most after tax")
     with st.expander("② The full comparison table", icon=":material/table:"):
         st.dataframe(pd.DataFrame([{"Option": r["name"], "Ranked": _verdict(r),
                                     "After tax, a year": "no fixed return" if r["after_tax"] is None else f"{_amt(r['after_tax'] * t['amount'])} ({r['after_tax']:.2%})",
@@ -1436,21 +1351,12 @@ def _plan_view(t: dict, model: str) -> None:
     total = sum(p["amount"] for p in parts)
     _section("③" if t.get("plans") else "②", "Where the money goes" + (" · the Balanced plan in detail" if t.get("plans") else ""), f"{_amt(total)} split by fixed rules: "
              f"{t['result']['equity_share']:.0%} in shares or equity funds for growth, the rest in government-backed options.")
-    left, right = st.columns([2, 3], vertical_alignment="center")
-    with left:
-        split = pd.DataFrame({"Part": [p["part"].split(" (")[0] for p in parts], "Amount": [p["amount"] for p in parts]})
-        st.echarts_chart({"tooltip": {"trigger": "item", "valueFormatter": "%,d"}, "legend": {"bottom": 0},
-                          "dataset": {"source": split},
-                          "series": [{"type": "pie", "radius": ["45%", "72%"], "center": ["50%", "42%"], "label": {"formatter": "{d}%"}}]},
-                         height=300, key=f"plan_chart_{t['id']}",
-                         alt=f"How the {_amt(total)} is split: largest part {split.loc[split['Amount'].idxmax(), 'Part']}")
-    with right:
-        for p in parts:
-            does = (f"pays {_amt(p['periodic'])} every {p['every']}" if p["periodic"] else
-                    "grows with the market, no fixed result" if p["at_end"] is None else f"about {_amt(p['at_end'])} back at the end")
-            with st.container(border=True):
-                st.markdown(f"**{p['part'].split(' (')[0]}** · {_amt(p['amount'])} ({p['amount'] / total:.0%})  \n"
-                            f":gray[{'market-linked' if p['rate'] is None else str(p['rate']) + '% a year'} · {does}]")
+    for p in parts:
+        does = (f"pays {_amt(p['periodic'])} every {p['every']}" if p["periodic"] else
+                "grows with the market, no fixed result" if p["at_end"] is None else f"about {_amt(p['at_end'])} back at the end")
+        with st.container(border=True):
+            st.markdown(f"**{p['part'].split(' (')[0]}** · {_amt(p['amount'])} ({p['amount'] / total:.0%})  \n"
+                        f":gray[{'market-linked' if p['rate'] is None else str(p['rate']) + '% a year'} · {does}]")
     _section("④" if t.get("plans") else "③", "What it adds up to", "Totals for the fixed parts, after tax at your slab, over each part's own term.")
     with st.container(horizontal=True):
         st.metric("Amount planned", _amt(total), border=True)
@@ -1515,19 +1421,6 @@ def _three_plans_block(t: dict) -> None:
             lines = [f"- {_amt(x['amount'])} · {x['part'].split(' (')[0]} ({x['rate']}%)" for x in pl["parts"]]
             lines += [f"- {_amt(x['amount'])} · **{x['name']}** :gray[(#{x['rank']} {x['category']})]" for x in pl["funds"]]
             st.markdown("\n".join(lines))
-    fig = go.Figure()
-    for pl in plans:
-        s_, c = pl["sim"], PLAN_COLOUR[pl["style"]]
-        x = [0] + s_["years"]
-        fig.add_trace(go.Scatter(x=x + x[::-1], y=[put_in] + s_["p90"] + (s_["p10"][::-1] + [put_in]), fill="toself", fillcolor=c, opacity=0.12,
-                                 line=dict(width=0), hoverinfo="skip", showlegend=False))
-        fig.add_trace(go.Scatter(x=x, y=[put_in] + s_["p50"], mode="lines+markers", name=pl["label"], line=dict(color=c, width=2.5),
-                                 hovertemplate=pl["label"] + " · year %{x}: typical ₹%{y:,.0f}<extra></extra>"))
-    fig.add_hline(y=put_in, line=dict(color="#9CA3AF", dash="dot", width=1), annotation_text="put in", annotation_position="bottom right")
-    fig.update_layout(height=320, margin=dict(t=10, b=10, l=10, r=10), legend=dict(orientation="h", y=1.08), dragmode=False,
-                      xaxis_title="Years", yaxis_title="Value after tax (₹)", yaxis=dict(tickformat=",.0f"))
-    st.plotly_chart(fig, width="stretch", key=f"plans_chart_{t['id']}", config={"displayModeBar": False},
-                    alt="Typical value of each plan year by year, with a shaded band from the bad case to the good case")
     if md := t["plans"].get("mood"):
         rec = md["record"]
         with st.container(border=True):
@@ -1547,9 +1440,16 @@ def _clear_turns(store: str = "turns") -> None:
     st.session_state[store] = []
 
 
-ROUTE_NOTE = {"investment": "Looking it up", "investment_question": "A question about a named investment: looking it up, then answering",
-              "followup": "A follow-up about the investment above", "question": "A general question",
-              "compare": "A comparison: each option is analysed, then compared side by side", "plan": "A plan: a rule-based split worked out by Python"}
+# What the dropdown offers: label, an example for the box, and the categories a typed name is looked up in.
+INVEST_TYPES = {"share": ("Share, ETF or REIT", "ITC, Nifty BeES, Embassy Office Parks REIT"),
+                "fund": ("Mutual fund", "Parag Parikh Flexi Cap"),
+                "bond": ("Bond, NCD or G-Sec", "Navi Finserv NCD May 2028"),
+                "fd": ("Fixed deposit", "SBI FD 7% for 3 years"),
+                "scheme": ("Government scheme (PPF, NSC, MIS, SCSS…)", "Post Office Monthly Income Scheme"),
+                "plan": ("Plan my money", "Where should I put 5 lakh for 7 years?"),
+                "compare": ("Compare options", "MIS vs FD vs NSC for 5 lakh"),
+                "question": ("Ask a question", "Is MIS good for retirees?")}
+TYPE_CATEGORY = {"share": ("listed",), "fund": ("fund",), "fd": ("fd",), "scheme": ("scheme",)}
 
 
 def _queue_prompt() -> None:
@@ -1566,8 +1466,11 @@ def _prompt() -> str | None:
     prompt = st.session_state.pop("pending_question", None)
     with st.container(key="ask-bar"):
         if not prompt and not any("job" in t for t in _turns()):
-            st.chat_input("Type an investment (ITC, Parag Parikh Flexi Cap, Navi Finserv NCD) or ask anything (Is MIS good for retirees?)",
-                          key="chat_input", on_submit=_queue_prompt)
+            c = st.columns([1, 3], vertical_alignment="bottom")
+            kind = c[0].selectbox("What is it?", list(INVEST_TYPES), format_func=lambda k: INVEST_TYPES[k][0], key="inv_type",
+                                  help="Pick the type first: the app then runs that type's own analysis on what you type.")
+            with c[1]:
+                st.chat_input(f"e.g. {INVEST_TYPES[kind][1]}", key="chat_input", on_submit=_queue_prompt)
         else:
             st.caption(":material/hourglass_top: Working on your message… the box comes back when it is done.")
     return prompt
@@ -1616,200 +1519,97 @@ def _open_plan(turns: list[dict]) -> dict | None:
 
 
 def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
+    """The type picked in the dropdown decides which pipeline runs; nothing is guessed from the words."""
+    kind = st.session_state.pop("type_override", None) or st.session_state.get("inv_type") or "share"
+    st.session_state["_turn_type"] = kind                    # saved with the history entry, so reopening it runs the same type
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(prompt)
     with st.chat_message("assistant", avatar=BOT_AVATAR):
-        with st.spinner("Working out what you are asking..."):
-            subject = _latest_subject()
-            r = assistant.route(prompt, has_subject=subject is not None)
         targeted = st.session_state.get("plan_target") is not None   # typed in the box under a plan: it is about that plan
-        last_plan = _open_plan(turns)                         # the plan chat carries on while the talk stays on the plan
+        last_plan = _open_plan(turns) if kind in ("plan", "question") or targeted else None
         changed = advisor.plan_change(last_plan["used"], prompt) if last_plan else {}
-        if r["agent"] in ("compare", "plan", "investment") or r["intent"] == "followup":
-            _warm_now(model)                                  # load the answer model while the investment's data is fetched
-        if r["agent"] == "compare" and not (last_plan and (changed or targeted)):
-            t = {"id": _new_id(), "kind": "compare", "text": prompt, "names": r["names"], "amount": advisor.parse_amount(prompt) or 100000.0,
-                 "slab": advisor.parse_slab(prompt) or 30.0}
-            turns.append(t)
-        elif r["agent"] == "plan" and not last_plan:
-            t = {"id": _new_id(), "kind": "plan", "text": prompt,
-                 "profile": {**advisor.profile_from_text(prompt), "focus": "bonds" if assistant.BOND_WORDS_RE.search(prompt) else None}}
-            turns.append(t)
-        elif last_plan and (changed or targeted or r["agent"] not in ("investment", "compare")):     # {field: new value} changes it
-            if changed:
+        _warm_now(model)                                      # load the answer model while the data is fetched
+        if last_plan and (changed or targeted or kind == "question"):
+            if changed:                                       # {field: new value}: a new plan with those changes
                 t = {"id": _new_id(), "kind": "plan", "text": prompt, "profile": {**last_plan["used"], **changed, "focus": last_plan["profile"].get("focus")},
                      "changed": [f"{k} {last_plan['used'][k]} → {v}" for k, v in changed.items()]}
             else:                                             # nothing to change: answer it from the plan's own facts
                 t = {"id": _new_id(), "kind": "question", "text": prompt, "intent": "followup", "subject": _subject_of(last_plan), "plan_of": last_plan["id"]}
-                r = {**r, "intent": "followup"}
             turns.append(t)
-        elif r["agent"] == "investment":
-            t = _lookup(r["name"], r.get("found"), question=prompt if r["intent"] == "investment_question" else "")
+        elif kind == "plan":
+            t = {"id": _new_id(), "kind": "plan", "text": prompt,
+                 "profile": {**advisor.profile_from_text(prompt), "focus": "bonds" if assistant.BOND_WORDS_RE.search(prompt) else None}}
+            turns.append(t)
+        elif kind == "compare":
+            t = {"id": _new_id(), "kind": "compare", "text": prompt, "names": advisor.split_names(prompt), "amount": advisor.parse_amount(prompt) or 100000.0,
+                 "slab": advisor.parse_slab(prompt) or 30.0}
+            turns.append(t)
+        elif kind == "question":
+            subject = _latest_subject()
+            t = {"id": _new_id(), "kind": "question", "text": prompt, "intent": "followup" if subject else "question", "subject": subject}
+            turns.append(t)
+        elif kind == "bond":
+            t = {"id": _new_id(), "kind": "bond_research", "text": prompt}
+            turns.append(t)
         else:
-            t = {"id": _new_id(), "kind": "question", "text": prompt, "intent": r["intent"], "subject": subject if r["intent"] == "followup" else None}
-            turns.append(t)
-        t["intent"], t["route"] = r["intent"], f":material/alt_route: {ROUTE_NOTE[r['intent']]} · decided by {r['how']}"
+            t = _lookup(prompt, only=TYPE_CATEGORY[kind])
+        t["route"] = f":material/category: {INVEST_TYPES[kind][0]} · picked by you"
         _answer(t, model)
 
 
 # ---------------------------------------------------------------- bonds
+# A bond is researched online: its rating rationales, offer documents and terms are found by web search, read into the research store
+# (RAG), and a fixed-rule call (bond_research.verdict) is written up by the local model from those facts and passages.
 
-def _bond_lookup(t: dict, text: str) -> None:
-    with st.status(f"Looking up “{text}” online...", expanded=True) as status:
-        try:
-            found = fixed_income.lookup(text, progress=lambda r: st.write(
-                f"{':green[✓]' if r['ok'] else ':red[✗]'} **{r['step'].capitalize()}** ({dur(r['seconds'])})" + ("" if r["ok"] else f": {r.get('detail', '')}")))
-        except ValueError as exc:
-            status.update(label="Nothing to look up online", state="error")
-            t["bond_note"] = str(exc)
-            return
-        status.update(label="Found what could be found online", state="complete", expanded=False)
-    t["bond_lookup"] = found
-
-
-def _bond_found(t: dict, found: dict) -> None:
-    """What the internet gave us, shown before the form so the person can see what the analysis will use."""
-    with st.container(border=True):
-        st.markdown(f"#### What was found online for “{found['issuer'] or 'this bond'}”")
-        cols = st.columns(2)
-        bench = found["benchmark"]
-        cols[0].metric("Government 10-year bond pays", f"{bench[0]:.2%}" if bench else "not available", border=True,
-                       help=fixed_income.BOND_HELP["gsec"] + (f" As of {bench[1]}." if bench and bench[1] else " The page could not be read just now, so this comparison is skipped."))
-        if found["candidates"]:
-            labels = [f"{c['name']} · {c['symbol']}" for c in found["candidates"]] + ["None of these"]
-            cols[1].selectbox("Listed company behind the bond", labels, key=f"bond_issuer_{t['id']}",
-                              help="Found by name. A bond is only as safe as the company that must repay it, so we check this company's health. Pick 'None of these' if it is not the right one.")
-        elif found["kind_guess"] in ("corporate", "taxfree"):
-            cols[1].caption("No listed company matched that name, so the borrower's own health could not be checked.")
-        if found.get("terms"):
-            terms = found["terms"]
-            pick = st.selectbox("Which bond is it?", range(len(terms)), index=fixed_income.best_bond(terms, t["text"]), key=f"bond_pick_{t['id']}",
-                                format_func=lambda n: f"{terms[n]['name']} · {terms[n]['isin']} · {terms[n]['coupon']:g}% · {terms[n]['freq_text'] or 'payouts n/a'} · "
-                                                      f"matures {terms[n]['maturity']} · {terms[n]['rating'] or 'rating n/a'}{' (' + terms[n]['agency'] + ')' if terms[n]['agency'] else ''} · yield {terms[n]['ytm']:g}%",
-                                help=f"{len(terms)} found on a bond platform and on NSE's list of bonds traded today. The form below is filled from the one picked: check it against your broker app.")
-            tm = terms[pick]
-            if fixed_income.typed_terms(t["text"]) and fixed_income.bond_match(terms, t["text"]) is None:
-                st.warning(f"No bond matching \"{t['text']}\" was found; the ones listed are this borrower's other bonds. If yours is not there, "
-                           "type its terms from your broker app below.", icon=":material/search_off:")
-            src = (f"NSE's list of bonds traded today (last price ₹{tm['price']:,.2f})" if tm.get("source") == "NSE"
-                   else f"[its public page]({tm['url']}), price worked out from the quoted {tm['ytm']:g}% yield")
-            st.caption(f":green[✓] Terms filled in from {src}." + (f" :orange[Check: {tm['check']}.]" if tm.get("check") else ""))
-        else:
-            st.warning("No listed bonds were found for this borrower on the bond platform or on NSE today. Many NCDs trade only on BSE or "
-                       "rarely trade: type the terms from your broker app or the offer document below.", icon=":material/search_off:")
-        if found["news"]:
-            st.markdown("**Recent news about its bonds and borrowing**")
-            for n in found["news"][:5]:
-                st.markdown(f"{TONE_ICON[n['tone']]} [{n['title']}]({n['url']})" if n.get("url") else f"{TONE_ICON[n['tone']]} {n['title']}",
-                            help=f"{n['source']} · {n['published']}" + (" · about a rating or default" if n["rating"] else ""))
-        elif found["news"] is not None:
-            st.caption("No recent headlines were found.")
-
-
-def _bond_form(i: int, guess: str, tm: dict | None = None) -> fixed_income.Bond | None:
-    """The bond's terms. When they were found online they are filled in (the key carries the ISIN, so picking another bond refills the form)."""
-    tm = tm or {}
-    k = f"{i}_{tm.get('isin', '')}"
-    rating = fixed_income.rating_choice(tm["rating"]) if tm.get("rating") else "Not sure"
-    freqs = [1, 2, 4, 12]
-    with st.form(f"bond_form_{k}", border=True):
-        st.markdown("Check the bond's terms below (filled in from its public page) and change anything that differs from your broker app." if tm else
-                    "Type the bond's own terms, from its offer document or your broker app.")
-        c = st.columns(3)
-        kinds = list(fixed_income.BOND_TYPES)
-        kind = c[0].selectbox("Type of bond", kinds, index=kinds.index(guess) if guess in kinds else 0, format_func=fixed_income.BOND_TYPES.get, key=f"bond_kind_{k}",
-                              help="G-Secs and SDLs are government loans. SGBs pay 2.5% plus the gold price. Tax-free bonds pay interest that is free of income tax.")
-        face = c[1].number_input("Printed value (₹)", min_value=1.0, value=tm.get("face", 1000.0), key=f"bond_face_{k}",
-                                 help="The amount printed on the bond that is repaid at the end (G-Secs: ₹100; many company bonds: ₹1,000 or ₹10,000).")
-        price = c[2].number_input("Price you would pay (₹)", min_value=0.01, value=tm.get("price", 1000.0), key=f"bond_price_{k}",
-                                  help="The quoted price for one bond of that printed value. Below the printed value is a discount; above is a premium.")
-        c = st.columns(4)
-        coupon = c[0].number_input("Yearly interest (%)", min_value=0.0, max_value=40.0, value=tm.get("coupon", 8.5), step=0.05, key=f"bond_coupon_{k}", help=fixed_income.BOND_HELP["coupon"] + " For an SGB, enter 2.5.")
-        years = c[1].number_input("Years left until repaid", min_value=0.1, value=float(tm.get("years", 5.0)), step=0.5, key=f"bond_years_{k}", help=fixed_income.BOND_HELP["years"])
-        freq = c[2].selectbox("Interest payments a year", freqs, index=freqs.index(tm["freq"]) if tm.get("freq") in freqs else 0, key=f"bond_freq_{k}", help="G-Secs and SGBs pay twice a year. Company bonds often pay once a year or monthly.")
-        rating = c[3].selectbox("Credit rating", fixed_income.RATINGS, index=fixed_income.RATINGS.index(rating), key=f"bond_rating_{k}", help=fixed_income.BOND_HELP["rating"] + " Look it up in the offer document if you are not sure.")
-        c = st.columns(2)
-        tax = _slab(c[0], "Interest on most bonds is taxed at your slab. Tax-free bonds ignore this.", key=f"bond_tax_{k}")
-        fd = c[1].number_input("What a bank FD pays you (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.1, key=f"bond_fd_{k}",
-                               help="Used to see whether the bond pays more than a plain bank deposit.")
-        if st.form_submit_button("Analyse this bond", icon=":material/calculate:", type="primary"):
-            return fixed_income.Bond(kind, face, coupon, price, years, int(freq), rating, tax, fd)
-    return None
-
-
-def _issuer_card(t: dict, found: dict) -> dict | None:
-    """Run the full company analysis (prices, statements, news, fetched in parallel) on the company picked as the borrower."""
-    label = st.session_state.get(f"bond_issuer_{t['id']}")
-    pick = next((c for c in found["candidates"] if label == f"{c['name']} · {c['symbol']}"), None) if label else (found["candidates"][0] if found["candidates"] else None)
-    if not pick:
-        return None
-    cards = st.session_state.setdefault("cards", {})
-    if pick["symbol"] not in cards:
-        with st.spinner(f"Checking the health of {pick['name']}..."):
+def _bond_research_view(t: dict, model: str) -> None:
+    if "result" not in t:
+        with st.status(f"Researching “{t['text']}” online…", expanded=True) as status:
+            icon = {"search": ":material/search:", "found": ":material/list:", "read": ":material/description:", "index": ":material/database:",
+                    "retrieve": ":material/manage_search:", "decide": ":material/gavel:"}
             try:
-                cards[pick["symbol"]] = research.analyse_listed(pick["symbol"], pick["name"], pick["kind"])
-            except Exception as exc:
-                st.warning(f"Could not check {pick['name']}: {type(exc).__name__}: {str(exc)[:100]}")
-                return None
-    return cards[pick["symbol"]]
-
-
-def _bond_result(o: dict) -> None:
-    b: fixed_income.Bond = o["bond"]
-    st.divider()
-    st.subheader(o["type_name"])
-    st.caption(f"Printed value {_money(b.face)} · price {_money(b.price)} · {b.coupon_pct:g}% yearly interest · {b.years:g} years left · rating: {b.rating}")
-    cols = st.columns(4)
-    cols[0].metric("Yearly return if held to the end", "n/a" if o["ytm"] is None else f"{o['ytm']:.2%}", border=True,
-                   help=fixed_income.BOND_HELP["ytm"] if o["ytm"] is not None else "Not worked out for this bond: a gold bond is repaid at the gold price, not a fixed amount.")
-    cols[1].metric("Interest as % of the price", f"{o['current_yield']:.2%}", border=True, help=fixed_income.BOND_HELP["current_yield"])
-    cols[2].metric("Yearly return after tax", "n/a" if o["after_tax"] is None else f"{o['after_tax']:.2%}", border=True, help=fixed_income.BOND_HELP["aftertax"])
-    cols[3].metric("How much the price reacts to interest rates", "n/a" if o["duration"] is None else f"{o['duration']:.1f} years", border=True, help=fixed_income.BOND_HELP["duration"])
-    if o["spread"] is not None:
-        st.progress(min(1.0, max(0.0, (o["spread"] + 0.02) / 0.06)), text=f"Compared with a bank FD: {o['spread'] * 100:+.2f} points a year (the bar runs from 2 points below to 4 above)")
-    buy, sell = st.tabs([":green[:material/trending_up:] Path 1: if you are thinking of buying", ":red[:material/trending_down:] Path 2: if you are thinking of selling"])
-    with buy:
-        st.caption("Questions a buyer asks before getting in. Each tag shows which way the facts point.")
-        for q in o["buy"]:
-            _question(q, BUY_LABEL)
-        with st.container(border=True):
-            st.markdown(f"#### If you decide to buy: how long to hold\n**{o['hold']['range'].capitalize()}**", help="Worked out from the bond's own terms (when it is repaid and how much its price reacts to interest rates), not from a forecast.")
-            st.markdown(o["hold"]["why"])
-    with sell:
-        st.caption("Questions a seller, or someone who already owns it, asks before getting out. These are different questions from the buyer's.")
-        for q in o["sell"]:
-            _question(q, SELL_LABEL)
-    used = [x for x, ok in (("the government bond yield", o["ctx"].get("benchmark")), ("the issuer's company health check", o["ctx"].get("issuer")), ("recent news", o["ctx"].get("news"))) if ok]
-    st.caption("Fetched online and used here: " + (", ".join(used) if used else "nothing (every online lookup failed or found no match)") + ". The bond's own terms are the ones you typed.")
-    st.caption(DECISION_NOTE)
-
-
-def _bond_view(t: dict) -> None:
-    found = t.get("bond_lookup")
-    if found:
-        _bond_found(t, found)
-    elif t.get("bond_note"):
-        st.caption(t["bond_note"])
-    terms = (found or {}).get("terms") or []
-    tm = terms[st.session_state.get(f"bond_pick_{t['id']}", fixed_income.best_bond(terms, t["text"]))] if terms else None
-    b = _bond_form(t["id"], found["kind_guess"] if found else "corporate", tm)
-    if b:
-        try:
-            ctx = {"benchmark": found["benchmark"], "news": found["news"], "issuer": _issuer_card(t, found)} if found else {}
-            ctx = {k: v for k, v in ctx.items() if v is not None}
-            t["bond_result"] = fixed_income.analyse_bond(b, ctx)
-            _log("analysis", t["text"], "\n".join(fixed_income.bond_notes(t["bond_result"])), picked=fixed_income.BOND_TYPES[b.kind], category="bond", inputs=vars(b),
-                 fetched=sorted(ctx))
-        except ValueError as exc:
-            t.pop("bond_result", None)
-            st.error(str(exc))
-    if res := t.get("bond_result"):
-        _bond_result(res)
+                t["result"] = bond_research.research(t["text"], progress=lambda step, detail="": st.write(f"{icon.get(step, '')} {detail}"))
+            except ValueError as exc:
+                status.update(label=str(exc), state="error")
+                t["result"] = None
+                return
+            status.update(label=f"Read {len(t['result']['docs'])} documents about {t['result']['issuer']}", state="complete", expanded=False)
+        r = t["result"]
+        _log("analysis", t["text"], "\n".join(bond_research.subject(r, t["text"])["notes"]), category="bond", call=r["verdict"]["call"],
+             documents=[d["url"] for d in r["docs"]])
+    r = t.get("result")
+    if not r:
+        return
+    v, f, tm = r["verdict"], r["facts"], r["picked"]
+    with st.container(border=True):
+        st.markdown(f"### :{v['colour']}[{v['call']}]")
+        st.markdown("\n".join(f"- {x}" for x in v["reasons"]))
+        if tm:
+            st.caption(f"Terms used: {tm['name']} · {tm['coupon']:g}% · matures {tm['maturity']} · yield {tm['ytm']:g}% · price ₹{tm['price']:,.2f}"
+                       + (f" · :orange[{tm['check']}]" if tm.get("check") else ""))
+            if fixed_income.typed_terms(t["text"]) and fixed_income.bond_match(r["terms"], t["text"]) is None:
+                st.warning("No bond with the maturity or coupon you typed was found; these are the borrower's closest listed bond's terms.",
+                           icon=":material/search_off:")
+        else:
+            st.caption("The bond's own terms (coupon, price, maturity) were not found on the bond platform or NSE.")
+    if f["ratings"]:
+        with st.container(horizontal=True):
+            for a, x in f["ratings"].items():
+                st.metric(a, x["rating"], x["outlook"] or None, delta_color="off", border=True, help=f"From {x['source']}" + (f", dated {x['date']}" if x["date"] else ""))
+    with st.expander(f"Documents read · {len(r['docs'])} ({sum(d['official'] for d in r['docs'])} official)", icon=":material/folder_open:"):
+        for d in r["docs"]:
+            st.markdown(f"{':green-badge[Official]' if d['official'] else ':gray-badge[Unofficial]'} [{d['title'][:90] or d['url']}]({d['url']}) · {d['source']}"
+                        + (" · PDF" if d["pdf"] else ""))
+        for d in r["failed"]:
+            st.caption(f":red[✗] Could not read {d['source']}: {d['error']}")
+    st.caption("The call is made by fixed rules on the ratings, warning events and yield read from these documents; the write-up below "
+               "uses only these facts and the passages found. " + DECISION_NOTE)
+    _question_answer(t, model, bond_research.subject(r, t["text"]))
 
 
 def _log(kind: str, query: str, response: str, **meta) -> None:
     """Save to the database and data/logs/queries.log straight away; logging must never break the screen."""
     try:
+        meta.setdefault("type", st.session_state.get("_turn_type"))
         storage.record(kind, query, response, session=st.session_state.setdefault("sid", uuid.uuid4().hex[:8]), **meta)
     except Exception:
         pass
@@ -2180,14 +1980,6 @@ def _ipo_dialog() -> None:
     if lst.get("n", 0) >= ipo.MIN_SAMPLE:
         st.markdown(f"**:material/trending_up: Listing day, for {lst['n']} past IPOs with {v['who']} {v['tier']} subscribed:** typically "
                     f"**{lst['median']:+.0%}** from the issue price; 1 in 10 did worse than **{lst['p10']:+.0%}**, 1 in 10 better than **{lst['p90']:+.0%}**.")
-        tiers = [(name, t["listing"]) for name, t in ev["tiers"].items() if t["listing"].get("n", 0) >= ipo.MIN_SAMPLE]
-        fig = go.Figure(go.Bar(x=[n for n, _ in tiers], y=[x["median"] for _, x in tiers], text=[f"{x['median']:+.0%}" for _, x in tiers],
-                               marker_color=["#0F766E" if n == v["tier"] else "#9CA3AF" for n, _ in tiers],
-                               hovertemplate="%{x}: median listing gain %{y:+.0%}<extra></extra>"))
-        fig.update_layout(height=220, margin=dict(t=10, b=10, l=10, r=10), dragmode=False, yaxis=dict(tickformat="+.0%"),
-                          xaxis_title="Times the institutions' part was subscribed")
-        st.plotly_chart(fig, width="stretch", key=f"ipo_ev_{pick['symbol']}", config={"displayModeBar": False},
-                        alt="Median listing-day gain of past IPOs by institutional demand, this IPO's group highlighted")
     if pick.get("listing"):
         st.markdown(f"**:material/event_available: Key dates:** allotment **{pd.Timestamp(pick['allotment']):%a %d %b}** · shares in your demat "
                     f"**{pd.Timestamp(pick['credit']):%a %d %b}** · listing **{pd.Timestamp(pick['listing']):%a %d %b}** (expected). "
@@ -2361,6 +2153,9 @@ def _history_view(r: dict, model: str) -> None:
         return
     try:
         st.session_state.setdefault(store, [])
+        if first:                                             # run it as the type it was asked as (older entries: from what was saved)
+            cat = {"listed": "share", "compare": "compare", "plan": "plan", "bond": "bond", "fd": "fd", "scheme": "scheme", "fund": "fund"}
+            st.session_state["type_override"] = (r["meta"].get("type") or ("question" if r["kind"] == "ask" else cat.get(r["meta"].get("category"), "share")))
         _conversation(model, r["query"] if first else None)
     finally:
         st.session_state["_store"], st.session_state["_id_base"] = "turns", 0

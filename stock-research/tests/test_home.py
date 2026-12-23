@@ -30,7 +30,6 @@ def card(kind="stock"):
 def app(monkeypatch):
     monkeypatch.setattr(assistant, "chat_models", lambda: ["qwen2.5:7b-instruct", "gemma4:12b"])
     monkeypatch.setattr(products, "search_funds", lambda q: [])
-    monkeypatch.setattr(assistant, "_classify_with_model", lambda text, model=None: {"intent": "question", "name": ""})    # no model calls in tests
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | {"symbol": sym, "name": name})
     at = AppTest.from_string(SCRIPT, default_timeout=30)
     return at.run()
@@ -52,7 +51,7 @@ def test_the_screen_opens_with_one_chat_box_and_every_local_model_listed(app):
 
 def test_a_typed_name_gives_the_full_card_with_two_paths_and_hover_text(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
     assert not app.exception
     text_ = " ".join(m.value for m in app.markdown)
     assert "Last stored close · 11 Dec 2026" in text_ and "## ₹102.50" in text_ and "company · " in text_ and "news" in text_.lower()
@@ -73,7 +72,7 @@ def test_an_unclear_name_asks_which_one_and_picking_runs_the_analysis(app, monke
     found = [{"symbol": "ITC", "name": "ITC Limited", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"},
              {"symbol": "ITCHOTELS", "name": "ITC Hotels Limited", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}]
     monkeypatch.setattr(market_data, "search_listed", lambda q: found)
-    app.chat_input(key="chat_input").set_value("itc ltd").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("itc ltd").run()
     assert "Pick the one you mean" in md(app) and not app.metric
     app.button(key="choice_0_1").click().run()
     assert not app.exception and "## ₹" in md(app) and "ITC Hotels Limited" in " ".join(s.value for s in app.subheader)
@@ -83,32 +82,32 @@ def test_an_exact_ticker_skips_the_question(app, monkeypatch):
     found = [{"symbol": "ITC", "name": "ITC Limited", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"},
              {"symbol": "ITCHOTELS", "name": "ITC Hotels", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}]
     monkeypatch.setattr(market_data, "search_listed", lambda q: found)
-    app.chat_input(key="chat_input").set_value("itc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("itc").run()
     assert "## ₹" in md(app) and "Pick the one" not in md(app)
 
 
 def test_nothing_found_says_so_and_explains_bse_codes(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("532540").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("532540").run()
     msg = " ".join(w.value for w in app.warning)
-    assert "Nothing listed" in msg and "BSE scrip codes" in msg and "pick that below" in msg
-    assert [b.label.split(" · ")[0] for b in app.button if b.key and b.key.startswith("choice_")] == ["**Bond, NCD, G-Sec or gold bond**", "**Fixed deposit**", "**Something else**"]
+    assert "Nothing listed on NSE or BSE matched" in msg and "BSE scrip codes" in msg and "pick another type above" in msg
+    assert not [b for b in app.button if b.key and b.key.startswith("choice_")]                     # the type is picked above, so no type menu
 
 
 def test_a_failed_search_or_analysis_is_explained_not_a_crash(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: 1 / 0)
-    app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
     assert not app.exception and "Could not search listed shares" in md(app)
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
     monkeypatch.setattr(research, "analyse_listed", lambda *a, **k: (_ for _ in ()).throw(ValueError("No price history could be loaded for ABC.")))
-    app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
     assert not app.exception and "No price history" in " ".join(e.value for e in app.error)
 
 
 def test_every_query_and_its_answer_stay_on_the_page_like_a_chat(app, monkeypatch):
     for sym in ("AAA", "BBB"):
         monkeypatch.setattr(market_data, "search_listed", lambda q, s=sym: [{"symbol": s, "name": s + " Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-        app.chat_input(key="chat_input").set_value(sym).run()
+        app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value(sym).run()
     assert not app.exception
     assert [m.name for m in app.chat_message] == ["user", "assistant", "user", "assistant"]
     heads = " ".join(s.value for s in app.subheader)
@@ -119,112 +118,57 @@ def test_every_query_and_its_answer_stay_on_the_page_like_a_chat(app, monkeypatc
 
 def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("SBI FD").run()
-    app.button(key="choice_0_0").click().run()
-    app.chat_input(key="chat_input").set_value("PPF").run()
+    app.selectbox(key="inv_type").set_value("fd"); app.chat_input(key="chat_input").set_value("SBI FD").run()                    # an FD has no list: straight to its form
+    app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("PPF").run()
     app.button(key="choice_1_0").click().run()
     app.get("form_submit_button")[-1].click().run()                        # the FD form from the first query (newest is on top)
     assert not app.exception and "You get at maturity" in [m.label for m in app.metric] and "PPF" in md(app)
 
 
-FOUND = {"issuer": "Jio Credit", "kind_guess": "corporate", "benchmark": (0.0722, "2026-12-11"),
-         "candidates": [{"symbol": "JIOFIN", "name": "Jio Financial Services", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"},
-                        {"symbol": "JPL", "name": "Jio Platforms", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}],
-         "news": [{"title": "Jio Credit raises ₹1,025 crore in bond sale", "source": "ET", "published": "2026-12-09", "url": "https://x.test/1", "tone": "neutral", "rating": False}],
-         "steps": [{"step": "government bond yield", "ok": True, "seconds": 0.5}, {"step": "bond and rating news", "ok": False, "detail": "TimeoutError", "seconds": 8.0}]}
 
 
-@pytest.fixture
-def bond_app(app, monkeypatch):
-    monkeypatch.setattr(fixed_income, "lookup", lambda text, progress=None, **k: [progress(s) for s in FOUND["steps"]] and FOUND)
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("Jio Credit bonds").run()           # says "bonds": straight to the bond, no menu
-    return app
 
 
-def test_a_bond_name_fetches_online_context_and_shows_it_before_the_form_is_used(bond_app):
-    assert not bond_app.exception
-    text = md(bond_app)
-    assert "What was found online for “Jio Credit”" in text and "Jio Credit raises ₹1,025 crore in bond sale" in text
-    assert [m.value for m in bond_app.metric] == ["7.22%"] and bond_app.selectbox(key="bond_issuer_0").options == ["Jio Financial Services · JIOFIN", "Jio Platforms · JPL", "None of these"]
-    assert bond_app.get("form") is not None
 
 
-def test_the_bond_analysis_uses_what_was_fetched_and_says_so(bond_app, monkeypatch):
-    checked = []
-    monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: checked.append(sym) or card(kind) | {"symbol": sym, "name": name})
-    bond_app.selectbox(key="bond_issuer_0").set_value("Jio Platforms · JPL").run()
-    bond_app.get("form_submit_button")[0].click().run()
-    assert not bond_app.exception and checked == ["JPL"]                                  # the company the person picked was analysed
-    assert [m.label for m in bond_app.metric][-4:] == ["Yearly return if held to the end", "Interest as % of the price", "Yearly return after tax", "How much the price reacts to interest rates"]
-    text = md(bond_app)
-    assert "How strong is the company behind it?" in text and "Does it pay more than the government?" in text and "What would you give up by selling?" in text
-    assert "Fetched online and used here: the government bond yield, the issuer's company health check, recent news" in text and "how long to hold" in text
 
 
-def test_choosing_none_of_these_skips_the_company_check(bond_app, monkeypatch):
-    monkeypatch.setattr(research, "analyse_listed", lambda *a, **k: 1 / 0)                      # must not be called
-    bond_app.selectbox(key="bond_issuer_0").set_value("None of these").run()
-    bond_app.get("form_submit_button")[0].click().run()
-    assert not bond_app.exception and "How strong is the company behind it?" not in md(bond_app) and "Does it pay more than the government?" in md(bond_app)
 
 
-def test_the_form_still_works_when_nothing_could_be_looked_up_online(app, monkeypatch):
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    monkeypatch.setattr(fixed_income, "lookup", lambda *a, **k: (_ for _ in ()).throw(ValueError("Type the borrower's name, for example 'Jio Credit'.")))
-    app.chat_input(key="chat_input").set_value("bonds").run()
-    assert not app.exception and "Type the borrower's name" in md(app)
-    app.get("form_submit_button")[0].click().run()
-    assert not app.exception and "nothing (every online lookup failed or found no match)" in md(app) and "How safe is the borrower?" in md(app)
 
 
-def test_bad_bond_terms_show_an_error(bond_app, monkeypatch):
-    from stock_research import fixed_income
-    monkeypatch.setattr(fixed_income, "analyse_bond", lambda b, ctx=None: (_ for _ in ()).throw(ValueError("Years to maturity must be above zero.")))
-    bond_app.get("form_submit_button")[0].click().run()
-    assert "Years to maturity" in " ".join(e.value for e in bond_app.error)
 
 
 def test_a_follow_up_question_is_routed_to_the_question_agent_with_the_analysed_names_facts(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
     seen = {}
     def fake_reply(history, question, symbol, model, stream=None, subject=None):
         seen.update(symbol=symbol, model=model, subject=subject, question=question)
         yield from ("It is ", "fine.")
     monkeypatch.setattr(assistant, "reply", fake_reply)
     app.selectbox(key="ask_model").set_value("gemma4:12b").run()
-    app.chat_input(key="chat_input").set_value("Is its debt a problem?").run()
+    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is its debt a problem?").run()
     assert not app.exception and seen["symbol"] == "ABC" and seen["model"] == "gemma4:12b" and seen["question"] == "Is its debt a problem?"
     assert any(n.startswith("Buying, question") for n in seen["subject"]["notes"]) and any(n.startswith("Selling, question") for n in seen["subject"]["notes"])
-    assert [m.name for m in app.chat_message] == ["user", "assistant"] * 2 and "A follow-up about the investment above" in md(app) and "It is fine." in md(app)
+    assert [m.name for m in app.chat_message] == ["user", "assistant"] * 2 and "Ask a question" in md(app) and "It is fine." in md(app)
 
 
 def test_a_general_question_goes_to_the_question_agent_without_a_subject(app, monkeypatch):
     seen = {}
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject, q=q) or iter(["**In short:** fine."]))
-    app.chat_input(key="chat_input").set_value("Is gold a good investment?").run()
-    assert not app.exception and seen == {"subject": None, "q": "Is gold a good investment?"} and "A general question" in md(app)
+    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is gold a good investment?").run()
+    assert not app.exception and seen == {"subject": None, "q": "Is gold a good investment?"} and "Ask a question" in md(app)
     assert not app.get("button") or not any((b.key or "").startswith("choice_") for b in app.button)         # no investment search ran
 
 
-def test_a_question_naming_an_investment_looks_it_up_then_answers_from_its_facts(app, monkeypatch):
-    monkeypatch.setattr(assistant, "_classify_with_model", lambda text, model=None: {"intent": "investment_question", "name": "abc ltd"})
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"},
-                                                                 {"symbol": "ABCX", "name": "Abc X", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    seen = {}
-    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(sym=sym, q=q) or iter(["**In short:** ok."]))
-    app.chat_input(key="chat_input").set_value("Is Abc good for 5 years?").run()
-    assert not app.exception and "## ₹" in md(app)                                                       # analysed straight away: no "which one?" question
-    assert seen == {"sym": "ABC", "q": "Is Abc good for 5 years?"} and "the closest match to what you typed" in md(app) and "Your question" in md(app)
 
 
 def test_a_stopped_model_does_not_block_looking_things_up(monkeypatch):
     monkeypatch.setattr(assistant, "chat_models", lambda: 1 / 0)
-    monkeypatch.setattr(assistant, "_classify_with_model", lambda text, model=None: 1 / 0)
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     assert not at.exception and "The local model is not running." in [e.value for e in at.error] and at.chat_input(key="chat_input")
-    at.chat_input(key="chat_input").set_value("Is Tata good for the long term?").run()
+    at.selectbox(key="inv_type").set_value("question"); at.chat_input(key="chat_input").set_value("Is Tata good for the long term?").run()
     assert not at.exception and "Start the local model above" in " ".join(i.value for i in at.info)
 
 
@@ -251,7 +195,7 @@ def test_a_mutual_fund_is_listed_and_picking_it_shows_its_returns(app, monkeypat
     raw = {"meta": {"scheme_name": "Abc Flexi Cap Fund - Direct Plan - Growth", "fund_house": "Abc MF", "scheme_category": "Equity Scheme - Flexi Cap Fund"},
            "data": [{"date": "18-12-2026", "nav": "121.0"}, {"date": "18-12-2025", "nav": "110.0"}, {"date": "18-12-2023", "nav": "100.0"}]}
     monkeypatch.setattr(products, "_get", lambda url: raw)
-    app.chat_input(key="chat_input").set_value("abc flexi").run()
+    app.selectbox(key="inv_type").set_value("fund"); app.chat_input(key="chat_input").set_value("abc flexi").run()
     assert "Mutual fund" in app.button(key="choice_0_0").label
     app.button(key="choice_0_0").click().run()
     assert not app.exception and app.metric[0].label == "Latest NAV" and app.metric[1].label == "Yearly return, last 3 years" and app.metric[1].value == "6.6%"
@@ -261,14 +205,13 @@ def test_a_mutual_fund_is_listed_and_picking_it_shows_its_returns(app, monkeypat
     assert bars == ["① How it has done · 6.6% a year over 3 years", "② The rough patches · hardly any fall so far", "③ Good to know · all good"]
     seen = {}
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter(["ok"]))
-    app.chat_input(key="chat_input").set_value("How risky is this fund?").run()
+    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("How risky is this fund?").run()
     assert seen["subject"]["name"].startswith("Abc Flexi Cap Fund") and seen["subject"]["kind"] == "fund_equity"
 
 
 def test_a_fixed_deposit_is_worked_out_after_tax_and_inflation(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("SBI FD").run()
-    app.button(key="choice_0_0").click().run()                                            # "Fixed deposit" comes first for "SBI FD"
+    app.selectbox(key="inv_type").set_value("fd"); app.chat_input(key="chat_input").set_value("SBI FD").run()
     slab = next(sb for sb in app.selectbox if sb.label == "Your income-tax slab")
     assert slab.options[0].startswith("0%") and slab.value == 30                            # a fixed list, not a typed number
     slab.set_value(10)
@@ -285,10 +228,8 @@ def test_something_else_is_handed_to_the_question_section(app, monkeypatch):
         asked.append(question)
         yield "PPF is a government savings scheme."
     monkeypatch.setattr(assistant, "reply", fake_reply)
-    app.chat_input(key="chat_input").set_value("bitcoin").run()
-    app.button(key="choice_0_0").click().run()
-    next(b for b in app.button if b.label == "Ask the model about it").click().run()
-    assert not app.exception and asked and "bitcoin" in asked[0] and "A general question" in md(app)
+    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is bitcoin a good investment?").run()
+    assert not app.exception and asked and "bitcoin" in asked[0] and "Ask a question" in md(app)
 
 
 @pytest.mark.parametrize("text, first", [("SBI FD", "fd"), ("Bajaj Finance fixed deposit", "fd"), ("Navi Finserv NCD", "bond"), ("7.26% G-Sec", "bond"),
@@ -305,7 +246,7 @@ def test_short_keywords_do_not_match_inside_other_words():
 
 def test_post_office_monthly_income_scheme_is_found_and_pays_monthly(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
+    app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
     assert "Monthly Income Scheme" in app.button(key="choice_0_0").label and not app.warning      # found, so no "nothing matched" warning
     app.button(key="choice_0_0").click().run()
     app.number_input[0].set_value(100000.0)
@@ -314,33 +255,19 @@ def test_post_office_monthly_income_scheme_is_found_and_pays_monthly(app, monkey
     assert app.metric[1].value == "₹617" and app.metric[3].value == "₹1,00,000"           # 7.4% of ₹1 lakh / 12; the deposit comes back
     seen = {}
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter(["ok"]))
-    app.chat_input(key="chat_input").set_value("Is it good for income?").run()
+    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is it good for income?").run()
     assert "Monthly Income Scheme" in seen["subject"]["name"] and seen["subject"]["amount"] == 100000.0          # the amount typed in the form is used
 
 
 def test_scheme_limits_are_enforced(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.chat_input(key="chat_input").set_value("PPF").run()
+    app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("PPF").run()
     app.button(key="choice_0_0").click().run()
     app.number_input[0].set_value(200000.0)
     app.get("form_submit_button")[0].click().run()
     assert "at most ₹150,000 a year" in " ".join(e.value for e in app.error)
 
 
-def test_bond_terms_found_online_fill_in_the_form(app, monkeypatch):
-    from stock_research import fixed_income
-    terms = [{"isin": "INE342T07684", "name": "Navi Finserv", "url": "https://x.test/b", "ytm": 10.5, "coupon": 10.3, "rating": "A+", "agency": "CRISIL",
-              "freq": 12, "freq_text": "Monthly", "maturity": "May 2028", "years": 1.44, "face": 10000.0, "price": 10035.1}]
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    monkeypatch.setattr(fixed_income, "lookup", lambda text, progress=None, **k: dict(FOUND, candidates=[], terms=terms))
-    app.chat_input(key="chat_input").set_value("Navi Finserv Ltd. May '28").run()
-    app.button(key="choice_0_0").click().run()
-    assert not app.exception and "Terms filled in from" in md(app)
-    vals = {w.label: w.value for w in list(app.number_input) + list(app.selectbox)}
-    assert vals["Printed value (₹)"] == 10000.0 and vals["Price you would pay (₹)"] == 10035.1 and vals["Yearly interest (%)"] == 10.3
-    assert vals["Years left until repaid"] == 1.44 and vals["Interest payments a year"] == 12 and vals["Credit rating"] == "A+"
-    app.get("form_submit_button")[0].click().run()
-    assert not app.exception and app.metric[-4].label == "Yearly return if held to the end" and app.metric[-4].value == "10.50%"
 
 
 @pytest.mark.parametrize("light, strength, level", [("pro", 2, 2), ("pro", 1, 1), ("neutral", 2, 0), ("con", 1, -1), ("con", 2, -2)])
@@ -353,7 +280,7 @@ def test_good_to_know_shows_the_one_concern_that_needs_care(app, monkeypatch):
                                 {"q": "Is the price fair?", "light": "con", "answer": "Near its high.", "help": "", "strength": 1}]}
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: strong | {"symbol": sym, "name": name})
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
     text = md(app)
     assert not app.exception and "**Good to know**" in text
     good = next(m.value for m in app.markdown if m.value.startswith("**Good to know**"))
@@ -417,7 +344,7 @@ def test_a_plain_answer_ending_with_who_it_suits_keeps_that_line_as_its_own_sect
 
 def test_a_term_the_app_explains_is_answered_at_once_without_the_model(app, monkeypatch):
     monkeypatch.setattr(assistant, "reply", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no model for this")))
-    app.chat_input(key="chat_input").set_value("What is P/E?").run()
+    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("What is P/E?").run()
     text = md(app) + " ".join(c.value for c in app.caption)
     assert not app.exception and "Price compared with yearly profit (P/E)" in text and "Instant answer" in text and "ChatGPT" in text
 
@@ -446,7 +373,7 @@ def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monk
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None:
                         card(kind) | {"symbol": sym, "name": name, "value": value, "checklists": checks})
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.chat_input(key="chat_input").set_value("abc").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
     assert not at.exception
     bars = [e.label for e in at.expander]
     assert any(b.startswith(("④ What would famous investors say?", "③ What would famous investors say?")) for b in bars)
@@ -454,3 +381,17 @@ def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monk
     text = md(at)
     assert ("Return on equity the price assumes" in " ".join(m.label for m in at.metric)) == (value.get("method") == "pb")
     assert "Benjamin Graham" in text and ("embedded value" in " ".join(i.value for i in at.info)) == (not value["ok"])
+
+
+def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(app, monkeypatch):
+    from stock_research import bond_research
+    result = {"issuer": "Navi Finserv", "key": "BOND:NAVI_FINSERV", "docs": [{"url": "https://www.careratings.com/x.pdf", "title": "Navi Finserv - CARE",
+              "source": "CARE (rating agency)", "official": True, "pdf": True}], "failed": [], "passages": [], "terms": [], "picked": None, "gsec": 0.0725,
+              "facts": {"ratings": {"CARE": {"rating": "A+", "outlook": "Stable", "source": "CARE (rating agency)", "url": "x", "date": "2026-10-09"}},
+                        "worst": None, "warnings": [], "secured": ["secured"]},
+              "verdict": {"call": "Buy a small part", "colour": "orange", "reasons": ["Rating: A+ (Stable) from CARE (rating agency)."]}}
+    monkeypatch.setattr(bond_research, "research", lambda name, progress=None: progress("search", "“x”: 3 results") or result)
+    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** Buy a small part.\n\n**Key numbers:**\n\n**Watch out:**"]))
+    app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
+    assert not app.exception and "Buy a small part" in md(app) and any(m.label == "CARE" and m.value == "A+" for m in app.metric)
+    assert any("Documents read · 1 (1 official)" in e.label for e in app.expander)

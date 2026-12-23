@@ -66,10 +66,6 @@ def test_scheme_limits_spill_into_the_next_option():
     assert mis["amount"] == 900000 and any("Time Deposit, 5 years" in p["part"] for p in out["parts"])
 
 
-@pytest.mark.parametrize("text, intent", [("Compare MIS vs FD for 5 lakh", "compare"), ("ITC vs HDFC Bank", "compare"),
-                                          ("Where should I put 10 lakh for 5 years?", "plan"), ("Plan 20 lakh for 15 years", "plan")])
-def test_the_router_spots_comparisons_and_plans_by_rules(text, intent):
-    assert assistant.detect_intent(text, classify=lambda t: 1 / 0)["intent"] == intent
 
 
 @pytest.fixture
@@ -84,7 +80,7 @@ def screen(monkeypatch):
 def test_a_comparison_message_shows_the_table_and_a_written_comparison(screen, monkeypatch):
     seen = {}
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter([GOOD]))
-    screen.chat_input(key="chat_input").set_value("Compare MIS vs FD for 5 lakh").run()
+    screen.selectbox(key="inv_type").set_value("compare"); screen.chat_input(key="chat_input").set_value("Compare MIS vs FD for 5 lakh").run()
     assert not screen.exception
     table = screen.dataframe[0].value
     assert list(table["Option"]) == ["MIS", "FD"] and table["Before tax"][0] == "7.40%"
@@ -94,7 +90,7 @@ def test_a_comparison_message_shows_the_table_and_a_written_comparison(screen, m
 
 def test_a_plan_message_fills_the_form_and_works_out_the_split(screen, monkeypatch):
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
-    screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth?").run()
+    screen.selectbox(key="inv_type").set_value("plan"); screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth?").run()
     assert not screen.exception and screen.number_input(key="plan_amount_0").value == 1000000 and screen.number_input(key="plan_years_0").value == 15
     assert not screen.dataframe                                                                  # no slab in the message: it waits for the form
     screen.get("form_submit_button")[0].click().run()
@@ -115,7 +111,7 @@ def test_the_self_check_rewrites_a_bad_draft_once_and_keeps_the_better_one(scree
         yield GOOD
     monkeypatch.setattr(assistant, "reply", bad_draft)
     monkeypatch.setattr(assistant, "revise", fixed)
-    screen.chat_input(key="chat_input").set_value("Compare MIS vs FD for 5 lakh").run()
+    screen.selectbox(key="inv_type").set_value("compare"); screen.chat_input(key="chat_input").set_value("Compare MIS vs FD for 5 lakh").run()
     assert not screen.exception and calls and "₹99,999" in calls[0]
     text = " ".join(m.value for m in screen.markdown) + " ".join(c.value for c in screen.caption)
     assert "MIS suits regular income" in text and "it pays ₹99,999 a month" not in " ".join(m.value for m in screen.markdown)   # the rejected draft is gone
@@ -206,20 +202,11 @@ def test_terms_the_app_explains_are_answered_instantly_and_others_go_to_the_mode
     assert a.instant_answer("Is gold a good investment?") is None and a.instant_answer("What are mutual funds?") is None
 
 
-def test_questions_naming_no_investment_skip_the_model_router():
-    from stock_research import assistant as a
-    boom = lambda t: (_ for _ in ()).throw(AssertionError("the model should not be asked"))
-    assert a.detect_intent("Is FD better than a savings account?", classify=boom)["how"] == "rules"
-    assert a.detect_intent("What is P/E?", classify=boom)["intent"] == "question"
-    for q in ("Is ITC a good buy?", "is itc share good?", "What does Infosys do?"):
-        assert not a.clearly_general(q)
 
 
 def test_money_questions_about_bonds_compare_the_bond_options(monkeypatch):
     from stock_research import advisor, assistant, fixed_income, fund_rank
-    for q in ("I am planning to invest 20000 in bonds what is the plan?", "Where should I put 5 lakh in government bonds?"):
-        assert assistant.detect_intent(q)["intent"] == "plan" and assistant.BOND_WORDS_RE.search(q)     # the plan form asks years and slab first
-    assert assistant.detect_intent("Where should I put 10 lakh for 7 years?")["intent"] == "plan"
+    assert assistant.BOND_WORDS_RE.search("I am planning to invest 20000 in bonds") and not assistant.BOND_WORDS_RE.search("Where should I put 10 lakh?")
     monkeypatch.setattr(fixed_income, "gsec_yield", lambda: (0.07, "2026-12-23"))
     monkeypatch.setattr(fund_rank, "top", lambda cat, n=1: [{"name": f"Best {cat} Fund", "score": 90, "cagr3": 0.075, "max_drawdown": -0.01}])
     rows = {r["name"]: r for r in advisor.compare(list(advisor.BOND_CHOICES), 20000, 30)["rows"]}
@@ -232,11 +219,11 @@ def test_money_questions_about_bonds_compare_the_bond_options(monkeypatch):
 
 def test_a_follow_up_changes_the_plan_only_when_it_changes_an_input(screen, monkeypatch):
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
-    screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth at 30% slab?").run()
+    screen.selectbox(key="inv_type").set_value("plan"); screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth at 30% slab?").run()
     assert not screen.exception and screen.dataframe                                            # amount, years and slab given: runs at once
-    screen.chat_input(key="chat_input").set_value("what if I keep it 4 years?").run()
+    screen.selectbox(key="inv_type").set_value("plan"); screen.chat_input(key="chat_input").set_value("what if I keep it 4 years?").run()
     assert not screen.exception and any("years 15.0 → 4.0" in c.value for c in screen.caption)
-    screen.chat_input(key="chat_input").set_value("why is so much in the post office deposit?").run()
+    screen.selectbox(key="inv_type").set_value("question"); screen.chat_input(key="chat_input").set_value("why is so much in the post office deposit?").run()
     assert not screen.exception and len([w for w in screen.number_input if w.key.startswith("plan_years_")]) == 2   # answered, no third plan
     from stock_research import advisor
     assert advisor.plan_change({"amount": 1e6, "years": 4.0, "goal": "growth", "risk": "medium", "slab": 30.0, "senior": False},
@@ -245,7 +232,7 @@ def test_a_follow_up_changes_the_plan_only_when_it_changes_an_input(screen, monk
 
 def test_the_box_under_a_plan_asks_about_that_plan(screen, monkeypatch):
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
-    screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth at 30% slab?").run()
+    screen.selectbox(key="inv_type").set_value("plan"); screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth at 30% slab?").run()
     screen.text_input(key="plan_ask_text_0").set_value("I am in the 20% slab")
     next(b for b in screen.get("form_submit_button") if b.label == "Ask").click().run()
     assert not screen.exception and any("slab 30.0 → 20.0" in c.value for c in screen.caption)

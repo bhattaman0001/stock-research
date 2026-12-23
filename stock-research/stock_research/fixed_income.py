@@ -37,9 +37,9 @@ BOND_TYPES = {
     "taxfree": "Tax-free bond",
     "sgb": "Sovereign Gold Bond (SGB)",
 }
-RATINGS = ["Not sure", "Sovereign (government)", "AAA", "AA+", "AA", "AA-", "A+", "A", "BBB or below"]
+RATINGS = ["Not sure", "Sovereign (government)", "AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB or below"]
 _SAFE = {"Sovereign (government)", "AAA"}
-_RISKY = {"A", "BBB or below"}
+_RISKY = {"A", "A-", "BBB or below"}
 
 BOND_HELP = {
     "ytm": "The yearly return you earn if you buy at this price and hold until the bond is repaid, counting every interest payment and any gain or loss between what you pay and what you get back. Like the interest rate on a bank FD, but worked out from the price you actually pay.",
@@ -482,7 +482,7 @@ def rating_choice(rating: str) -> str:
         return r
     if r.startswith("BB") or r[:1] in "CD":
         return "BBB or below"
-    return {"A-": "A", "SOV": "Sovereign (government)"}.get(r, "Not sure")
+    return {"SOV": "Sovereign (government)"}.get(r, "Not sure")
 
 
 def parse_bond_page(page: str, url: str = "", today: date | None = None) -> dict | None:
@@ -547,16 +547,11 @@ def bond_match(terms: list[dict], typed: str) -> int | None:
 
 
 # ====================================================================================================
-# bond_lookup
-# What can be fetched about a bond from the internet, in parallel:
-#
+# government yield and bond terms
 # benchmark : the Government of India 10-year bond yield (CNBC's quote feed, then Trading Economics, then worldgovernmentbonds.com:
 #             the first one that answers wins)
-# candidates: the listed company that could be behind the bond, found through the same Yahoo search as the Company page
-# news      : Google News headlines about the borrower's bonds, ratings and borrowing
-#
-# terms     : the bond's own terms (coupon, yield, rating, payouts, maturity) from its public page on a bond platform (bond_terms.py),
-#             used to fill the form. Not every bond is on it; then the person types the terms from the offer document or broker app.
+# terms     : a bond's own terms (coupon, yield, rating, maturity) from a bond platform's public page and NSE's list of bonds traded
+#             today. Both are used by bond_research.py, which also reads the bond's documents online.
 # ====================================================================================================
 
 log = logging.getLogger(__name__)
@@ -575,7 +570,6 @@ NOISE = {"bond", "bonds", "ncd", "ncds", "debenture", "debentures", "secured", "
          "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", *MONTHS_bond_lookup, "gsec", "sdl", "tax", "free", "government", "security", "securities", "g", "sec"}
 KIND_WORDS = (("sgb", ("sgb", "sovereign gold")), ("gsec", ("gsec", "g-sec", "g sec", "government security", "government securities")),
               ("sdl", ("sdl", "state development", "state government loan")), ("taxfree", ("tax free", "tax-free")))
-RATING_WORDS = re.compile(r"crisil|icra|care ratings|care edge|india ratings|acuite|brickwork|rating|downgrad|upgrad|default|delay", re.I)
 
 
 def parse_text(query: str) -> tuple[str, str]:
@@ -638,51 +632,6 @@ def gsec_yield(fetch=None) -> tuple[float, str] | None:
         _bench_cache.update(at=now, value=value)
     return value
 
-
-def bond_news(issuer: str, items_fn=None, limit: int = 6) -> list[dict]:
-    q = urllib.parse.quote(f'"{issuer}" (NCD OR bond OR debenture OR rating) when:180d')
-    items = (items_fn or news._items)(f"https://news.google.com/rss/search?q={q}&hl=en-IN&gl=IN&ceid=IN:en")
-    seen, out = set(), []
-    for it in items:
-        title = it["title"].rsplit(" - ", 1)[0]
-        if title.lower() in seen:
-            continue
-        seen.add(title.lower())
-        out.append({"title": title, "source": it["source"], "published": it["published"], "url": it["url"],
-                    "tone": news.baseline_sentiment(title), "rating": bool(RATING_WORDS.search(title))})
-    out.sort(key=lambda n: not n["rating"])                               # rating-related first; the sort is stable, so Google's recency order is kept
-    return out[:limit]
-
-
-def lookup(query: str, progress=None, *, search_fn=None, fetch=None, items_fn=None, exists=None, terms_get=None) -> dict:
-    """Run the three online lookups at the same time. `progress(step)` is called from the calling thread as each finishes."""
-    issuer, kind = parse_text(query)
-    company_bond = kind in ("corporate", "taxfree")           # a G-Sec, SDL or SGB has no company behind it to look up
-    if company_bond and not issuer:
-        raise ValueError("Type the borrower's name, for example 'Jio Credit' or 'Muthoot Finance NCD'.")
-    tasks = {"government bond yield": lambda: gsec_yield(fetch)}
-    if company_bond:
-        tasks["listed company behind it"] = lambda: [c for c in market_data.search_listed(issuer, search_fn=search_fn, exists=exists) if c["kind"] in ("stock", "bank", "reit")][:5]
-        tasks["bond and rating news"] = lambda: bond_news(issuer, items_fn)
-        tasks["the bond's own terms"] = lambda: all_bond_terms(issuer, get=terms_get, nse_get=terms_get and (lambda u: "{\"data\": []}"))
-
-    def run(label, fn):
-        t0 = time.time()
-        try:
-            return {"step": label, "ok": True, "value": fn(), "seconds": round(time.time() - t0, 3)}
-        except Exception as exc:
-            return {"step": label, "ok": False, "value": None, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": round(time.time() - t0, 3)}
-
-    steps = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for fut in as_completed([pool.submit(run, label, fn) for label, fn in tasks.items()]):
-            r = fut.result()
-            steps[r["step"]] = r
-            if progress:
-                progress(r)
-    get = lambda label: (steps.get(label) or {}).get("value")
-    return {"issuer": issuer, "kind_guess": kind, "benchmark": get("government bond yield"), "candidates": get("listed company behind it") or [],
-            "news": get("bond and rating news"), "terms": get("the bond's own terms") or [], "steps": list(steps.values())}
 
 
 NSE_BONDS_PATH = "/api/liveBonds-traded-on-cm?type=bonds"

@@ -26,17 +26,16 @@ def test_the_screen_logs_lookups_analyses_and_answers_and_a_new_session_still_ha
     monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
     monkeypatch.setattr(products, "search_funds", lambda q: [])
-    monkeypatch.setattr(assistant, "_classify_with_model", lambda text, model=None: {"intent": "question", "name": ""})
 
     def fake_reply(history, question, symbol, model, stream=None, subject=None):
         assistant.last_context = "[F1] Pays ₹3,083 a month."
         yield "**Bottom line:** ₹3,083 a month [F1]."
     monkeypatch.setattr(assistant, "reply", fake_reply)
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
+    at.selectbox(key="inv_type").set_value("scheme"); at.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
     at.button(key="choice_0_0").click().run()
     at.get("form_submit_button")[0].click().run()
-    at.chat_input(key="chat_input").set_value("Is it good for income?").run()
+    at.selectbox(key="inv_type").set_value("question"); at.chat_input(key="chat_input").set_value("Is it good for income?").run()
     assert not at.exception and [r["kind"] for r in storage.recent(10)] == ["ask", "analysis", "lookup"]
     ask = storage.recent(1)[0]
     assert ask["response"] == "**Bottom line:** ₹3,083 a month [F1]." and ask["meta"]["model"] == "gemma4:12b" and ask["meta"]["unsupported_numbers"] == []
@@ -52,7 +51,6 @@ def _offline(monkeypatch, context):
     monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
     monkeypatch.setattr(products, "search_funds", lambda q: [])
-    monkeypatch.setattr(assistant, "_classify_with_model", lambda text, model=None: {"intent": "question", "name": ""})
     monkeypatch.setattr(assistant, "build_context", lambda *a, **k: context)
     calls = []
     monkeypatch.setattr(assistant, "reply", lambda *a, **k: calls.append(1) or iter(["**Bottom line:** fresh answer.\n**Key numbers:**\n- a\n**Watch out:**\n- b"]))

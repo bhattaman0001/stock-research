@@ -59,42 +59,11 @@ def items(*titles):
     return lambda url: [{"title": t, "source": "ET", "published": "2026-12-10", "url": "https://x.test/" + str(i)} for i, t in enumerate(titles)]
 
 
-def test_rating_headlines_come_first_and_duplicates_are_dropped():
-    got = bl.bond_news("Abc", items_fn=items("Abc raises funds - ET", "CRISIL upgrades Abc bonds - Mint", "Abc raises funds - Mint"))
-    assert [n["title"] for n in got] == ["CRISIL upgrades Abc bonds", "Abc raises funds"] and got[0]["rating"] and not got[1]["rating"]
 
 
-def test_lookup_runs_the_three_fetches_at_the_same_time_and_reports_each_from_the_calling_thread():
-    import threading
-    seen, started = [], []
-    def slow_fetch(url):
-        started.append(time.time()); time.sleep(0.3); return PAGE
-    def slow_items(url):
-        started.append(time.time()); time.sleep(0.3); return [{"title": "Jio Credit raises funds - ET", "source": "ET", "published": "2026-12-10", "url": ""}]
-    def slow_search(q):
-        started.append(time.time()); time.sleep(0.3); return [{"symbol": "JIOFIN.NS", "longname": "Jio Financial Services", "quoteType": "EQUITY"}]
-    def slow_terms(url):
-        started.append(time.time()); time.sleep(0.3); return "<html>no bonds</html>"
-    t0 = time.time()
-    r = bl.lookup("Jio Credit bonds", progress=lambda s: seen.append(threading.current_thread()), search_fn=slow_search, fetch=slow_fetch, items_fn=slow_items, exists=lambda s: False, terms_get=slow_terms)
-    assert time.time() - t0 < 0.8 and max(started) - min(started) < 0.2          # four 0.3 s fetches took about 0.3 s, not 1.2 s
-    assert set(seen) == {threading.current_thread()}
-    assert r["benchmark"][0] == pytest.approx(0.0722) and [c["symbol"] for c in r["candidates"]] == ["JIOFIN"] and r["news"][0]["title"] == "Jio Credit raises funds"
 
 
-def test_one_failed_source_is_reported_and_the_others_still_return():
-    def boom(url):
-        raise TimeoutError("timed out")
-    r = bl.lookup("Jio Credit bonds", search_fn=lambda q: [], fetch=boom, items_fn=items("Jio Credit raises funds - ET"), exists=lambda s: False, terms_get=boom)
-    assert r["benchmark"] is None and r["news"] and not [s for s in r["steps"] if s["step"] == "government bond yield"][0]["ok"]
-    assert "TimeoutError" in [s for s in r["steps"] if not s["ok"]][0]["detail"]
 
 
-def test_a_government_bond_skips_the_company_search_and_the_news():
-    r = bl.lookup("SGB 2031", fetch=lambda u: PAGE)
-    assert [s["step"] for s in r["steps"]] == ["government bond yield"] and r["candidates"] == [] and r["news"] is None
 
 
-def test_a_company_bond_needs_a_borrower_name():
-    with pytest.raises(ValueError, match="borrower"):
-        bl.lookup("bonds ncd", fetch=lambda u: PAGE)

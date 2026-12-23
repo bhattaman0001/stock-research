@@ -1,0 +1,313 @@
+"""Bond research: search the web for a bond's documents, read them into the RAG store, and decide buy or not with fixed rules.
+
+  1. search   : keyless DuckDuckGo searches for the borrower's rating rationales, offer documents and terms
+  2. read     : each page or PDF found is fetched and its text kept (official sources first: rating agencies, NSE, BSE, SEBI, the borrower)
+  3. index    : the text goes into research.db as documents and chunks, and is embedded into LanceDB (llm.embed_pending)
+  4. retrieve : the passages closest to the questions a bond buyer asks (rating, terms, security, defaults, finances)
+  5. decide   : Python reads the ratings, outlook and warning words out of the text, adds the bond's terms and the government yield,
+                and calls it with fixed rules; the local model then writes the answer from these facts and passages only
+"""
+
+import io
+import logging
+import re
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+
+from stock_research import config, fixed_income, news, storage
+
+log = logging.getLogger(__name__)
+
+SEARCH_URL = "https://lite.duckduckgo.com/lite/?q="
+SEARCHES = ("{n} NCD credit rating rationale", "{n} NCD prospectus pdf", "{n} NCD coupon maturity tranche", "{n} rating downgrade default")
+OFFICIAL = {"crisil.com": "CRISIL (rating agency)", "icra.in": "ICRA (rating agency)", "careratings.com": "CARE (rating agency)",
+            "careedge.in": "CARE (rating agency)", "indiaratings.co.in": "India Ratings (rating agency)", "acuite.in": "Acuité (rating agency)",
+            "infomerics.com": "Infomerics (rating agency)", "brickworkratings.com": "Brickwork (rating agency)", "nseindia.com": "NSE",
+            "bseindia.com": "BSE", "sebi.gov.in": "SEBI"}
+SKIP = ("youtube.com", "facebook.com", "twitter.com", "x.com", "instagram.com", "linkedin.com", "duckduckgo.com")
+MAX_DOCS = 8
+MAX_PAGES = 25
+MAX_CHARS = 60_000
+TIMEOUT_S = 20
+QUESTIONS = ("credit rating and outlook of the debentures", "coupon interest rate, tenure and maturity of the NCD issue",
+             "secured or unsecured, security cover and who ranks first", "default, delay, downgrade or rating watch",
+             "capital adequacy, bad loans (NPA), profit and liquidity of the company")
+
+
+def _get(url: str) -> tuple[bytes, str]:
+    req = urllib.request.Request(url, headers=news.UA)
+    with urllib.request.urlopen(req, timeout=TIMEOUT_S, context=config.SSL_CONTEXT) as r:
+        return r.read(8_000_000), r.headers.get("Content-Type", "")
+
+
+def web_search(query: str, get=None) -> list[dict]:
+    """[{url, title}] from one DuckDuckGo search (the lite page needs no key)."""
+    body = (get or _get)(SEARCH_URL + urllib.parse.quote(query))[0].decode("utf-8", "ignore")
+    out = []
+    for href, title in re.findall(r"<a[^>]+href=\"([^\"]+)\"[^>]*class=.result-link.[^>]*>(.*?)</a>", body, re.S):
+        m = re.search(r"uddg=([^&]+)", href)
+        url = urllib.parse.unquote(m.group(1)) if m else href
+        if url.startswith("http") and not any(s in url for s in SKIP):
+            out.append({"url": url, "title": re.sub(r"<[^>]+>|\s+", " ", title).strip()})
+    return out
+
+
+def source_of(url: str, issuer: str = "") -> tuple[str, bool]:
+    """('CARE (rating agency)', True) for an official source; (domain, False) for the rest (bond platforms, news, blogs)."""
+    host = urllib.parse.urlparse(url).netloc.lower().removeprefix("www.")
+    for dom, name in OFFICIAL.items():
+        if host == dom or host.endswith("." + dom):
+            return name, True
+    first = (issuer.split() or [""])[0].lower()
+    if first and len(first) > 2 and first in host:
+        return f"{issuer} (the borrower's own site)", True
+    return host, False
+
+
+def rank(results: list[dict], issuer: str) -> list[dict]:
+    """Unique links, official ones first, PDFs before pages, and only those that name the borrower."""
+    words = [w for w in re.findall(r"[a-z]+", issuer.lower()) if len(w) > 2]
+    seen, out = set(), []
+    for r in results:
+        key = r["url"].split("#")[0]
+        text = (r["url"] + " " + r["title"]).lower().replace("_", " ").replace("-", " ")
+        if key in seen or (words and not any(w in text for w in words)):
+            continue
+        seen.add(key)
+        name, official = source_of(key, issuer)
+        out.append({**r, "url": key, "source": name, "official": official, "pdf": key.lower().endswith(".pdf")})
+    return sorted(out, key=lambda r: (not r["official"], not r["pdf"]))
+
+
+def text_of(body: bytes, ctype: str, url: str) -> str:
+    """Plain text from a PDF (first pages) or a web page."""
+    if "pdf" in ctype.lower() or url.lower().endswith(".pdf") or body[:5] == b"%PDF-":
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(body)) as pdf:
+            return "\n\n".join((p.extract_text() or "") for p in pdf.pages[:MAX_PAGES])[:MAX_CHARS]
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(body, "html.parser")
+    for tag in soup(["script", "style", "nav", "header", "footer", "noscript"]):
+        tag.decompose()
+    text = soup.get_text("\n")
+    return re.sub(r"\n\s*\n+", "\n\n", text)[:MAX_CHARS]
+
+
+def doc_key(issuer: str) -> str:
+    """The 'symbol' the bond's documents are stored under in research.db and LanceDB."""
+    return "BOND:" + re.sub(r"[^A-Z0-9]+", "_", issuer.upper()).strip("_")
+
+
+# ---------------------------------------------------------------- facts read out of the documents
+
+RATING_RE = re.compile(r"\b(CRISIL|ICRA|CARE|IND|ACUITE|ACUITÉ|INFOMERICS|IVR|BWR|BRICKWORK)\s*\]?\s*\(?\s*"
+                       r"(AAA|AA\+|AA-|AA|A\+|A-|A|BBB\+|BBB-|BBB|BB\+|BB-|BB|B\+|B-|B|C|D)(?![A-Za-z0-9+\-])"      # not 'A1+' (a short-term rating)
+                       r"(?:\s*\(?\s*[;/,(]?\s*(Stable|Positive|Negative|Developing|CE)?)?", re.I)
+SCALE = ["AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-", "BB+", "BB", "BB-", "B+", "B", "B-", "C", "D"]
+AGENCY = {"IND": "India Ratings", "IVR": "Infomerics", "BWR": "Brickwork", "ACUITÉ": "Acuité", "ACUITE": "Acuité", "INFOMERICS": "Infomerics",
+          "BRICKWORK": "Brickwork"}
+# Real events only: rating rationales always list what 'could lead to a downgrade' and cite the 'policy on default recognition'.
+WARN_RE = re.compile(r"\b(downgraded (?:to|from)|revised (?:downwards|down) (?:to|from)|has defaulted|defaulted on|default on (?:its|the) |"
+                     r"delays? in (?:debt )?servicing|delayed (?:payment|servicing)|placed (?:on|under) (?:rating |credit )?watch with negative|"
+                     r"outlook (?:has been )?revised to negative|issuer not cooperating|moved to (?:the )?non-cooperating)", re.I)
+SECURED_RE = re.compile(r"\b(secured|unsecured|subordinated)\b(?:[^.]{0,40})\b(redeemable )?(non[- ]convertible debentures|ncds?|debentures)\b", re.I)
+
+
+def ratings_in(text: str) -> list[dict]:
+    """Every rating mention: [{'agency', 'rating', 'outlook'}], in the order found."""
+    out = []
+    for m in RATING_RE.finditer(text):
+        ag, r, outlook = m.group(1).upper(), m.group(2).upper(), (m.group(3) or "").capitalize()
+        if r in SCALE:
+            out.append({"agency": AGENCY.get(ag, ag), "rating": r, "outlook": outlook})
+    return out
+
+
+DATE_RE = re.compile(r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(20\d\d)\b")
+
+
+def dated(text: str) -> str:
+    """The date a rationale opens with ('October 09, 2026' -> '2026-10-09'), '' when none is in its first lines."""
+    m = DATE_RE.search(text[:600])
+    if not m:
+        return ""
+    from datetime import datetime
+    return datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%B %d %Y").date().isoformat()
+
+
+def read_facts(docs: list[dict]) -> dict:
+    """What fixed rules can read from the documents: each agency's rating, warning events, secured or not.
+
+    A rationale opens with its date and the current rating (its history table repeats old ones), so each agency's rating is the first
+    one in its newest document. The agencies' own documents count first; ratings quoted elsewhere are used only when no rationale was
+    read. The rating the call uses is the middle one across agencies (the lower middle when even), so one odd source cannot swing it."""
+    warnings, secured = [], set()
+    own_docs = [d for d in docs if "(rating agency)" in d["source"]]
+    by_agency: dict = {}
+    for d in sorted(own_docs or docs, key=lambda d: dated(d["text"]), reverse=True):     # newest first; undated last
+        firsts = {}
+        for r in ratings_in(d["text"]):
+            firsts.setdefault(r["agency"], r)
+        for a, r in firsts.items():
+            by_agency.setdefault(a, {"rating": r["rating"], "outlook": r["outlook"], "source": d["source"], "url": d["url"], "date": dated(d["text"])})
+    for d in docs:
+        for m in WARN_RE.finditer(d["text"]):
+            line = d["text"][max(0, m.start() - 120): m.end() + 120].replace("\n", " ")
+            if not re.search(r"\bno (instance of )?(default|delay)|not defaulted|without any delay|could lead|would lead|may lead", line, re.I):
+                warnings.append({"word": m.group(1).lower(), "context": re.sub(r"\s+", " ", line).strip(), "source": d["source"], "url": d["url"]})
+        secured |= {m.group(1).lower() for m in SECURED_RE.finditer(d["text"])}
+    newest = max((r["date"] for r in by_agency.values() if r["date"]), default="")
+    if newest:                                                      # a rating two years older than the newest one is out of date
+        cutoff = date.fromisoformat(newest).replace(year=int(newest[:4]) - 2).isoformat()
+        by_agency = {a: r for a, r in by_agency.items() if not r["date"] or r["date"] >= cutoff}
+    ranked = sorted(by_agency.values(), key=lambda r: SCALE.index(r["rating"]))
+    middle = ranked[len(ranked) // 2] if ranked else None
+    return {"ratings": by_agency, "worst": middle, "warnings": warnings[:8], "secured": sorted(secured)}
+
+
+def verdict(facts: dict, terms: dict | None, gsec: float | None) -> dict:
+    """Buy or not, by fixed rules. Returns {'call', 'colour', 'reasons'}.
+
+    No rating found: not enough to judge. Default, delay, downgrade or a negative watch in the documents: do not buy.
+    BBB or below: do not buy. AA- or better: buy if it pays at least 0.5 points over the government bond. A+ to A-: only a small part,
+    and only if it pays at least 2 points more, the price for the extra risk. Unsecured or subordinated: one step stricter."""
+    w, reasons = facts["worst"], []
+    spread = (terms["ytm"] / 100 - gsec) if terms and terms.get("ytm") is not None and gsec else None
+    if not w:
+        return {"call": "Not enough to judge", "colour": "gray",
+                "reasons": ["No credit rating was found in the documents read. Find the rating rationale before deciding."]}
+    step = SCALE.index(w["rating"])
+    reasons.append(f"Rating: {w['rating']}" + (f" ({w['outlook']})" if w["outlook"] else "") + f" from {w['source']}" + (f" ({w['date']})" if w.get("date") else "") + (f"; {len(facts['ratings'])} agencies rate it" if len(facts["ratings"]) > 1 else "") + ".")
+    serious = facts["warnings"]
+    if w.get("date") and (date.today() - date.fromisoformat(w["date"])).days > 548:
+        reasons.append(f"That rating is from {w['date'][:4]}: look for a newer rating rationale before buying.")
+    if serious or w["outlook"] == "Negative":
+        reasons.append("The documents mention " + (f"'{serious[0]['word']}'" if serious else "a negative outlook") + ": a warning sign.")
+        return {"call": "Do not buy", "colour": "red", "reasons": reasons}
+    weaker = bool(set(facts["secured"]) & {"unsecured", "subordinated"}) and "secured" not in facts["secured"]
+    if weaker:
+        step += 1
+        reasons.append("The debentures are unsecured or subordinated: repaid after secured lenders if things go wrong.")
+    if spread is not None:
+        reasons.append(f"Pays {terms['ytm']:.2f}% a year if held to the end, {spread * 100:+.2f} points over the government bond ({gsec:.2%}).")
+    if step >= SCALE.index("BBB+"):
+        reasons.append("BBB and below is the lowest investment grade or worse: the chance of missed payments is real.")
+        return {"call": "Do not buy", "colour": "red", "reasons": reasons}
+    if step <= SCALE.index("AA-"):
+        if spread is not None and spread < 0.005:
+            reasons.append("It pays too little over the government bond for a company's risk.")
+            return {"call": "Do not buy", "colour": "orange", "reasons": reasons}
+        return {"call": "Buy", "colour": "green", "reasons": reasons + ([] if spread is not None else ["Its yield was not found: check the price before buying."])}
+    if spread is None:
+        reasons.append("Its yield was not found, so the extra pay for the risk cannot be checked.")
+        return {"call": "Only a small part, after checking the yield", "colour": "orange", "reasons": reasons}
+    if spread >= 0.02:
+        reasons.append("A-range ratings carry more risk; the extra pay covers it, so keep it to a small part of your money.")
+        return {"call": "Buy a small part", "colour": "orange", "reasons": reasons}
+    reasons.append("For an A-range rating it should pay at least 2 points over the government bond; it does not.")
+    return {"call": "Do not buy", "colour": "red", "reasons": reasons}
+
+
+# ---------------------------------------------------------------- the pipeline
+
+def research(name: str, progress=None, *, get=None, embed=None, search=None, terms_fn=None, gsec_fn=None) -> dict:
+    """Run the whole pipeline for a bond named in plain words ('Navi Finserv NCD May 2028'). `progress(step, detail)` is called as it goes."""
+    say = progress or (lambda step, detail="": None)
+    issuer, _ = fixed_income.parse_text(name)
+    if not issuer:
+        raise ValueError("Type the borrower's name, for example 'Navi Finserv NCD' or 'Muthoot Finance NCD 2028'.")
+    key = doc_key(issuer)
+    found = []
+    with ThreadPoolExecutor(max_workers=len(SEARCHES)) as pool:
+        for q, res in zip(SEARCHES, pool.map(lambda q: _safe(lambda: web_search(q.format(n=issuer), get=get), []), SEARCHES)):
+            found += res
+            say("search", f"“{q.format(n=issuer)}”: {len(res)} results")
+    links = rank(found, issuer)[:MAX_DOCS]
+    say("found", f"{len(links)} documents to read ({sum(l['official'] for l in links)} official)")
+
+    def read(link):
+        try:
+            body, ctype = (get or _get)(link["url"])
+            return {**link, "text": text_of(body, ctype, link["url"]), "error": None}
+        except Exception as exc:
+            return {**link, "text": "", "error": f"{type(exc).__name__}: {str(exc)[:80]}"}
+    with ThreadPoolExecutor(max_workers=max(1, len(links))) as pool:
+        tried = list(pool.map(read, links))
+    docs = tried
+    for d in docs:
+        say("read", ("✓ " if d["text"] else "✗ ") + f"{d['source']}: {d['title'][:70] or d['url']}" + (f" ({d['error']})" if d["error"] else ""))
+    phrase = re.compile(r"\s+".join(map(re.escape, issuer.split())), re.I)            # 'Muthoot Finance', not 'Muthoot Fincorp'
+    docs = [d for d in docs if len(d["text"]) > 200 and phrase.search(d["title"] + " " + d["text"][:400])]     # about this borrower, not its parent
+    today = date.today().isoformat()
+    for d in docs:
+        storage.add_document(key, "bond_doc", d["title"] or d["url"], today, d["url"], d["source"], d["text"])
+    from stock_research import llm
+    added = _safe(lambda: llm.embed_pending(embed=embed), 0)
+    say("index", f"{len(docs)} documents in the research store, {added} new passages embedded")
+    passages = []
+    for q in QUESTIONS:
+        for p in _safe(lambda: (search or llm.search)(q, symbol=key, k=2, doc_types=("bond_doc",)), []):
+            if p["text"] not in {x["text"] for x in passages}:
+                passages.append({**p, "question": q})
+    say("retrieve", f"{len(passages)} passages picked for the questions a buyer asks")
+    terms = _safe(lambda: (terms_fn or fixed_income.all_bond_terms)(issuer), [])
+    tm = terms[fixed_income.best_bond(terms, name)] if terms else None
+    gsec = _safe(lambda: (gsec_fn or fixed_income.gsec_yield)(), None)
+    gsec = gsec[0] if gsec else None
+    facts = read_facts(docs)
+    call = verdict(facts, tm, gsec)
+    say("decide", call["call"])
+    return {"issuer": issuer, "key": key, "docs": [{k: d[k] for k in ("url", "title", "source", "official", "pdf")} for d in docs],
+            "failed": [{"url": d["url"], "source": d["source"], "error": d["error"] or "too little text"} for d in tried if d not in docs],
+            "passages": passages, "terms": terms, "picked": tm, "gsec": gsec, "facts": facts, "verdict": call}
+
+
+def _safe(fn, default):
+    try:
+        return fn()
+    except Exception as exc:
+        log.info("bond research step failed: %s", exc)
+        return default
+
+
+BOND_FORMAT = """Write for someone deciding whether to buy this bond. Use only the fact sheet, and quote the documents only through it.
+
+**Bottom line:** one sentence that states the call exactly as the fact sheet gives it (Buy / Buy a small part / Do not buy / Not enough to judge)
+and the main reason.
+
+**Key numbers:**
+- rating(s) with agency and outlook, the yield and what it pays over the government bond, maturity, secured or not
+
+**Watch out:**
+- the risks the documents name (cite the fact), and what to check before buying
+
+**Not covered:** what the documents did not say that matters (leave out if nothing)"""
+BOND_REQUIRED = ["**Bottom line:**", "**Key numbers:**", "**Watch out:**"]
+
+
+def subject(r: dict, name: str) -> dict:
+    """The fact sheet subject the local model writes from: Python's call and reasons, the terms, and the retrieved passages."""
+    v, f, tm = r["verdict"], r["facts"], r["picked"]
+    lines = [f"Bond researched: {name} (borrower {r['issuer']}). The call, decided by fixed Python rules: {v['call']}."]
+    lines += [f"Reason for the call: {x}" for x in v["reasons"]]
+    lines += [f"Rating found: {a} rated it {x['rating']}" + (f" ({x['outlook']})" if x["outlook"] else "") + f", in a document from {x['source']}."
+              for a, x in f["ratings"].items()]
+    if f["secured"]:
+        lines.append("The documents describe the debentures as: " + ", ".join(f["secured"]) + ".")
+    lines += [f"Warning word '{w['word']}' in {w['source']}: \"{w['context'][:220]}\"" for w in f["warnings"][:4]]
+    if tm and fixed_income.typed_terms(name) and fixed_income.bond_match(r["terms"], name) is None:
+        lines.append("No bond matching the maturity or coupon typed was found; the terms below are of this borrower's closest listed bond.")
+    if tm:
+        lines.append(f"Bond terms ({tm.get('source', 'bond platform')}): {tm['coupon']:g}% coupon, matures {tm['maturity']}, yield {tm['ytm']:g}% a year, "
+                     f"price ₹{tm['price']:,.2f} for ₹{tm['face']:,.0f} face value, rating there {tm['rating'] or 'not shown'}.")
+    else:
+        lines.append("The bond's own terms (coupon, price, maturity) were not found on the bond platform or NSE.")
+    if r["gsec"]:
+        lines.append(f"The government's 10-year bond pays {r['gsec']:.2%} a year.")
+    lines += [f"From the document '{p['title'][:80]}' ({p['source']}), about {p['question']}: \"{re.sub(r'\s+', ' ', p['text'])[:600]}\""
+              for p in r["passages"][:8]]
+    if not r["docs"]:
+        lines.append("No documents about this bond could be read online.")
+    return {"symbol": None, "name": name, "sector": "Bond", "kind": "bond", "notes": lines, "format": BOND_FORMAT, "required": BOND_REQUIRED}

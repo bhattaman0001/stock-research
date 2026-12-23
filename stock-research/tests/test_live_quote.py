@@ -56,7 +56,7 @@ def test_the_screen_says_live_or_last_session_clearly(monkeypatch):
     monkeypatch.setattr(products, "search_funds", lambda q_: [])
     monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
     at = AppTest.from_string("from stock_research import app\napp.page_home()", default_timeout=30).run()
-    at.chat_input(key="chat_input").set_value("ABC").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("ABC").run()
     assert not at.exception and "Live · 12:00 IST" in " ".join(m.value for m in at.markdown)
     q["session"] = "last"
     app._quote.clear()

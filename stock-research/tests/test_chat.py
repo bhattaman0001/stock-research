@@ -94,32 +94,7 @@ def test_python_adds_costs_tax_suitability_and_the_comparison_map():
     assert "Cost to buy ₹100,000 and later sell it" in share and "first ₹125,000 of long-term gains" in share
 
 
-@pytest.mark.parametrize("text, has_subject, model_says, intent", [
-    ("ITC", False, None, "investment"),                                           # a bare name: rules, no model call
-    ("Parag Parikh Flexi Cap", False, None, "investment"),
-    ("Is it good for 5 years?", True, None, "followup"),                          # a pronoun with something analysed above
-    ("Is Tata good for the long term?", False, {"intent": "question", "name": ""}, "question"),
-    ("Is ITC good for 5 years?", False, {"intent": "investment_question", "name": "ITC"}, "investment_question"),
-    ("Is ITC good?", False, {"intent": "investment_question", "name": ""}, "question"),     # a named question needs a name
-])
-def test_intent_is_decided_by_rules_first_then_the_model(text, has_subject, model_says, intent):
-    calls = []
-    def classify(t):
-        calls.append(t)
-        return model_says
-    out = chat.detect_intent(text, has_subject, classify)
-    assert out["intent"] == intent and (calls == [] if model_says is None else calls == [text])
 
 
-def test_a_stopped_model_makes_a_question_general_not_an_error():
-    assert chat.detect_intent("Is Tata good for the long term?", classify=lambda t: 1 / 0) == {"intent": "question", "name": "", "how": "rules (the model is not running)"}
 
 
-def test_the_router_graph_sends_names_to_the_investment_agent_and_questions_to_the_question_agent():
-    found = {"matches": [{"category": "listed"}], "errors": []}
-    r = chat.route("ITC", find=lambda name: found)
-    assert r["agent"] == "investment" and r["found"] is found and r["name"] == "ITC"
-    r = chat.route("Is ITC good for 5 years?", classify=lambda t: {"intent": "investment_question", "name": "ITC"}, find=lambda name: found)
-    assert r["agent"] == "investment" and r["intent"] == "investment_question" and r["name"] == "ITC"
-    r = chat.route("What is NAV?", classify=lambda t: {"intent": "question", "name": ""}, find=lambda name: 1 / 0)
-    assert r["agent"] == "question" and "found" not in r
