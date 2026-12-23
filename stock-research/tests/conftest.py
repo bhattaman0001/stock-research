@@ -59,3 +59,13 @@ def no_model_warm_up(monkeypatch):
     """The screen loads the model in the background on start; tests never touch the real Ollama."""
     from stock_research import llm
     monkeypatch.setattr(llm, "warm_up", lambda model: None)
+
+
+@pytest.fixture(autouse=True)
+def no_fund_ranking(monkeypatch):
+    """Looking up a fund would download its whole category to rank it: tests skip that unless they set it up."""
+    from stock_research import fund_rank
+    monkeypatch.setattr(fund_rank, "position", lambda *a, **k: None)
+    def offline(*a, **k):
+        raise ConnectionError("tests do not download fund histories")
+    monkeypatch.setattr(fund_rank, "_navall_text", offline)          # so the planner's three-plan view falls back to the single plan

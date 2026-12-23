@@ -42,6 +42,15 @@ every draft (numbers not in the fact sheet, missing sections, numbers without a 
 gets its draft and the list of problems for one rewrite, the better of the two is kept, and the screen says what was fixed.
 Every query and answer is saved to `data/logs/queries.log` and the `query_log` table of `data/research.db`.
 
+**Three plans for any amount** (`advisor.three_plans`): Safe, Balanced and Growth differ only in the equity share (Balanced = the
+planner's own rule, Safe = half of it, Growth = 1.5x + 10%, capped for income and safety goals). The equity part goes into the
+top-ranked funds (`fund_rank`); `simulate` gives each plan's bad, typical and good case after tax, the chance of ending below the money
+put in, and the year from which even the bad case is above it.
+
+**Track record** (`ledger`): each share card shows how often the same price rules were followed by a rise on this share in the past,
+against any day; the sidebar's Track record shows how often the app's own calls turned out right once they fell due.
+`python -m stock_research.fund_rank "Mid Cap"` prints a category's ranking.
+
 ## Official sources and retrieval (RAG)
 | Source | What | How often |
 |---|---|---|
@@ -72,6 +81,9 @@ pytest
 | `fixed_income.py` | Bond maths and questions, fixed deposits, government small-savings schemes (update the rates each quarter), bond terms from a bond platform, online bond lookup |
 | `advisor.py` | The comparison and planner agents: parsing amounts, years, goals and risk; side-by-side facts; the rule-based plan |
 | `products.py` | Mutual funds (AMFI NAVs via mfapi.in) and the finder that lists everything a typed name could be |
+| `fund_rank.py` | Ranks every Direct-Growth fund in an AMFI category (3-yr SIP XIRR 35%, Sortino 25%, worst fall 20%, beating the median 20%); NAVs cached weekly |
+| `simulate.py` | Monte Carlo of a plan: real monthly fund returns replayed in 12-month blocks, 5,000 paths, after tax: bad / typical / good case per year |
+| `ledger.py` | Every share decision and plan written down and checked when due; the price rules backtested on each share's last 5 years |
 | `portfolio.py` | Position sizing; the decision panel (1 month, 3 months, 1 year+; quantities) |
 | `research.py` | The share card (prices, health, news, two paths, holding history, decision panel, official filings) and views of the stored data |
 | `assistant.py` | Glossary and plain words, investment knowledge (types, tax rules, costs: update `TAX` after each Budget), the fact-sheet chat, the intent router and agents |

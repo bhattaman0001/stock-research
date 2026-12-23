@@ -481,6 +481,15 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
             card["setup"] = portfolio.share_setup(card, df=df, quote=quote)
         except Exception as exc:                        # the card still works without it
             steps.append({"step": "decision panel", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
+        from stock_research import ledger
+        t0 = time.time()
+        try:                                            # the call goes into the ledger; the same rules are replayed on this share's past
+            ledger.record_share(card.get("setup"))
+            card["backtest"] = ledger.backtest_cached(symbol, df)
+            steps.append({"step": "track record", "ok": True, "detail": "", "seconds": round(time.time() - t0, 3)})
+        except Exception as exc:
+            card["backtest"] = None
+            steps.append({"step": "track record", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": round(time.time() - t0, 3)})
     return card
 
 
@@ -493,5 +502,6 @@ def card_lines(card: dict) -> list[str]:
     out += [f"Headline ({h['published']}, {h['source']}): {h['title']}" for h in card["headlines"]]
     if card.get("setup"):
         from stock_research import portfolio
-        out = portfolio.setup_lines(card["setup"]) + out          # the decision first: it is what the answer should lead with
+        from stock_research import ledger
+        out = portfolio.setup_lines(card["setup"]) + ledger.backtest_lines(card.get("backtest")) + out   # the decision first, then how far to trust it
     return out

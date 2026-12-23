@@ -214,10 +214,12 @@ def _fixed_choices(p: Profile) -> list[str]:
     return ["td3" if p.years >= 3 else "td2"]
 
 
-def plan(p: Profile) -> dict:
+def plan(p: Profile, share: float | None = None) -> dict:
+    """The split for one profile. `share` overrides the equity share the rules would pick (the three-plan view passes its own)."""
     if p.amount <= 0 or p.years <= 0:
         raise ValueError("Give an amount and a number of years above zero.")
-    eq = round(p.amount * equity_share(p), -3)
+    share = equity_share(p) if share is None else share
+    eq = round(p.amount * share, -3)
     left = p.amount - eq
     parts = []
     choices = _fixed_choices(p)
@@ -249,7 +251,7 @@ def plan(p: Profile) -> dict:
              + (", aged 60 or over" if p.senior else "") + ".",
              f"Rules used (Python, fixed): equity share for {RISKS[p.risk]} risk is "
              f"{EQUITY_BY_RISK[p.risk]:.0%}; none under 3 years, half for 3-5 years, at most 20% for income and 10% for safety goals. "
-             f"Here that gives {equity_share(p):.0%} in equity. Fixed parts go to government options in this order, each up to its limit: "
+             f"Here that gives {share:.0%} in equity. Fixed parts go to government options in this order, each up to its limit: "
              + ", ".join(fixed_income.SCHEMES[k].name for k in choices) + "."]
     for i, part in enumerate(parts, 1):
         if part["rate"] is None:
@@ -266,7 +268,89 @@ def plan(p: Profile) -> dict:
         lines.append(f"Fixed parts together: ₹{total:,.0f} put in, ₹{interest:,.0f} of interest after tax over their terms.")
     subject = {"symbol": None, "name": f"Plan for ₹{p.amount:,.0f} over {p.years:g} years", "sector": "Plan", "kind": "plan", "amount": p.amount,
                "slab": p.slab, "notes": lines, "format": PLAN_FORMAT, "required": PLAN_REQUIRED}
-    return {"parts": parts, "subject": subject, "equity_share": equity_share(p)}
+    return {"parts": parts, "subject": subject, "equity_share": share}
+
+
+# ---------------------------------------------------------------- three plans, each with a range of outcomes
+# The same profile is planned three ways (Safe, Balanced, Growth) that differ only in how much goes into equity. The fixed part uses
+# the planner's own government choices; the equity part goes into the top-ranked funds (fund_rank) of a few categories; simulate.run
+# then replays those funds' real past returns to show a bad, typical and good case for every year.
+
+STYLES = {"safe": "Safe", "balanced": "Balanced", "growth": "Growth"}
+SLEEVES = {   # how each plan's equity part is shared between fund categories (the best-ranked fund of each is used)
+    "safe": {"Nifty 50 Index": 1.0},
+    "balanced": {"Nifty 50 Index": 0.5, "Flexi Cap": 0.5},
+    "growth": {"Flexi Cap": 0.5, "Mid Cap": 0.3, "Nifty 50 Index": 0.2},
+}
+
+
+def plan_mixes(p: Profile) -> dict[str, float]:
+    """The share of the amount that goes into equity in each of the three plans: {'safe': .., 'balanced': .., 'growth': ..}, each 0 to 1."""
+    balanced = equity_share(p)                         # the planner's own rule: 0 under 3 years, halved for 3-5, capped for income/safety
+    if balanced == 0:
+        return {"safe": 0.0, "balanced": 0.0, "growth": 0.0}
+    cap = {"income": 0.35, "safety": 0.20}.get(p.goal, 0.90)        # even the Growth plan keeps most of an income or safety goal fixed
+    return {"safe": round(balanced / 2, 2), "balanced": balanced, "growth": round(min(cap, balanced * 1.5 + 0.10), 2)}
+
+
+def three_plans(p: Profile, top_fn=None, nav_fn=None, paths: int | None = None) -> dict:
+    """{'plans': [{'style', 'label', 'equity_share', 'parts', 'funds', 'sim'}...], 'subject'}: three versions of the plan, each with
+    the funds it would use and its simulated range."""
+    from stock_research import fund_rank, simulate
+    top_fn = top_fn or (lambda cat: fund_rank.top(cat, 1)[0])
+    nav_fn = nav_fn or fund_rank.sim_history
+    mixes = plan_mixes(p)
+    plans, picked = [], {}
+    for style, label in STYLES.items():
+        share = max(0.0, min(1.0, float(mixes[style])))
+        base = plan(p, share=share)
+        fixed = [x for x in base["parts"] if x["rate"] is not None]
+        equity = sum(x["amount"] for x in base["parts"] if x["rate"] is None)
+        funds, returns, weights = [], None, None
+        if equity > 0:
+            for cat, w in SLEEVES[style].items():
+                if cat not in picked:
+                    picked[cat] = top_fn(cat)
+                f = picked[cat]
+                funds.append({"category": cat, "weight": w, "amount": round(equity * w, -2), **{k: f.get(k) for k in
+                              ("code", "name", "rank", "score", "sip_xirr", "cagr3", "cagr5", "max_drawdown")}})
+            returns = simulate.joint_returns({f["name"]: nav_fn(f["code"], f["category"]) for f in funds})
+            weights = {f["name"]: f["weight"] for f in funds}
+        sim = simulate.run(fixed, equity, returns, weights, p.years, **({"paths": paths} if paths else {}))
+        plans.append({"style": style, "label": label, "equity_share": share, "equity": equity, "parts": fixed, "funds": funds, "sim": sim})
+    return {"plans": plans, "subject": _plans_subject(p, plans)}
+
+
+def _plans_subject(p: Profile, plans: list[dict]) -> dict:
+    lines = [f"Profile: ₹{p.amount:,.0f} for {p.years:g} years, goal {GOALS[p.goal]}, risk {RISKS[p.risk]}, tax slab {p.slab:g}%"
+             + (", aged 60 or over" if p.senior else "") + ".",
+             "Three plans differ only in the equity share. Ranges come from replaying the chosen funds' real monthly returns of up to the "
+             "last 10 years (before a fund existed, its category's average) in random 12-month blocks (5,000 paths), after tax; bad case = 1 path in 10 did worse, good case = 1 in 10 did better."]
+    for pl in plans:
+        f = pl["sim"]["final"]
+        safe = f"the bad case is above the money put in from year {f['safe_year']:g}" if f["safe_year"] else "the bad case stays below the money put in"
+        lines.append(f"{pl['label']} plan: {pl['equity_share']:.0%} in equity (₹{pl['equity']:,.0f}), ₹{p.amount - pl['equity']:,.0f} fixed. After "
+                     f"{p.years:g} years, after tax: bad case ₹{f['p10']:,.0f}, typical ₹{f['p50']:,.0f} (about {f['yearly_p50']:.1%} a year), good case "
+                     f"₹{f['p90']:,.0f}; chance of ending below the ₹{f['put_in']:,.0f} put in: {f['loss_chance']:.0%}; {safe}.")
+        if pl["equity"] > 0:
+            lines.append(f"{pl['label']} plan, equity fall along the way: in the bad case the equity part drops {-f['equity_dip']:.0%} from a high at some point.")
+        for x in pl["parts"]:
+            again = (f"; the range assumes it is reinvested at the same rate for the remaining {p.years - x['years']:g} years"
+                     if x["years"] and x["years"] < p.years else "")
+            lines.append(f"{pl['label']} plan, fixed: ₹{x['amount']:,.0f} in {x['part']} at {x['rate']}% for {x['years']:g} years{again}.")
+        for fd in pl["funds"]:
+            lines.append(f"{pl['label']} plan, equity: ₹{fd['amount']:,.0f} in {fd['name']} (#{fd['rank']} in {fd['category']}, score {fd['score']:.0f}/100; "
+                         f"3-year SIP return {fd['sip_xirr']:.1%}, worst fall in 5 years {fd['max_drawdown']:.0%}).")
+    lines.append("Put the equity part in through monthly instalments over 6-12 months (an STP from a liquid fund) rather than all on one day.")
+    return {"symbol": None, "name": f"Three plans for ₹{p.amount:,.0f} over {p.years:g} years", "sector": "Plan", "kind": "plan",
+            "amount": p.amount, "slab": p.slab, "notes": lines, "format": PLANS_FORMAT, "required": PLAN_REQUIRED}
+
+
+PLANS_FORMAT = """ANSWER FORMAT (plain words, short sentences, Indian number style):
+**Bottom line:** which of the three plans fits this profile best and why, in one or two sentences; name its funds and amounts; bold the plan.
+**Key numbers:** one bullet per plan: equity share, typical and bad-case value after tax, chance of ending below the money put in, with fact ids.
+**Watch out:** 1 to 3 bullets: the bad case, the equity fall along the way, lock-ins, and that the ranges replay the past, with fact ids.
+**Not covered:** one line on what is missing (leave out if nothing)."""
 
 
 def profile_from_text(text: str) -> dict:

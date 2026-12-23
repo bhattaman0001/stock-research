@@ -1,0 +1,98 @@
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from stock_research import fund_rank as fr
+
+REAL_POSITION = fr.position          # conftest swaps fr.position out for every test; this file tests the real one
+REAL_NAVALL = fr._navall_text
+
+
+@pytest.fixture(autouse=True)
+def real_fund_ranking(monkeypatch):
+    """conftest blocks fund downloads for every test; here every download is faked, so the real reader is put back."""
+    monkeypatch.setattr(fr, "_navall_text", REAL_NAVALL)
+
+NAVALL = """Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+
+Open Ended Schemes(Equity Scheme - Flexi Cap Fund)
+
+1;INF1;-;Steady Flexi Cap Fund;Direct Plan;Growth;150.0;22-Dec-2026
+2;INF2;-;Steady Flexi Cap Fund;Direct Plan;IDCW Payout;150.0;22-Dec-2026
+3;INF3;-;Jumpy Flexi Cap Fund;Direct Plan;Growth;150.0;22-Dec-2026
+4;INF4;-;Jumpy Flexi Cap Fund;Regular Plan;Growth;140.0;22-Dec-2026
+5;INF5;-;Slow Flexi Cap Fund;Direct Plan;Growth;120.0;22-Dec-2026
+6;INF6;-;Baby Flexi Cap Fund;Direct Plan;Growth;11.0;22-Dec-2026
+
+Open Ended Schemes(Other Scheme - Index Funds)
+
+7;INF7;-;Abc Nifty 50 Index Fund;Direct Plan;Growth;20.0;22-Dec-2026
+8;INF8;-;Abc Nifty Next 50 Index Fund;Direct Plan;Growth;20.0;22-Dec-2026
+"""
+
+
+def navall_get(url):
+    return NAVALL.encode()
+
+
+def fake_mfapi(paths: dict[int, np.ndarray]):
+    """mfapi.in answers for each code: daily NAVs ending 22 Dec 2026."""
+    def get(url):
+        code = int(url.rsplit("/", 1)[-1])
+        nav = paths[code]
+        idx = pd.bdate_range(end="2026-12-22", periods=len(nav))
+        return {"meta": {"scheme_name": f"Fund {code}", "fund_house": "X", "scheme_category": "Equity Scheme - Flexi Cap Fund"},
+                "data": [{"date": d.strftime("%d-%m-%Y"), "nav": f"{v:.4f}"} for d, v in zip(idx[::-1], nav[::-1])]}
+    return get
+
+
+def paths():
+    n = 252 * 6
+    t = np.arange(n)
+    rng = np.random.default_rng(0)
+    return {1: 100 * 1.13 ** (t / 252) * (1 + 0.01 * np.sin(t / 30)),                              # 13% a year, smooth
+            3: 100 * 1.15 ** (t / 252) * np.exp(np.cumsum(rng.normal(0, 0.02, n)) * 0.6 - 0.0) ,  # a bit more, much jumpier
+            5: 100 * 1.06 ** (t / 252),                                                           # 6% a year, smooth
+            6: 10 * 1.10 ** (np.arange(252) / 252)}                                               # only 1 year old
+
+
+def test_the_universe_keeps_direct_growth_only_and_filters_index_names():
+    flexi = fr.universe("Flexi Cap", navall_get)
+    assert [f["code"] for f in flexi] == [1, 3, 5, 6]               # no IDCW, no Regular plan
+    assert [f["code"] for f in fr.universe("Nifty 50 Index", navall_get)] == [7]     # not 'Nifty Next 50'
+
+
+def test_xirr_matches_a_known_rate():
+    flows = [(date(2025, 1, 1), -100.0), (date(2026, 1, 1), 110.0)]
+    assert fr.xirr(flows) == pytest.approx(0.10, abs=1e-3)
+    assert fr.xirr([(date(2025, 1, 1), -100.0)]) is None
+
+
+def test_a_sip_into_a_steady_10pc_fund_earns_about_10pc():
+    idx = pd.bdate_range(end="2026-12-22", periods=252 * 4)
+    nav = pd.Series(100 * 1.10 ** (np.arange(len(idx)) / 252), index=idx)
+    assert fr.sip_xirr(nav, 3) == pytest.approx(0.10, abs=0.01)
+    assert fr.cagr(nav, 3) == pytest.approx(0.10, abs=0.01)
+    assert fr.max_drawdown(nav) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_the_category_is_ranked_best_first_and_a_young_fund_is_left_out():
+    res = fr.rank_category("Flexi Cap", get=fake_mfapi(paths()), navall_get=navall_get)
+    codes = [r["code"] for r in res["rows"]]
+    assert 6 not in codes and res["skipped"] == 1                    # under 3 years of history
+    assert codes[-1] == 5                                            # the slow fund is last
+    assert [r["rank"] for r in res["rows"]] == [1, 2, 3] and res["rows"][0]["score"] >= res["rows"][1]["score"]
+    again = fr.rank_category("Flexi Cap")                            # cached: no downloads needed
+    assert [r["code"] for r in again["rows"]] == codes
+
+
+def test_a_fund_knows_its_place_and_the_lines_name_the_best(monkeypatch):
+    fr.rank_category("Flexi Cap", get=fake_mfapi(paths()), navall_get=navall_get)
+    pos = REAL_POSITION(5, "Equity Scheme - Flexi Cap Fund", "Slow Flexi Cap Fund")
+    assert pos["rank"] == 3 and pos["count"] == 3
+    lines = fr.rank_lines(pos)
+    assert lines[0].startswith("Rank in its category (Flexi Cap") and "#3 of 3" in lines[0]
+    assert any(l.startswith("Best in Flexi Cap:") for l in lines)
+    assert REAL_POSITION(5, "Debt Scheme - Gilt Fund") is None

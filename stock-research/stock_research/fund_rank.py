@@ -1,0 +1,339 @@
+"""Fund ranking: every Direct-Growth fund in an AMFI category, scored on what an investor actually lived through, best first.
+
+Parts (each section below keeps its own notes):
+  universe: which funds are in a category, read from AMFI's daily NAV file (it lists every scheme under its category heading).
+  history: each fund's daily NAVs from mfapi.in, kept in research.db and refreshed once a week.
+  metrics: SIP return (XIRR), Sortino, worst fall, consistency against the category, 3- and 5-year yearly returns.
+  ranking: the metrics turned into a 0-100 score inside the category; the top funds feed the planner.
+
+Run: python -m stock_research.fund_rank "Flexi Cap"
+"""
+
+import json
+import math
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import date, datetime, timedelta
+
+import numpy as np
+import pandas as pd
+
+from stock_research import news, products, storage
+
+
+# ====================================================================================================
+# universe
+# AMFI's NAVAll.txt lists schemes under headings like "Open Ended Schemes(Equity Scheme - Flexi Cap Fund)". The same category appears
+# under two spellings ("Equity Scheme - ..." and "Equity Schemes - ..."), so each category below is a pattern on the heading.
+# ====================================================================================================
+
+CATEGORIES = {   # label: (pattern on the AMFI heading, optional pattern the scheme name must match, kind)
+    "Large Cap": (r"equity schemes? - large cap", None, "equity"),
+    "Flexi Cap": (r"equity schemes? - flexi cap", None, "equity"),
+    "Large & Mid Cap": (r"equity schemes? - large & mid cap", None, "equity"),
+    "Mid Cap": (r"equity schemes? - mid cap", None, "equity"),
+    "Small Cap": (r"equity schemes? - small cap", None, "equity"),
+    "ELSS (tax saving)": (r"equity schemes? - elss", None, "equity"),
+    "Nifty 50 Index": (r"index funds", r"nifty ?50 index(?! ?equal)", "equity"),
+    "Aggressive Hybrid": (r"hybrid schemes? - aggressive hybrid", None, "hybrid"),
+    "Balanced Advantage": (r"hybrid schemes? - (balanced advantage|dynamic asset allocation)", None, "hybrid"),
+    "Short Duration Debt": (r"(debt scheme - short duration|debt oriented schemes - short term)", None, "debt"),
+    "Corporate Bond": (r"corporate bond", None, "debt"),
+}
+HEADING = re.compile(r"^Open Ended Schemes\s*\((.*)\)\s*$")
+_navall: dict = {}
+
+
+def _navall_text(get=None) -> str:
+    if get:
+        return get(news.AMFI_NAV_URL).decode("utf-8", "ignore")
+    if not _navall or (datetime.now() - _navall["at"]).total_seconds() > 6 * 3600:
+        _navall.update(at=datetime.now(), text=news._fetch(news.AMFI_NAV_URL).decode("utf-8", "ignore"))
+    return _navall["text"]
+
+
+def universe(category: str, get=None) -> list[dict]:
+    """Every Direct-Growth scheme in one category: [{code, name}]. IDCW (dividend) options and Regular plans are left out."""
+    head_re, name_re, _ = CATEGORIES[category]
+    out, current, seen = [], "", set()
+    for line in _navall_text(get).splitlines():
+        line = line.strip()
+        if m := HEADING.match(line):
+            current = m.group(1).lower()
+            continue
+        parts = line.split(";")
+        if len(parts) < 6 or not parts[0].strip().isdigit() or not re.search(head_re, current):
+            continue
+        name = parts[3].strip()
+        plan, option = (parts[4].lower(), parts[5].lower()) if len(parts) >= 8 else (name.lower(), name.lower())
+        if "direct" not in plan or "growth" not in option or "idcw" in option:
+            continue
+        if name_re and not re.search(name_re, name.lower()):
+            continue
+        code = int(parts[0])
+        if code not in seen:
+            seen.add(code)
+            out.append({"code": code, "name": name})
+    return out
+
+
+# ====================================================================================================
+# history
+# Daily NAVs per fund, kept in research.db (table fund_nav) so a category is downloaded once a week, not on every question.
+# ====================================================================================================
+
+REFRESH_DAYS = 7
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS fund_nav (code INTEGER, date TEXT, nav REAL, PRIMARY KEY (code, date));
+CREATE TABLE IF NOT EXISTS fund_meta (code INTEGER PRIMARY KEY, name TEXT, house TEXT, category TEXT, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS fund_rank (category TEXT PRIMARY KEY, computed_at TEXT, rows TEXT);
+"""
+
+
+def _connect():
+    conn = storage.connect()
+    conn.executescript(_SCHEMA)
+    return conn
+
+
+def history(code: int, get=None, force: bool = False) -> pd.Series:
+    """Daily NAV for one fund as a Series indexed by date (oldest first). Downloaded when missing or older than a week."""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT fetched_at FROM fund_meta WHERE code=?", (code,)).fetchone()
+        fresh = row and datetime.fromisoformat(row[0]) > datetime.now() - timedelta(days=REFRESH_DAYS)
+        if force or get or not fresh:
+            raw = (get or products._get)(f"{products.API}/{code}")
+            data = [(datetime.strptime(r["date"], "%d-%m-%Y").strftime("%Y-%m-%d"), float(r["nav"])) for r in raw.get("data") or [] if float(r["nav"]) > 0]
+            meta = raw.get("meta") or {}
+            with conn:
+                conn.execute("DELETE FROM fund_nav WHERE code=?", (code,))
+                conn.executemany("INSERT OR REPLACE INTO fund_nav VALUES (?,?,?)", [(code, d, v) for d, v in data])
+                conn.execute("INSERT OR REPLACE INTO fund_meta VALUES (?,?,?,?,?)", (code, meta.get("scheme_name", ""), meta.get("fund_house", ""),
+                             meta.get("scheme_category", ""), datetime.now().isoformat(timespec="seconds")))
+        rows = conn.execute("SELECT date, nav FROM fund_nav WHERE code=? ORDER BY date", (code,)).fetchall()
+    return pd.Series([v for _, v in rows], index=pd.to_datetime([d for d, _ in rows]), name=code, dtype=float)
+
+
+def monthly(nav: pd.Series) -> pd.Series:
+    """Month-end NAVs (the last published NAV of each month)."""
+    return nav.resample("ME").last().dropna()
+
+
+# ====================================================================================================
+# metrics
+# All worked out on the last 5 years (or what there is, at least 3). Returns are after the fund's own fees (NAVs already are).
+# ====================================================================================================
+
+MIN_YEARS = 3.0
+WINDOW_YEARS = 5
+RISK_FREE = 0.065          # yearly; roughly a 1-year government bill, the bar a fund's extra risk has to beat
+
+
+def xirr(flows: list[tuple[date, float]]) -> float | None:
+    """The yearly rate that makes the cash flows (money in negative, money out positive) add up to zero, by bisection."""
+    if not flows or all(f >= 0 for _, f in flows) or all(f <= 0 for _, f in flows):
+        return None
+    t0 = flows[0][0]
+    def npv(r):
+        return sum(f / (1 + r) ** ((d - t0).days / 365.25) for d, f in flows)
+    lo, hi = -0.99, 10.0
+    if npv(lo) * npv(hi) > 0:
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if npv(lo) * npv(mid) <= 0:
+            hi = mid
+        else:
+            lo = mid
+    return (lo + hi) / 2
+
+
+def sip_xirr(nav: pd.Series, years: int = 3, monthly_amount: float = 10000.0) -> float | None:
+    """What a monthly SIP over the last `years` actually earned a year: one buy on each month's first NAV, valued at the latest NAV."""
+    end = nav.index[-1]
+    start = end - pd.DateOffset(years=years)
+    if nav.index[0] > start:
+        return None
+    buys = nav[nav.index >= start].groupby(nav[nav.index >= start].index.to_period("M")).head(1)
+    units = sum(monthly_amount / v for v in buys.values)
+    flows = [(d.date(), -monthly_amount) for d in buys.index] + [(end.date(), units * nav.iloc[-1])]
+    return xirr(flows)
+
+
+def cagr(nav: pd.Series, years: int) -> float | None:
+    end = nav.index[-1]
+    past = nav[nav.index <= end - pd.DateOffset(years=years)]
+    if past.empty:
+        return None
+    span = (end - past.index[-1]).days / 365.25
+    return (nav.iloc[-1] / past.iloc[-1]) ** (1 / span) - 1 if span > 0 else None
+
+
+def max_drawdown(nav: pd.Series) -> float:
+    """The biggest fall from a high, as a negative fraction (-0.35 = fell 35% from its peak)."""
+    return float((nav / nav.cummax() - 1).min())
+
+
+def sortino(m: pd.Series) -> float | None:
+    """Yearly return above the risk-free rate, per unit of downside swing (only the falling months count as risk)."""
+    r = m.pct_change().dropna()
+    if len(r) < 12:
+        return None
+    excess = r - RISK_FREE / 12
+    down = np.sqrt((np.minimum(excess, 0) ** 2).mean()) * math.sqrt(12)
+    return float(excess.mean() * 12 / down) if down > 0 else None
+
+
+def metrics(nav: pd.Series) -> dict | None:
+    """The numbers one fund is judged on, or None when it has less than 3 years of history."""
+    if nav.empty or (nav.index[-1] - nav.index[0]).days / 365.25 < MIN_YEARS:
+        return None
+    recent = nav[nav.index >= nav.index[-1] - pd.DateOffset(years=WINDOW_YEARS)]
+    return {"sip_xirr": sip_xirr(nav, 3), "sortino": sortino(monthly(recent)), "max_drawdown": max_drawdown(recent),
+            "cagr3": cagr(nav, 3), "cagr5": cagr(nav, 5), "as_of": str(nav.index[-1].date()),
+            "years": round((nav.index[-1] - nav.index[0]).days / 365.25, 1)}
+
+
+def consistency(monthlies: dict[int, pd.Series]) -> dict[int, float]:
+    """For each fund: the share of rolling 1-year periods (one per month, last 3 years) in which it beat the category's median fund."""
+    rolling = pd.DataFrame({c: m.pct_change(12) for c, m in monthlies.items()}).dropna(how="all")
+    rolling = rolling[rolling.index >= rolling.index.max() - pd.DateOffset(years=3)]
+    median = rolling.median(axis=1)
+    return {c: float((rolling[c] > median)[rolling[c].notna()].mean()) for c in rolling if rolling[c].notna().sum() >= 12}
+
+
+# ====================================================================================================
+# ranking
+# Each metric is turned into a percentile inside the category (1.0 = best of all), then weighted. SIP return counts most: it is what
+# a monthly investor really earned. Sortino and worst fall reward a smoother ride; consistency rewards beating peers year after year.
+# ====================================================================================================
+
+WEIGHTS = {"sip_xirr": 0.35, "sortino": 0.25, "max_drawdown": 0.20, "consistency": 0.20}
+CACHE_DAYS = 7
+
+
+def score(rows: list[dict]) -> list[dict]:
+    """Add 'score' (0-100) and 'rank' to each row, best first. A missing metric scores as the category's middle."""
+    df = pd.DataFrame(rows)
+    total = pd.Series(0.0, index=df.index)
+    for k, w in WEIGHTS.items():
+        pct = df[k].rank(pct=True) if k in df and df[k].notna().any() else pd.Series(0.5, index=df.index)
+        total += w * pct.fillna(0.5)
+    df["score"] = (total * 100).round(0)
+    df = df.sort_values(["score", "sip_xirr"], ascending=False).reset_index(drop=True)
+    df["rank"] = df.index + 1
+    return json.loads(df.to_json(orient="records"))
+
+
+def rank_category(category: str, get=None, navall_get=None, force: bool = False, workers: int = 8) -> dict:
+    """{'category', 'computed_at', 'count', 'rows': [...best first]}. Cached for a week in research.db."""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT computed_at, rows FROM fund_rank WHERE category=?", (category,)).fetchone()
+    if row and not (force or get) and datetime.fromisoformat(row[0]) > datetime.now() - timedelta(days=CACHE_DAYS):
+        rows = json.loads(row[1])
+        return {"category": category, "computed_at": row[0], "count": len(rows), "rows": rows}
+    funds = universe(category, navall_get)
+    if not funds:
+        raise ValueError(f"No Direct-Growth funds found under '{category}' in AMFI's list.")
+
+    def one(f):
+        try:
+            return f, history(f["code"], get)
+        except Exception:
+            return f, pd.Series(dtype=float)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        loaded = list(pool.map(one, funds))
+    rows, monthlies = [], {}
+    for f, nav in loaded:
+        m = metrics(nav)
+        if m:
+            rows.append({"code": f["code"], "name": f["name"], **m})
+            monthlies[f["code"]] = monthly(nav[nav.index >= nav.index[-1] - pd.DateOffset(years=WINDOW_YEARS)])
+    if not rows:
+        raise ValueError(f"No fund in '{category}' has {MIN_YEARS:g} years of NAV history yet.")
+    cons = consistency(monthlies)
+    for r in rows:
+        r["consistency"] = cons.get(r["code"])
+    ranked = score(rows)
+    now = datetime.now().isoformat(timespec="seconds")
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO fund_rank VALUES (?,?,?)", (category, now, json.dumps(ranked)))
+    return {"category": category, "computed_at": now, "count": len(ranked), "rows": ranked, "skipped": len(funds) - len(ranked)}
+
+
+def category_average(category: str) -> pd.Series:
+    """The category's average monthly return, month by month, over every ranked fund that existed that month."""
+    rows = rank_category(category)["rows"]
+    rets = pd.DataFrame({r["code"]: monthly(history(r["code"])).pct_change() for r in rows})
+    return rets.mean(axis=1).dropna()
+
+
+def sim_history(code: int, category: str) -> pd.Series:
+    """A month-end value series for simulating this fund: its own returns since launch, and before that its category's average
+    return. A fund launched in 2022 would otherwise bring only a rising market into the simulation, with no 2020 crash in it."""
+    own = monthly(history(code)).pct_change().dropna()
+    avg = category_average(category)
+    rets = pd.concat([avg[avg.index < own.index.min()], own]) if len(own) else avg
+    return (1 + rets).cumprod()
+
+
+def top(category: str, n: int = 1, **kw) -> list[dict]:
+    return rank_category(category, **kw)["rows"][:n]
+
+
+def category_of(amfi_category: str) -> str | None:
+    """Which ranked category a fund's own AMFI category text (from mfapi.in) belongs to, if any."""
+    low = (amfi_category or "").lower()
+    for label, (head_re, name_re, _) in CATEGORIES.items():
+        if name_re is None and re.search(head_re, low):
+            return label
+    return None
+
+
+def position(code: int, amfi_category: str, name: str = "") -> dict | None:
+    """Where one fund stands in its category: {'category', 'rank', 'count', 'score', 'row', 'best'}, or None if not ranked."""
+    label = "Nifty 50 Index" if re.search(CATEGORIES["Nifty 50 Index"][1], name.lower()) else category_of(amfi_category)
+    if not label:
+        return None
+    r = rank_category(label)
+    for row in r["rows"]:
+        if row["code"] == code:
+            return {"category": label, "rank": row["rank"], "count": r["count"], "score": row["score"], "row": row, "best": r["rows"][0]}
+    return {"category": label, "rank": None, "count": r["count"], "score": None, "row": None, "best": r["rows"][0]}
+
+
+def rank_lines(pos: dict) -> list[str]:
+    """Plain fact lines about a fund's place in its category, for the chat model."""
+    out = []
+    if pos["rank"]:
+        r = pos["row"]
+        out.append(f"Rank in its category ({pos['category']}, Direct-Growth funds with 3+ years of history): #{pos['rank']} of {pos['count']}, "
+                   f"score {pos['score']:.0f}/100 (SIP return 35%, Sortino 25%, worst fall 20%, beating the category median 20%).")
+        out.append(_metric_line("This fund", r))
+    else:
+        out.append(f"Not ranked in {pos['category']}: less than {MIN_YEARS:g} years of NAV history.")
+    if pos["best"] and (not pos["row"] or pos["best"]["code"] != pos["row"]["code"]):
+        out.append(_metric_line(f"Best in {pos['category']}: {pos['best']['name']}", pos["best"]))
+    return out
+
+
+def _metric_line(who: str, r: dict) -> str:
+    def p(x):
+        return "n/a" if x is None else f"{x:.1%}"
+    parts = [f"3-year SIP return {p(r.get('sip_xirr'))} a year", f"3-year return {p(r.get('cagr3'))} a year", f"5-year {p(r.get('cagr5'))} a year",
+             f"worst fall in 5 years {p(r.get('max_drawdown'))}"]
+    if r.get("sortino") is not None:
+        parts.append(f"Sortino {r['sortino']:.2f}")
+    if r.get("consistency") is not None:
+        parts.append(f"beat the category median in {r['consistency']:.0%} of rolling years")
+    return f"{who}: " + "; ".join(parts) + "."
+
+
+if __name__ == "__main__":
+    cat = sys.argv[1] if len(sys.argv) > 1 else "Flexi Cap"
+    res = rank_category(cat, force="--force" in sys.argv)
+    print(f"{cat}: {res['count']} funds ranked ({res['computed_at']})")
+    for r in res["rows"][:10]:
+        print(f"#{r['rank']:>2} {r['score']:>4.0f}  SIP {r['sip_xirr'] or 0:6.1%}  fall {r['max_drawdown']:6.1%}  {r['name']}")

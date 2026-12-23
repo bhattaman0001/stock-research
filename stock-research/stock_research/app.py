@@ -422,6 +422,13 @@ def _horizons(card: dict, setup: dict, key: int | str) -> None:
                        + (f", sell {h['sell_qty']}" if h["sell_qty"] else ""))
         good, bad = plain_reasons(h["why"])
         st.markdown("  \n".join([f":green[▲] {g}" for g in good[:2]] + [f":red[▼] {b}" for b in bad[:2]]) or "No strong sign either way.")
+        if (bt := ((card.get("backtest") or {}).get("horizons") or {}).get(pick)) and bt["calls"]["buy"]["n"]:
+            b, a = bt["calls"]["buy"], bt["all"]
+            colour = "green" if bt["edge"] and bt["edge"] >= 0.05 else "orange" if bt["edge"] and bt["edge"] > 0 else "red"
+            st.caption(f":material/fact_check: **Track record on this share:** after a buy call it was higher :{colour}[**{b['up_share']:.0%}**] of the time "
+                       f"({b['n']} calls, average {b['avg_ret']:+.1%}), against {a['up_share']:.0%} on any day.",
+                       help="The same price rules replayed on every 5th trading day of the last 5 years, each time seeing only the prices up to that day. "
+                            "The business-health part of the score cannot be replayed, so it is left out of this check.")
     with right:
         st.plotly_chart(compact_chart(card["symbol"], setup, h), width="stretch", key=f"setup_chart_{key}", config={"displayModeBar": False},
                         alt=f"{card['name']}: the last 3 months, with the exit price, the target, and the prices it bounced from and turned down at")
@@ -820,6 +827,12 @@ def _fund_view(t: dict) -> None:
         st.metric("Worst fall so far", f"{f['worst_fall']:.0%}", "from a high, in its history", delta_color="off", border=True)
         st.metric("Plan type", ("Direct" if f["direct"] else "Regular") + " · " + ("Growth" if f["growth"] else "Payout"),
                   "lower fee" if f["direct"] else "higher fee", delta_color="off" if f["direct"] else "inverse", border=True)
+        if (rk := f.get("rank")) and rk.get("rank"):
+            st.metric(f"Rank in {rk['category']}", f"#{rk['rank']} of {rk['count']}", f"score {rk['score']:.0f}/100", delta_color="off", border=True,
+                      help="Among Direct-Growth funds with 3+ years of history in its AMFI category. Score: 3-year SIP return 35%, Sortino "
+                           "(return per unit of downside swing) 25%, worst fall in 5 years 20%, how often it beat the category's middle fund 20%.")
+    if (rk := f.get("rank")) and rk.get("best"):
+        _rank_block(rk, f["code"], t["id"])
 
     best = f"{rets[longest]:.1%} a year over {longest}" if longest else "too new to say"
     with st.expander(f"① How it has done · {best}", icon=":material/trending_up:", key=f"fund_bar1_{t['id']}"):
@@ -849,6 +862,24 @@ def _fund_view(t: dict) -> None:
         st.caption(f":material/verified: Official NAV from AMFI: **₹{o['nav']:.4f}** on {o['date']}. History from mfapi.in, which republishes AMFI's data. " + DECISION_NOTE)
     else:
         st.caption("NAVs from AMFI via mfapi.in. " + DECISION_NOTE)
+
+
+def _rank_block(rk: dict, code: int, key) -> None:
+    """The top 5 of the fund's category, with this fund marked: the 'is there a better one?' answer."""
+    from stock_research import fund_rank
+    rows = fund_rank.rank_category(rk["category"])["rows"]
+    best = rows[0]
+    label = ("it is the best in its category" if best["code"] == code else f"best is {best['name']}")
+    with st.expander(f"⓪ Compared with its category · {label}", icon=":material/leaderboard:", key=f"fund_rank_{key}"):
+        show = rows[:5] + [r for r in rows[5:] if r["code"] == code]
+        st.dataframe(pd.DataFrame([{"Rank": r["rank"], "Fund": ("▶ " if r["code"] == code else "") + r["name"], "Score": r["score"],
+                                    "3-yr SIP return": r["sip_xirr"], "3-yr return": r["cagr3"], "Worst fall (5 yrs)": r["max_drawdown"],
+                                    "Beat the median": r["consistency"]} for r in show]),
+                     hide_index=True, width="stretch",
+                     column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d"),
+                                    **{c: st.column_config.NumberColumn(format="percent") for c in
+                                       ("3-yr SIP return", "3-yr return", "Worst fall (5 yrs)", "Beat the median")}})
+        st.caption(f"{rk['count']} Direct-Growth funds with 3+ years of NAVs in {rk['category']}, from AMFI's list; NAVs refreshed weekly.")
 
 
 def _fd_view(t: dict) -> None:
@@ -1307,10 +1338,19 @@ def _plan_view(t: dict, model: str) -> None:
         go = st.form_submit_button("Make the plan", icon=":material/calculate:", type="primary")
     if go or ("result" not in t and pf.get("amount") and pf.get("years")):
         try:
-            t["result"] = advisor.plan(advisor.Profile(amount, years, goal, risk, slab, senior))
+            profile = advisor.Profile(amount, years, goal, risk, slab, senior)
+            t["result"] = advisor.plan(profile)
+            t["plans"], t["plans_error"] = None, None
+            with st.spinner("Ranking funds and simulating 5,000 futures for each plan…"):
+                try:
+                    t["plans"] = advisor.three_plans(profile)
+                    from stock_research import ledger
+                    ledger.record_plan(amount, years, t["plans"]["plans"])
+                except Exception as exc:                 # no network or too little fund history: the single rule-based plan still shows
+                    t["plans_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
             t.pop("answer", None)
             t.pop("revised", None)
-            _log("analysis", t["text"], "\n".join(t["result"]["subject"]["notes"]), category="plan",
+            _log("analysis", t["text"], "\n".join(_plan_subject(t)["notes"]), category="plan",
                  inputs={"amount": amount, "years": years, "goal": goal, "risk": risk, "slab": slab, "senior": senior})
         except ValueError as exc:
             st.error(str(exc))
@@ -1318,10 +1358,15 @@ def _plan_view(t: dict, model: str) -> None:
     if "result" not in t:
         st.caption("Fill in the amount and years, then press the button.")
         return
+    if t.get("plans"):
+        _three_plans_block(t)
+    elif t.get("plans_error"):
+        st.warning("The three plans with ranges could not be worked out (" + t["plans_error"] + "). The single rule-based plan is below.",
+                   icon=":material/cloud_off:")
     parts = t["result"]["parts"]
     fixed = [p for p in parts if p["rate"] is not None]
     total = sum(p["amount"] for p in parts)
-    _section("②", "Where the money goes", f"{_amt(total)} split by fixed rules: "
+    _section("③" if t.get("plans") else "②", "Where the money goes" + (" · the Balanced plan in detail" if t.get("plans") else ""), f"{_amt(total)} split by fixed rules: "
              f"{t['result']['equity_share']:.0%} in shares or equity funds for growth, the rest in government-backed options.")
     left, right = st.columns([2, 3], vertical_alignment="center")
     with left:
@@ -1338,7 +1383,7 @@ def _plan_view(t: dict, model: str) -> None:
             with st.container(border=True):
                 st.markdown(f"**{p['part'].split(' (')[0]}** · {_amt(p['amount'])} ({p['amount'] / total:.0%})  \n"
                             f":gray[{'market-linked' if p['rate'] is None else str(p['rate']) + '% a year'} · {does}]")
-    _section("③", "What it adds up to", "Totals for the fixed parts, after tax at your slab, over each part's own term.")
+    _section("④" if t.get("plans") else "③", "What it adds up to", "Totals for the fixed parts, after tax at your slab, over each part's own term.")
     with st.container(horizontal=True):
         st.metric("Amount planned", _amt(total), border=True)
         st.metric("Fixed, government-backed", _amt(sum(p["amount"] for p in fixed)), f"{sum(p['amount'] for p in fixed) / total:.0%} of it", delta_color="off", border=True)
@@ -1356,7 +1401,54 @@ def _plan_view(t: dict, model: str) -> None:
                      alt="Each part of the plan: amount, rate, what it pays out and what comes back at the end")
     st.caption(f"A rule-based starting point, worked out by Python: {t['result']['equity_share']:.0%} in equity, the rest in government options. "
                "The rules are listed in the facts below. " + DECISION_NOTE)
-    _question_answer(t, model, t["result"]["subject"])
+    _question_answer(t, model, _plan_subject(t))
+
+
+def _plan_subject(t: dict) -> dict:
+    """What the model writes from: the three plans when they were worked out, else the single rule-based plan."""
+    return t["plans"]["subject"] if t.get("plans") else t["result"]["subject"]
+
+
+PLAN_COLOUR = {"safe": "#0B84E5", "balanced": "#0F766E", "growth": "#E2590F"}
+
+
+def _three_plans_block(t: dict) -> None:
+    """Three plans side by side: how much goes where, which funds, and the bad / typical / good case after tax, year by year."""
+    plans, pf = t["plans"]["plans"], t["result"]["subject"]
+    put_in = plans[0]["sim"]["final"]["put_in"]
+    _section("②", "Three ways to do it", f"Same {_amt(put_in)}, three equity shares. Ranges replay the chosen funds' real past returns "
+             "(5,000 simulated futures, after tax): bad case = 1 in 10 did worse.")
+    cols = st.columns(3, gap="small")
+    for col, pl in zip(cols, plans):
+        f = pl["sim"]["final"]
+        with col, st.container(border=True):
+            st.markdown(f"#### :{'blue' if pl['style'] == 'safe' else 'green' if pl['style'] == 'balanced' else 'orange'}[{pl['label']}]")
+            st.caption(f"{pl['equity_share']:.0%} equity · {1 - pl['equity_share']:.0%} fixed")
+            st.metric("Typical at the end", _amt(f["p50"]), f"≈ {f['yearly_p50']:.1%} a year", delta_color="off")
+            st.markdown(f":red[Bad case {_amt(f['p10'])}] · :green[good {_amt(f['p90'])}]")
+            st.caption(f"Chance of ending below {_amt(put_in)}: **{f['loss_chance']:.0%}**" +
+                       (f" · equity part dips {-f['equity_dip']:.0%} along the way in a bad stretch" if pl["equity"] else ""))
+            st.caption(f":material/hourglass_top: Bad case above what you put in from **year {f['safe_year']:g}**" if f["safe_year"] else
+                       ":material/hourglass_top: Bad case stays below what you put in: give it more years")
+            lines = [f"- {_amt(x['amount'])} · {x['part'].split(' (')[0]} ({x['rate']}%)" for x in pl["parts"]]
+            lines += [f"- {_amt(x['amount'])} · **{x['name']}** :gray[(#{x['rank']} {x['category']})]" for x in pl["funds"]]
+            st.markdown("\n".join(lines))
+    fig = go.Figure()
+    for pl in plans:
+        s_, c = pl["sim"], PLAN_COLOUR[pl["style"]]
+        x = [0] + s_["years"]
+        fig.add_trace(go.Scatter(x=x + x[::-1], y=[put_in] + s_["p90"] + (s_["p10"][::-1] + [put_in]), fill="toself", fillcolor=c, opacity=0.12,
+                                 line=dict(width=0), hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Scatter(x=x, y=[put_in] + s_["p50"], mode="lines+markers", name=pl["label"], line=dict(color=c, width=2.5),
+                                 hovertemplate=pl["label"] + " · year %{x}: typical ₹%{y:,.0f}<extra></extra>"))
+    fig.add_hline(y=put_in, line=dict(color="#9CA3AF", dash="dot", width=1), annotation_text="put in", annotation_position="bottom right")
+    fig.update_layout(height=320, margin=dict(t=10, b=10, l=10, r=10), legend=dict(orientation="h", y=1.08), dragmode=False,
+                      xaxis_title="Years", yaxis_title="Value after tax (₹)", yaxis=dict(tickformat=",.0f"))
+    st.plotly_chart(fig, width="stretch", key=f"plans_chart_{t['id']}", config={"displayModeBar": False},
+                    alt="Typical value of each plan year by year, with a shaded band from the bad case to the good case")
+    st.caption("Lines: typical case. Shaded: bad to good case. Put the equity part in through monthly instalments over 6-12 months. "
+               "Ranges replay up to 10 years of real fund history (a young fund's earlier months use its category's average); a crash worse "
+               "than any in that history is not in them.")
 
 
 def _clear_turns(store: str = "turns") -> None:
@@ -1699,6 +1791,43 @@ def _history_rows() -> list[dict]:
     return rows
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _check_ledger(today: str) -> int:
+    """Check the decisions that fell due (at most once an hour): their outcome is what the track record counts."""
+    from stock_research import ledger
+    try:
+        return ledger.check_due()
+    except Exception:
+        return 0
+
+
+def _track_record() -> None:
+    """How often the app's own calls turned out right, from the ledger: a popover at the top of the sidebar."""
+    from stock_research import ledger
+    _check_ledger(str(market_data.status()["now"].date()))
+    card = ledger.scorecard()
+    scored = sum(s["calls"] for s in card["shares"].values())
+    right = sum(s["right"] for s in card["shares"].values())
+    label = f"Track record · {right}/{scored} right" if scored else f"Track record · {card['open']} waiting"
+    with st.popover(label, icon=":material/fact_check:", width="stretch"):
+        st.caption(f"Every decision is written down with its price and checked when its time is up: {card['total']} so far, "
+                   f"{card['open']} not due yet. A buy call is right if the price was higher by then, an avoid call if it was not; "
+                   "'wait' is not scored. Plans are checked against their own range.")
+        if card["shares"]:
+            st.dataframe(pd.DataFrame([{"Time frame": portfolio.HORIZONS[h], "Calls checked": s["calls"], "Right": s["right_share"],
+                                        "Average return after": s["avg_ret"]} for h, s in card["shares"].items()]),
+                         hide_index=True, width="stretch",
+                         column_config={"Right": st.column_config.NumberColumn(format="percent"),
+                                        "Average return after": st.column_config.NumberColumn(format="percent")})
+        if card["plans"]:
+            st.caption("Plans: " + " · ".join(f"{n} {where}" for where, n in card["plans"].items()))
+        if card["recent"]:
+            st.caption("Latest checked: " + " · ".join(f"{r['subject']} {r['decision'].lower()} → {r['ret']:+.1%} ({r['verdict']})"
+                                                        for r in card["recent"][:3]))
+        elif not scored:
+            st.caption("Nothing has fallen due yet: the first 1-month calls are checked 30 days after they were made.")
+
+
 def _history_sidebar(rows: list[dict]) -> None:
     """Saved queries as a short list in the sidebar; clicking one opens it in its own tab next to the current chat."""
     icon = {"lookup": ":material/search:", "analysis": ":material/calculate:", "ask": ":material/forum:"}
@@ -1708,6 +1837,7 @@ def _history_sidebar(rows: list[dict]) -> None:
         if rows and st.session_state.get("role") != "guest" and head[1].button("Clear", icon=":material/delete_sweep:", key="clear_history",
                                                                               help="Delete every saved query and answer"):
             _confirm_clear()
+        _track_record()
         if not rows:
             st.caption("Nothing saved yet.")
         seen, shown = set(), []

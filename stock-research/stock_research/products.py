@@ -78,6 +78,15 @@ def analyse_fund(code: int, get=None) -> dict:
     card["notes"] += [f"Yearly return over {k}: {v:.1%}." for k, v in card["returns"].items() if v is not None]
     card["notes"].append(f"Worst fall from a peak in its history: {worst:.0%}.")
     card["notes"].append("Direct plan (lower yearly fee)." if card["direct"] else "Regular plan: the yearly fee includes a distributor commission; a Direct plan of the same fund costs less.")
+    card["rank"] = None
+    if get is None:                                   # where it stands in its category (fund_rank); skipped when the history was passed in
+        from stock_research import fund_rank
+        try:
+            card["rank"] = fund_rank.position(code, card["category"], name)
+        except Exception:
+            card["rank"] = None
+        if card["rank"]:
+            card["notes"] += fund_rank.rank_lines(card["rank"])
     return card
 
 
