@@ -2035,21 +2035,25 @@ def _holdings_dialog() -> None:
 
 @st.dialog("Find shares", width="large")
 def _scanner_dialog() -> None:
-    """Every share in a Nifty index checked for a strong business, a fair price and a rising trend; open any of them as a full card."""
+    """Every share in a Nifty index checked for a strong business, a fair price and a rising trend; open any of them as a full card.
+    Picking an index shows its last saved scan at once; a new scan runs only on the button, in the background (scanner.start), so
+    switching index or closing this window does not stop it, and a stopped scan carries on where it left off."""
     from stock_research import scanner
-    c = st.columns([2, 1], vertical_alignment="bottom")
-    key = c[0].segmented_control("Index", list(scanner.INDEXES), default="nifty100", format_func=scanner.INDEXES.get, key="scan_idx") or "nifty100"
-    fresh = c[1].button("Scan again", icon=":material/refresh:", key="scan_force", help="Results are kept for the day; this checks again now.")
-    bar = st.progress(0.0, text="Starting…")
-    def step(n, total, sym):
-        bar.progress(n / total, text=f"Checking {sym} ({n} of {total}). The first scan of an index downloads its prices and statements.")
-    try:
-        res = scanner.scan(key, progress=step, force=fresh)
-    except Exception as exc:
-        bar.empty()
-        st.error(f"Could not get the {scanner.INDEXES[key]} list from NSE: {exc}")
+    from datetime import date
+    key = st.segmented_control("Index", list(scanner.INDEXES), default="nifty100",
+                               format_func=scanner.INDEXES.get, key="scan_idx") or "nifty100"
+    res = scanner.latest(key)
+    fresh = res is not None and res["as_of"] == date.today().isoformat()
+    running = scanner.status(key)["running"]
+    c = st.columns([3, 1], vertical_alignment="center")
+    with c[0]:
+        _scan_status(key, res, fresh, running)
+    if c[1].button("Scan again" if fresh else "Scan now", icon=":material/refresh:", key=f"scan_go_{key}", disabled=running, width="stretch"):
+        scanner.start(key, force=fresh)
+        st.session_state["reopen_scanner"] = True         # a full rerun closes the window; this opens it again, now following the scan
+        st.rerun()
+    if not res:
         return
-    bar.empty()
     ok = [r for r in res["rows"] if not r["error"]]
     show_all = st.toggle("Show every share, not only those passing all tests", key="scan_all")
     rows = ok if show_all else [r for r in ok if r["passed"] == r["out_of"]]
@@ -2077,6 +2081,31 @@ def _scanner_dialog() -> None:
             st.rerun()
 
 
+def _scan_status(key: str, res: dict | None, fresh: bool, running: bool) -> None:
+    """One line about this index: the background scan's progress (checked every 2 seconds while it runs), or the date of the scan shown."""
+    from stock_research import scanner
+
+    @st.fragment(run_every=2 if running else None)
+    def _line() -> None:
+        job = scanner.status(key)
+        if running and not job["running"]:                # it just finished: open the window again to show the new results
+            st.session_state["reopen_scanner"] = True
+            st.rerun()
+        if job["running"]:
+            frac = job["done"] / job["total"] if job["total"] else 0.0
+            st.progress(frac, text=f"Scanning {scanner.INDEXES[key]} in the background: {job['done']} of {job['total'] or '…'} checked"
+                                   + (f" ({job['current']})" if job["current"] else "") + ". You can switch index or close this window.")
+        elif job.get("error"):
+            st.error(f"The last scan stopped: {job['error']}. Press the button to carry on where it left off.")
+        elif res:
+            st.caption(f":material/history: Showing the scan of **{pd.Timestamp(res['as_of']):%d %b %Y}**"
+                       + (" (today)." if fresh else ". Prices and statements have moved since: scan again for today's view."))
+        else:
+            st.info(f"{scanner.INDEXES[key]} has not been scanned yet. The first scan downloads prices and statements for every member "
+                    "(a few minutes for Nifty 100, longer for 500); it runs in the background.", icon=":material/info:")
+    _line()
+
+
 def _history_sidebar(rows: list[dict]) -> None:
     """Saved queries as a short list in the sidebar; clicking one opens it in its own tab next to the current chat."""
     icon = {"lookup": ":material/search:", "analysis": ":material/calculate:", "ask": ":material/forum:"}
@@ -2090,7 +2119,8 @@ def _history_sidebar(rows: list[dict]) -> None:
             c = st.columns(2)
             if c[0].button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
                 _holdings_dialog()
-            if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch"):
+            if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch") \
+                    or st.session_state.pop("reopen_scanner", False):
                 _scanner_dialog()
         _track_record()
         if not rows:

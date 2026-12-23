@@ -17,6 +17,7 @@ Run: python -m stock_research.scanner nifty100
 import io
 import json
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -34,6 +35,7 @@ STATEMENTS_DAYS = 30
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS index_members (idx TEXT, symbol TEXT, name TEXT, industry TEXT, fetched_at TEXT, PRIMARY KEY (idx, symbol));
 CREATE TABLE IF NOT EXISTS scans (idx TEXT, as_of TEXT, rows TEXT, PRIMARY KEY (idx, as_of));
+CREATE TABLE IF NOT EXISTS scan_progress (idx TEXT, as_of TEXT, symbol TEXT, row TEXT, PRIMARY KEY (idx, as_of, symbol));
 """
 
 
@@ -103,27 +105,99 @@ def check(m: dict, refresh: bool = True) -> dict:
     return row
 
 
+def _order(rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=lambda r: (r["error"] is None, r.get("passed", -1), r.get("score") or 0), reverse=True)
+
+
+def _result(key: str, day: str, rows: list[dict]) -> dict:
+    return {"index": key, "as_of": day, "rows": rows, "failed": sum(1 for r in rows if r["error"])}
+
+
+def run_scan(key: str, progress=None, workers: int = 6, refresh: bool = True, members_fn=None, day: str | None = None) -> dict:
+    """Check every member, saving each share's result as soon as it is done (table scan_progress), so a scan that is stopped part-way
+    carries on from where it stopped instead of starting again. When all are done, the full result is saved in table scans."""
+    day = day or date.today().isoformat()
+    ms = (members_fn or members)(key)
+    with closing(_connect()) as conn:
+        done = {sym: json.loads(row) for sym, row in conn.execute("SELECT symbol, row FROM scan_progress WHERE idx=? AND as_of=?", (key, day))}
+    todo = [m for m in ms if m["symbol"] not in done]
+    if progress:
+        progress(len(done), len(ms), "")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(check, m, refresh) for m in todo]
+        for f in as_completed(futures):
+            row = f.result()
+            with closing(_connect()) as conn, conn:
+                conn.execute("INSERT OR REPLACE INTO scan_progress VALUES (?,?,?,?)", (key, day, row["symbol"], json.dumps(row)))
+            done[row["symbol"]] = row
+            if progress:
+                progress(len(done), len(ms), row["symbol"])
+    rows = _order([done[m["symbol"]] for m in ms if m["symbol"] in done])
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?)", (key, day, json.dumps(rows)))
+        conn.execute("DELETE FROM scan_progress WHERE idx=?", (key,))
+    return _result(key, day, rows)
+
+
 def scan(key: str = "nifty100", progress=None, force: bool = False, workers: int = 6, refresh: bool = True, members_fn=None) -> dict:
-    """{'index', 'as_of', 'rows': [...best first], 'failed': n}. Kept for the day."""
+    """{'index', 'as_of', 'rows': [...best first], 'failed': n}: today's saved scan, or a new one (in this thread; the screen uses start())."""
     today = date.today().isoformat()
     if not force:
         with closing(_connect()) as conn:
             row = conn.execute("SELECT rows FROM scans WHERE idx=? AND as_of=?", (key, today)).fetchone()
         if row:
-            rows = json.loads(row[0])
-            return {"index": key, "as_of": today, "rows": rows, "failed": sum(1 for r in rows if r["error"])}
-    ms = (members_fn or members)(key)
-    rows = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(check, m, refresh) for m in ms]
-        for n, f in enumerate(as_completed(futures), 1):
-            rows.append(f.result())
-            if progress:
-                progress(n, len(ms), rows[-1]["symbol"])
-    rows.sort(key=lambda r: (r["error"] is None, r.get("passed", -1), r.get("score") or 0), reverse=True)
+            return _result(key, today, json.loads(row[0]))
+    else:
+        _clear_progress(key, today)
+    return run_scan(key, progress, workers, refresh, members_fn, today)
+
+
+def _clear_progress(key: str, day: str) -> None:
     with closing(_connect()) as conn, conn:
-        conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?)", (key, today, json.dumps(rows)))
-    return {"index": key, "as_of": today, "rows": rows, "failed": sum(1 for r in rows if r["error"])}
+        conn.execute("DELETE FROM scan_progress WHERE idx=? AND as_of=?", (key, day))
+
+
+def latest(key: str) -> dict | None:
+    """The most recent finished scan of this index, whatever its date, or None if it was never scanned."""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT as_of, rows FROM scans WHERE idx=? ORDER BY as_of DESC LIMIT 1", (key,)).fetchone()
+    return _result(key, row[0], json.loads(row[1])) if row else None
+
+
+# ---------------------------------------------------------------- background scans
+# The screen starts a scan in a background thread, so clicking elsewhere or closing the window does not stop it (a scan run inside the
+# page would be cut off by the next click). One scan per index at a time; status() reports its progress.
+
+_jobs: dict[str, dict] = {}
+_lock = threading.Lock()
+
+
+def start(key: str, force: bool = False, **kw) -> bool:
+    """Start a background scan of this index. False if one is already running. force: scan again even if today's scan is saved."""
+    with _lock:
+        if _jobs.get(key, {}).get("running"):
+            return False
+        job = _jobs[key] = {"running": True, "done": 0, "total": 0, "current": "", "error": None, "started": datetime.now().isoformat(timespec="seconds")}
+    if force:
+        _clear_progress(key, date.today().isoformat())
+
+    def step(n, total, sym):
+        job.update(done=n, total=total, current=sym)
+
+    def work():
+        try:
+            run_scan(key, progress=step, **kw)
+        except Exception as exc:
+            job["error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
+        finally:
+            job["running"] = False
+    threading.Thread(target=work, name=f"scan-{key}", daemon=True).start()
+    return True
+
+
+def status(key: str) -> dict:
+    """{'running', 'done', 'total', 'current', 'error'} of this index's background scan ({'running': False} if none was started)."""
+    return dict(_jobs.get(key) or {"running": False, "done": 0, "total": 0, "current": "", "error": None})
 
 
 if __name__ == "__main__":
