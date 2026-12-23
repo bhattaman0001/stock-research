@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import date, datetime, timedelta
 
 import plotly.graph_objects as go
 import pandas as pd
@@ -2081,6 +2082,175 @@ def _scanner_dialog() -> None:
             st.rerun()
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _ipo_issues(stamp: str) -> list[dict]:
+    from stock_research import ipo
+    return ipo.issues()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _ipo_closed(stamp: str) -> list[dict]:
+    from stock_research import ipo
+    try:
+        return ipo.closed()
+    except Exception:
+        return []
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _ipo_detail(symbol: str, series: str, stamp: str) -> dict | None:
+    from stock_research import ipo
+    try:
+        return ipo.detail(symbol, series)
+    except Exception:
+        return None
+
+
+CALL_STYLE = {"Apply": ("success", ":material/check_circle:"), "Skip": ("error", ":material/block:"), "Too": ("info", ":material/schedule:"),
+              "Optional": ("warning", ":material/help:"), "Wait": ("info", ":material/schedule:"), "Not": ("info", ":material/info:")}
+
+
+@st.dialog("IPOs: apply or skip?", width="large")
+def _ipo_dialog() -> None:
+    """Open, upcoming and recently listed IPOs; for the one picked, the call (apply or skip), the likely listing-day range, the hold plan
+    and the dates to watch, all from the history of past mainboard IPOs (ipo.py)."""
+    from stock_research import ipo
+    hist = ipo.history_rows()
+    job = ipo.status()
+    if len(hist) < 100 or job.get("running"):
+        _ipo_build_status(len(hist), job.get("running", False))
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")[:-1]          # refetch from NSE at most every 10 minutes
+    rows = _ipo_issues(stamp)
+    tab = st.segmented_control("Show", ["Open now", "Closed, listing soon", "Upcoming", "Recently listed"], default="Open now", key="ipo_tab") or "Open now"
+    if tab == "Recently listed":
+        _ipo_recent(hist)
+        return
+    if tab == "Closed, listing soon":
+        pick_from = _ipo_closed(stamp)
+    else:
+        pick_from = [r for r in rows if r["status"] == ("Open" if tab == "Open now" else "Upcoming")]
+    if not pick_from:
+        st.info("None right now (from NSE's IPO pages).", icon=":material/event_busy:")
+        return
+    if tab == "Closed, listing soon":
+        st.dataframe(pd.DataFrame([{"IPO": r["company"], "Symbol": r["symbol"], "Board": r["segment"], "Closed": r["end"], "Allotment": r["allotment"],
+                                    "In your demat": r["credit"], "Listing": r["listing"],
+                                    "Price band": f"₹{r['low']:,.0f}–₹{r['high']:,.0f}" if r["low"] else ""} for r in pick_from]),
+                     hide_index=True, width="stretch")
+        st.caption("Expected dates from SEBI's T+3 timetable (allotment the next working day, listing three working days after closing); the registrar "
+                   "and NSE announce the actual ones.")
+    else:
+        st.dataframe(pd.DataFrame([{"IPO": r["company"], "Symbol": r["symbol"], "Board": r["segment"], "Opens": r["start"], "Closes": r["end"],
+                                    "Price band": f"₹{r['low']:,.0f}–₹{r['high']:,.0f}" if r["low"] else "", "Subscribed": r["times"]} for r in pick_from]),
+                     hide_index=True, width="stretch", column_config={"Subscribed": st.column_config.NumberColumn(format="%.2fx")})
+    pick = st.selectbox("Check one", pick_from, format_func=lambda r: f"{r['company']} ({r['segment']})", key=f"ipo_pick_{tab}")
+    d = _ipo_detail(pick["symbol"], pick["series"], stamp)
+    if not d:
+        st.error("NSE did not return this issue's details; try again in a minute.")
+        return
+    d["company"] = pick["company"]
+    if d["sub"].get("total") is None and pick.get("times") is not None:      # SME issues show only the total in NSE's list
+        d["sub"]["total"] = pick["times"]
+    ev = ipo.evidence(hist)
+    v = ipo.verdict(d, ev, sme=pick["segment"] == "SME")
+    kind, icon = CALL_STYLE[v["call"].split()[0].rstrip(":")]
+    getattr(st, kind)(v["why"], icon=icon, title=v["call"])
+    with st.container(horizontal=True):
+        st.metric("Price band", f"₹{d['low']:,.0f}–₹{d['high']:,.0f}" if d.get("low") else "n/a", border=True)
+        if d.get("lot") and d.get("high"):
+            st.metric("Smallest application", _amt(d["lot"] * d["high"]), f"{d['lot']:,.0f} shares", delta_color="off", border=True)
+        s = d["sub"]
+        x2 = lambda v: f"{v:.2f}x" if v < 10 else f"{v:.1f}x"          # 0.997x must not show as 1.0x next to 'under 1x'
+        st.metric("Big institutions (QIB)", "n/a" if s["qib"] is None else x2(s["qib"]),
+                  (f"total {x2(s['total'])}" + (" (approx.)" if d.get("sub_approx") else "")) if s.get("total") else None,
+                  delta_color="off", border=True, help="How many times the shares kept for each kind of investor were bid for. Institutions research "
+                                                       "an issue before bidding, so theirs is the most telling number.")
+        if d.get("ofs_share") is not None:
+            st.metric("Goes to the company", f"{1 - d['ofs_share']:.0%}", f"{d['ofs_share']:.0%} to owners selling", delta_color="off", border=True)
+    lst = v["listing"]
+    if lst.get("n", 0) >= ipo.MIN_SAMPLE:
+        st.markdown(f"**:material/trending_up: Listing day, for {lst['n']} past IPOs with {v['who']} {v['tier']} subscribed:** typically "
+                    f"**{lst['median']:+.0%}** from the issue price; 1 in 10 did worse than **{lst['p10']:+.0%}**, 1 in 10 better than **{lst['p90']:+.0%}**.")
+        tiers = [(name, t["listing"]) for name, t in ev["tiers"].items() if t["listing"].get("n", 0) >= ipo.MIN_SAMPLE]
+        fig = go.Figure(go.Bar(x=[n for n, _ in tiers], y=[x["median"] for _, x in tiers], text=[f"{x['median']:+.0%}" for _, x in tiers],
+                               marker_color=["#0F766E" if n == v["tier"] else "#9CA3AF" for n, _ in tiers],
+                               hovertemplate="%{x}: median listing gain %{y:+.0%}<extra></extra>"))
+        fig.update_layout(height=220, margin=dict(t=10, b=10, l=10, r=10), dragmode=False, yaxis=dict(tickformat="+.0%"),
+                          xaxis_title="Times the institutions' part was subscribed")
+        st.plotly_chart(fig, width="stretch", key=f"ipo_ev_{pick['symbol']}", config={"displayModeBar": False},
+                        alt="Median listing-day gain of past IPOs by institutional demand, this IPO's group highlighted")
+    if pick.get("listing"):
+        st.markdown(f"**:material/event_available: Key dates:** allotment **{pd.Timestamp(pick['allotment']):%a %d %b}** · shares in your demat "
+                    f"**{pd.Timestamp(pick['credit']):%a %d %b}** · listing **{pd.Timestamp(pick['listing']):%a %d %b}** (expected). "
+                    f"Check your allotment on the registrar's site: {d.get('registrar') or 'see the offer document'}.")
+    if v.get("listing_plan"):
+        st.markdown("**:material/flag: On listing day, if you were allotted shares**")
+        st.markdown("\n".join(f"- {p}" for p in v["listing_plan"]))
+    if v["plan"]:
+        st.markdown("**:material/schedule: How long to hold**")
+        st.markdown("\n".join(f"- {p}" for p in v["plan"]))
+    if v["dates"]:
+        st.markdown("**:material/event: Dates to watch after listing**")
+        st.markdown("\n".join(f"- **{pd.Timestamp(x['date']):%d %b %Y}**: {x['what']}" for x in v["dates"]))
+    for f in v["flags"]:
+        st.caption(f":material/warning: {f}")
+    if d.get("rhp"):
+        st.caption(f"[Offer document (RHP) from NSE]({d['rhp']}) · lead managers: {d.get('managers') or 'n/a'} · registrar: {d.get('registrar') or 'n/a'}")
+    rc = f"; institutional demand and listing gain move together (rank correlation {v['rank_corr']:.2f})" if v.get("rank_corr") else ""
+    st.caption(f"From {v['evidence_n']} past mainboard IPOs on NSE since 2016{rc}. Figures from NSE, prices from Yahoo; the history is updated when you "
+               "open this window after new listings.")
+
+
+def _ipo_build_status(have: int, running: bool) -> None:
+    """The one-time build of the IPO history: a button, then its progress, checked every 2 seconds."""
+    from stock_research import ipo
+
+    @st.fragment(run_every=2 if running else None)
+    def _line() -> None:
+        job = ipo.status()
+        if running and not job.get("running"):
+            st.session_state["reopen_ipos"] = True
+            st.rerun()
+        if job.get("running"):
+            frac = job["done"] / job["total"] if job.get("total") else 0.0
+            st.progress(frac, text=f"Building the IPO history in the background: {job['done']} of {job['total'] or '…'} past IPOs "
+                                   f"({job.get('current', '')}). NSE answers each in about 5 seconds; you can close this window.")
+        else:
+            st.info(f"The calls come from the history of past mainboard IPOs ({have} saved so far). Build it once (about 15-20 minutes in the "
+                    "background); after that only new listings are added.", icon=":material/history:")
+            if st.button("Build the IPO history", icon=":material/download:", key="ipo_build"):
+                ipo.start_build()
+                st.session_state["reopen_ipos"] = True
+                st.rerun()
+    _line()
+
+
+def _ipo_recent(hist: list[dict]) -> None:
+    """IPOs listed in the last 4 months: where they are now against the issue price, and the next lock-in date to watch."""
+    from stock_research import ipo
+    today = date.today()
+    recent = sorted((r for r in hist if r.get("listing_date") and r["listing_date"] >= (today - timedelta(days=120)).isoformat()),
+                    key=lambda r: r["listing_date"], reverse=True)
+    if not recent:
+        st.info("No mainboard IPO listed in the last 4 months is in the history yet.", icon=":material/event_busy:")
+        return
+    out = []
+    for r in recent:
+        px = market_data.load_prices(r["symbol"])
+        now = float(px["close"].iloc[-1]) if len(px) else None
+        listed = date.fromisoformat(r["listing_date"])
+        allotted = date.fromisoformat(ipo.allotment_date({"listing_date": r["listing_date"]}))       # lock-ins run from allotment
+        nxt = next((allotted + timedelta(days=n) for n in ipo.ANCHOR_DAYS if allotted + timedelta(days=n) >= today), None)
+        out.append({"IPO": r["company"], "Listed": r["listing_date"], "Issue price": r.get("issue_price"), "Institutions": r.get("qib"),
+                    "Listing day": r.get("list_close"), "Now vs issue": (now / r["issue_price"] - 1) if now and r.get("issue_price") else None,
+                    "Next lock-in end": nxt.isoformat() if nxt else "passed"})
+    st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch",
+                 column_config={"Issue price": st.column_config.NumberColumn(format="₹%.0f"), "Institutions": st.column_config.NumberColumn(format="%.1fx"),
+                                **{k: st.column_config.NumberColumn(format="percent") for k in ("Listing day", "Now vs issue")}})
+    st.caption("Holding one of these? Add it in My holdings with the issue price: it then warns you before each lock-in date and if it falls "
+               "10% below the issue price. Type its symbol in the chat for the full share card.")
+
+
 def _scan_status(key: str, res: dict | None, fresh: bool, running: bool) -> None:
     """One line about this index: the background scan's progress (checked every 2 seconds while it runs), or the date of the scan shown."""
     from stock_research import scanner
@@ -2122,6 +2292,9 @@ def _history_sidebar(rows: list[dict]) -> None:
             if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch") \
                     or st.session_state.pop("reopen_scanner", False):
                 _scanner_dialog()
+        if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
+                or st.session_state.pop("reopen_ipos", False):
+            _ipo_dialog()
         _track_record()
         if not rows:
             st.caption("Nothing saved yet.")

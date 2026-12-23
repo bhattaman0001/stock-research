@@ -183,6 +183,42 @@ def share_signs(symbol: str, price: float, buy_price: float, card_fn=None) -> li
     return out
 
 
+IPO_STOP = -0.10           # an IPO share 10% below its issue price: the stop the IPO plan sets
+LOCKIN_WARN_DAYS = 14      # warn this many days before an anchor lock-in ends
+
+
+def ipo_signs(symbol: str, price: float, today: date | None = None, history=None) -> list[dict]:
+    """Extra signs for a share that listed through an IPO in the last 18 months: the issue-price stop, the anchor lock-in dates, and
+    what past IPOs with the same institutional demand did in their first year."""
+    from datetime import timedelta
+    from stock_research import ipo
+    today = today or date.today()
+    rows = history if history is not None else ipo.history_rows()
+    r = next((x for x in rows if x["symbol"] == symbol), None)
+    if not r or not r.get("listing_date") or not r.get("issue_price"):
+        return []
+    listed = date.fromisoformat(r["listing_date"])
+    if (today - listed).days > 548:
+        return []
+    out, vs_issue = [], price / r["issue_price"] - 1
+    if vs_issue <= IPO_STOP:
+        out.append({"level": "red", "sign": f"{-vs_issue:.0%} below its IPO price of ₹{r['issue_price']:,.0f}",
+                    "check": "The IPO plan's stop: sell, unless the share card now says the business and price are good."})
+    allotted = date.fromisoformat(ipo.allotment_date({"listing_date": r["listing_date"]}))        # lock-ins run from allotment
+    for n in ipo.ANCHOR_DAYS:
+        when = allotted + timedelta(days=n)
+        if 0 <= (when - today).days <= LOCKIN_WARN_DAYS:
+            out.append({"level": "orange", "sign": f"Anchor investors' lock-in ends on {when:%d %b} ({(when - today).days} days)",
+                        "check": "Their selling often pulls the price down around this date: book part of a gain before it, if you planned to sell."})
+    tier = ipo.tier_of(r.get("qib") if r.get("qib") is not None else r.get("total"))
+    t = ipo.evidence(rows)["tiers"].get(tier) if tier else None
+    y = (t or {}).get("1y_vs_nifty", {})
+    if (today - listed).days < 365 and vs_issue > 0 and y.get("n", 0) >= ipo.MIN_SAMPLE and y["median"] < 0:
+        out.append({"level": "orange", "sign": f"Up {vs_issue:.0%} on its IPO price; IPOs with this demand ({tier}) trailed Nifty by a median "
+                    f"{-y['median']:.0%} in their first year", "check": "History says booking the gain has usually beaten holding."})
+    return out
+
+
 def fund_signs(code: int, category: str, name: str = "") -> list[dict]:
     """Warning signs for a fund you hold: where it now stands in its category, and the best one to switch to."""
     from stock_research import fund_rank
@@ -212,7 +248,7 @@ def review(slab: float = 30.0, booked_long: float = 0.0, today: date | None = No
         s = []
         if signs:
             try:
-                s = share_signs(lot["ident"], price, lot["buy_price"]) if lot["kind"] == "share" else \
+                s = share_signs(lot["ident"], price, lot["buy_price"]) + ipo_signs(lot["ident"], price, today) if lot["kind"] == "share" else \
                     fund_signs(int(lot["ident"]), lot["category"], lot["name"])
             except Exception:
                 s = []

@@ -65,6 +65,15 @@ readings, 68% after nervous and 81% after fearful ones, so the pace leans in whe
 3 months; calm: 30% now, the rest over 6 months). **What would famous investors say?** on each share card: Graham, Lynch and Buffett's
 checklists as fixed rules, with the number behind each.
 
+**IPOs: apply or skip?** (sidebar): open, upcoming and recently listed IPOs from NSE's public pages. For the one picked: subscription by
+investor type, fresh money vs owners selling, and a call from the history of ~580 past mainboard IPOs grouped by how many times the
+institutions' part was subscribed: apply / optional / skip for the listing, the listing-day range (median, 1 in 10 worse, 1 in 10
+better), how long to hold (most IPOs trailed Nifty in the year after listing, so the default is to sell on listing day), and the
+anchor lock-in dates (30 and 90 days from allotment). A "Closed, listing soon" tab covers IPOs whose bidding is over: the final
+call, the expected allotment, demat and listing dates (SEBI's T+3), and a listing-day plan (expected open, sell at the open or by the
+close, the stop if it opens below the issue price). Holdings of a recent IPO warn before each lock-in date and at 10% below the issue price.
+The history is built once from the IPOs window (about 15-20 minutes in the background) or with `python -m stock_research.ipo`.
+
 ## Official sources and retrieval (RAG)
 | Source | What | How often |
 |---|---|---|
@@ -103,6 +112,7 @@ pytest
 | `tune.py` | Tests other values of the decision rules on past prices; a change is kept only if it also wins on shares it was not tuned on |
 | `market_mood.py` | Nifty trend, days of 1%+ falls and India VIX → calm / nervous / fearful, and how fast a plan's equity part goes in |
 | `checklists.py` | Graham, Lynch and Buffett's rules on the stored numbers: pass, fail or n/a per rule |
+| `ipo.py` | Open and upcoming IPOs from NSE; the history of every listed mainboard IPO since 2016; apply or skip, the listing-day range, how long to hold, lock-in dates |
 | `ledger.py` | Every share decision and plan written down and checked when due; the price rules backtested on each share's last 5 years |
 | `portfolio.py` | Position sizing; the decision panel (1 month, 3 months, 1 year+; quantities) |
 | `research.py` | The share card (prices, health, news, two paths, holding history, decision panel, official filings) and views of the stored data |

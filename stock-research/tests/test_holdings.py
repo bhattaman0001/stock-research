@@ -59,3 +59,15 @@ def test_a_fund_in_the_bottom_half_of_its_category_gets_a_switch_sign(monkeypatc
     monkeypatch.setattr(fund_rank, "position", lambda *a, **k: pos)
     signs = holdings.fund_signs(1, "Equity Scheme - Flexi Cap Fund")
     assert "#30 of 37" in signs[0]["sign"] and "Best Fund" in signs[0]["check"] and "20%" in signs[1]["sign"]
+
+
+def test_an_ipo_share_gets_the_issue_price_stop_lockin_dates_and_first_year_warning():
+    from tests.test_ipo import history
+    rows = history(200) + [{"symbol": "NEWIPO", "listing_date": "2026-11-30", "issue_price": 100.0, "qib": 150.0, "total": 150.0}]
+    signs = holdings.ipo_signs("NEWIPO", 130.0, today=date(2026, 12, 23), history=rows)
+    texts = " | ".join(s["sign"] for s in signs)
+    assert "lock-in ends on 26 Dec (3 days)" in texts and "Up 30% on its IPO price" in texts      # 30 days from allotment, Thu 26 Nov
+    down = holdings.ipo_signs("NEWIPO", 85.0, today=date(2026, 12, 23), history=rows)
+    assert down[0]["level"] == "red" and "15% below its IPO price" in down[0]["sign"]
+    assert holdings.ipo_signs("NEWIPO", 130.0, today=date(2028, 12, 23), history=rows) == []            # long after listing
+    assert holdings.ipo_signs("OTHER", 130.0, history=rows) == []
