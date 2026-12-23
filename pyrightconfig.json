@@ -1,0 +1,21 @@
+{
+  "include": [
+    "stock-research",
+    "stock-research/tests"
+  ],
+  "extraPaths": [
+    "stock-research"
+  ],
+  "venvPath": "stock-research",
+  "venv": ".venv",
+  "typeCheckingMode": "basic",
+  "reportAttributeAccessIssue": "none",
+  "reportArgumentType": "none",
+  "reportOperatorIssue": "none",
+  "reportOptionalMemberAccess": "none",
+  "reportCallIssue": "none",
+  "reportIndexIssue": "none",
+  "reportGeneralTypeIssues": "none",
+  "reportMissingModuleSource": "none",
+  "reportTypedDictNotRequiredAccess": "none"
+}

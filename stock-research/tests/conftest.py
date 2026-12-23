@@ -1,0 +1,61 @@
+import pytest
+
+from stock_research import config, storage
+
+
+@pytest.fixture(autouse=True)
+def isolated_stock_logs(tmp_path, monkeypatch):
+    """Tests must never write into the real data/logs/stocks folder."""
+    monkeypatch.setattr(storage, "log_dir", lambda: tmp_path / "stock-logs")
+
+
+@pytest.fixture(autouse=True)
+def isolated_query_log(tmp_path, monkeypatch):
+    """Tests must never write into the real query log or research database."""
+    monkeypatch.setattr(config, "BACKGROUND_ANSWERS", False)     # answers written in-line so AppTest sees them in one run
+    monkeypatch.setattr(storage, "LOG_FILE", tmp_path / "queries.log")
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "research.db")
+
+
+@pytest.fixture(autouse=True)
+def no_real_rewrites(monkeypatch):
+    """The self-checking loop would call the real local model to rewrite a fake test answer: tests keep the draft instead."""
+    from stock_research import assistant
+    monkeypatch.setattr(assistant, "revise", lambda history, question, answer, problem, *a, **k: iter([answer]))
+
+
+@pytest.fixture(autouse=True)
+def no_live_prices(monkeypatch):
+    """No test fetches live prices from Yahoo; a test that needs a quote sets one. The app's 60-second quote cache is cleared too."""
+    from stock_research import app, market_data
+    def offline(*a, **k):
+        raise ConnectionError("tests do not fetch live prices")
+    monkeypatch.setattr(market_data, "_yahoo_history", offline)
+    app._quote.clear()
+    yield
+    app._quote.clear()
+
+
+@pytest.fixture(autouse=True)
+def isolated_vectors(tmp_path, monkeypatch):
+    """Tests use their own vector store, never data/vectors."""
+    monkeypatch.setattr(config, "VECTOR_DIR", tmp_path / "vectors")
+
+
+@pytest.fixture(autouse=True)
+def no_official_downloads(monkeypatch):
+    """No test downloads from NSE, AMFI or SEBI; tests that need them pass fakes."""
+    from stock_research import news
+    def offline(*a, **k):
+        raise ConnectionError("tests do not download official documents")
+    monkeypatch.setattr(news, "_nse", offline)
+    monkeypatch.setattr(news, "_amfi_cache", {"at": 1e18, "navs": {}})
+    real_sebi = news.fetch_sebi
+    monkeypatch.setattr(news, "fetch_sebi", lambda get=None, embed=None: real_sebi(get=get, embed=embed) if get else 0)
+
+
+@pytest.fixture(autouse=True)
+def no_model_warm_up(monkeypatch):
+    """The screen loads the model in the background on start; tests never touch the real Ollama."""
+    from stock_research import llm
+    monkeypatch.setattr(llm, "warm_up", lambda model: None)

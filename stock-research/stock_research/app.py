@@ -1,0 +1,2234 @@
+"""The Streamlit screen and its charts. Run: stock_research/run_dashboard.sh
+
+Parts (each section below keeps its own notes):
+  charts: Candlestick chart with indicators (Plotly).
+  home: The one screen: live clock and market state (green while open), a model picker, and two sections.
+"""
+
+import re
+import threading
+import time
+import uuid
+
+import plotly.graph_objects as go
+import pandas as pd
+import streamlit as st
+
+from stock_research import advisor, assistant, config, fixed_income, llm, market_data, news, portfolio, products, research, storage, technicals
+
+
+# ====================================================================================================
+# charts
+# Candlestick chart with indicators (Plotly).
+# ====================================================================================================
+
+# ---------------------------------------------------------------- candlestick chart
+
+# Plain-language names and explanations. Plotly legends cannot show tooltips, so each line explains
+# itself when you hover over it, and the dashboard lists the same text under the chart.
+CHART_TERMS = {
+    "candles": ("Price (daily candles)",
+                "One candle = one trading day. Green: closed higher than it opened. Red: closed lower. "
+                "The thin line shows the day's highest and lowest price."),
+    "sma20": ("Average, last 20 days",
+              "Average closing price over the last 20 trading days (about a month). Follows price closely; "
+              "price above it means a short-term upswing."),
+    "sma50": ("Average, last 50 days",
+              "Average closing price over 50 trading days (about 2.5 months). The medium-term trend line."),
+    "sma200": ("Average, last 200 days",
+               "Average closing price over 200 trading days (about 10 months). The long-term trend line; "
+               "price above it is usually called a healthy uptrend."),
+    "bb_upper": ("Upper price band",
+                 "Top of the usual range: the 20-day average plus 2 standard deviations. "
+                 "Price touching it means it is stretched high compared with recent days."),
+    "bb_lower": ("Lower price band",
+                 "Bottom of the usual range: the 20-day average minus 2 standard deviations. "
+                 "Price touching it means it is stretched low compared with recent days."),
+    "volume": ("Shares traded",
+               "How many shares changed hands that day. Big bars mean many people were trading; "
+               "a price move on high volume is taken more seriously."),
+    "rsi14": ("Momentum (RSI, 14 days)",
+              "Speed of recent price moves on a 0 to 100 scale. Above 70 = hot (may cool off). "
+              "Below 30 = cold (may bounce). Between = normal. Says nothing about the company's quality."),
+}
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    lines, line = [], ""
+    for word in text.split():
+        if line and len(line) + len(word) + 1 > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    return lines + [line] if line else lines
+
+
+def _hover(key: str, value: str) -> str:
+    name, text = CHART_TERMS[key]
+    return f"<b>{name}</b>: {value}<br><i>{'<br>'.join(_wrap(text, 48))}</i><extra></extra>"
+
+
+CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮"
+
+
+def intraday_chart(symbol: str, intra: dict) -> tuple[go.Figure, list[dict]] | None:
+    """Today's 5-minute candles, kept to what matters for a same-day trade: the day's average price (purple line), the first 15 minutes
+    (shaded at the start), the last-entry time and the square-off time (shaded at the end), and numbered circles for buy, exit and target
+    with dashed lines across the day. Returns the figure and the cards that explain it."""
+    q = _quote(symbol)
+    if not q or q.get("bars") is None or q["bars"].empty:
+        return None
+    b = q["bars"]
+    day = b.index[0].normalize()
+    at = lambda hm: day + pd.Timedelta(hours=int(hm[:2]), minutes=int(hm[3:]))
+    fig = go.Figure(go.Candlestick(x=b.index, open=b.open, high=b.high, low=b.low, close=b.close, increasing_line_color="#16A34A",
+                                   decreasing_line_color="#DC2626", showlegend=False, name="5-minute candles"))
+    tp = (b.high + b.low + b.close) / 3
+    fig.add_trace(go.Scatter(x=b.index, y=(tp * b.volume).cumsum() / b.volume.cumsum(), mode="lines", line=dict(color="#7C3AED", width=2),
+                             hovertemplate="Average price ₹%{y:,.2f}<extra></extra>", showlegend=False))
+    fig.add_vrect(x0=at("09:15"), x1=at("09:30"), fillcolor="#0EA5E9", opacity=0.12, line_width=0)       # first 15 minutes
+    fig.add_hrect(y0=intra["or_low"], y1=intra["or_high"], fillcolor="#0EA5E9", opacity=0.07, line_width=0)
+    fig.add_vrect(x0=at("14:45"), x1=at("15:30"), fillcolor="gray", opacity=0.10, line_width=0)          # no new trades, then square off
+    fig.add_vline(x=at("15:15"), line=dict(color="#9CA3AF", dash="dot", width=1))
+    key = [{"#": "━", "tone": "violet", "What": "Today's average price", "Price": f"₹{intra['vwap']:,.2f}",
+            "Meaning": "The purple line. Price above it: buyers are winning today. Below it: sellers are."},
+           {"#": "▒", "tone": "blue", "What": "First 15 minutes", "Price": f"₹{intra['or_low']:,.2f} – ₹{intra['or_high']:,.2f}",
+            "Meaning": "Blue shading. A move out of this range often sets the day's direction. Don't trade before 09:30."},
+           {"#": "▒", "tone": "gray", "What": "Too late for a new trade", "Price": "after 14:45",
+            "Meaning": "Grey shading at the end. Every intraday trade is closed by 15:15 (dotted line)."}]
+    if intra["stop"]:
+        end = max(b.index[-1], at("15:30"))
+        n = 0
+        for name, y, colour, tone, text in (("Buy near", intra["entry"], "#0F766E", "green", "Only while the signal holds."),
+                                            ("Exit if it trades below", intra["stop"], "#B91C1C", "red", "Sell at once: the day's idea was wrong."),
+                                            ("Take profit at", intra["target"], "#047857", "green", "Or close by 15:15, whichever comes first.")):
+            n += 1
+            fig.add_trace(go.Scatter(x=[b.index[-1], end], y=[y, y], mode="lines", line=dict(color=colour, dash="dash", width=1.5),
+                                     hoverinfo="skip", showlegend=False))
+            fig.add_annotation(x=end, y=y, text=f"{('Buy', 'Exit', 'Target')[n - 1]} {y:,.2f}",
+                               showarrow=False, xanchor="right", yanchor="bottom", font=dict(color=colour, size=11))
+            key.append({"#": CIRCLED[n - 1], "tone": tone, "What": name, "Price": f"₹{y:,.2f}", "Meaning": text})
+    fig.update_layout(height=260, xaxis_rangeslider_visible=False, margin=dict(t=6, b=6, l=6, r=6), showlegend=False, dragmode=False,
+                      yaxis=dict(side="right", tickfont=dict(size=10)), xaxis=dict(tickfont=dict(size=10)))
+    fig.update_xaxes(range=[at("09:10"), at("15:35")], tickformat="%H:%M", dtick=30 * 60 * 1000)
+    return fig, key
+
+
+# ====================================================================================================
+# home
+# The one screen: live clock and market state (green while open), a model picker, and two sections.
+#
+#   Look up any investment : type any name (share, ETF, index, REIT, mutual fund, bond, FD, anything). The app searches the web for what it
+#                            could be and lists every match with its category; you pick one and get the analysis for that kind:
+#                              listed  -> prices, health bars, headlines, buyer's and seller's questions, holding history
+#                              fund    -> NAV, returns over 1/3/5 years, worst fall, plan type
+#                              bond    -> online context (government yield, company behind it, rating news) plus the terms you type
+#                              fd      -> maturity, after tax, after inflation
+#                              other   -> handed to the question section
+#   Ask a question         : chat with the local model about anything in investing, or about a name looked up above
+#
+# The screen never tells you to buy or sell: it lays out the evidence on both sides so you decide. Run: stock_research/run_dashboard.sh
+# ====================================================================================================
+
+CATEGORY_ICON = {"scheme": ":material/account_balance:", "listed": ":material/show_chart:", "fund": ":material/pie_chart:", "bond": ":material/receipt_long:", "fd": ":material/savings:", "other": ":material/help:"}
+DECISION_NOTE = ("This is evidence, not advice. Nothing here says whether you should buy or sell: weigh the two sides against your own goals, "
+                 "money and time frame. Figures come from free public sources (Yahoo Finance, Google News) and can be wrong or late; check them before acting.")
+BUY_LABEL = {"pro": ("Looks good", "green"), "con": ("Be careful", "orange"), "neutral": ("Good to know", "gray")}
+SELL_LABEL = {"pro": ("A reason to sell", "red"), "con": ("A reason to stay", "green"), "neutral": ("Good to know", "gray")}
+
+ABOUT_APP = """- **Look up any investment:** shares, mutual funds, bonds, FDs and government schemes, with a clear "buy, wait or avoid" for each time frame and how many to buy for your money.
+- **Trade it today:** for shares, whether today looks good for a same-day trade, with exit and profit prices.
+- **Compare options:** two or more side by side, after tax, to see which leaves you the most.
+- **Plan a sum:** split an amount across safe and growth options for your goal and time.
+- **Explain money terms:** what P/E, PPF, NAV and the like mean, in a sentence or two.
+
+:gray[Python works out every number from free public data; the local AI only writes it up. It's information to help you decide, not advice.]"""
+USER_AVATAR, BOT_AVATAR = ":material/person:", ":material/insights:"
+
+# One five-step signal scale for the whole screen: the stronger the evidence, the darker the shade; leaning evidence is pale; information
+# is grey. Every shaded card also carries words ("Strong", "Mild"), so colour is never the only signal. Python decides the level.
+SIGNAL = {   # level: (css code, word, badge colour, icon)
+    2: ("p2", "Strong", "green", ":material/check_circle:"),
+    1: ("p1", "Mild", "green", ":material/thumb_up:"),
+    0: ("n0", "", "gray", ":material/info:"),
+    -1: ("m1", "Mild", "orange", ":material/warning:"),
+    -2: ("m2", "Strong", "red", ":material/report:"),
+}
+SIGNAL_CSS = """<style>
+[class*="st-key-sig-p2-"] {background: rgba(4,120,87,.30); border-left: 7px solid #047857; border-radius: .75rem; padding: .7rem .9rem;}
+[class*="st-key-sig-p1-"] {background: rgba(16,185,129,.10); border-left: 4px solid #6EE7B7; border-radius: .75rem; padding: .7rem .9rem;}
+[class*="st-key-sig-n0-"] {border-left: 4px solid rgba(128,128,128,.35); border-radius: .75rem; padding: .7rem .9rem;}
+[class*="st-key-sig-m1-"] {background: rgba(245,158,11,.11); border-left: 4px solid #FCD34D; border-radius: .75rem; padding: .7rem .9rem;}
+[class*="st-key-sig-m2-"] {background: rgba(185,28,28,.24); border-left: 7px solid #B91C1C; border-radius: .75rem; padding: .7rem .9rem;}
+</style>"""
+def signal_level(light: str, strength: int = 1) -> int:
+    """'pro'/'con'/'neutral' plus strength 1 or 2 -> -2..2."""
+    return 0 if light == "neutral" else (1 if light == "pro" else -1) * max(1, min(2, strength or 1))
+
+
+def frac_level(frac: float | None) -> int:
+    """A 0..1 gauge (weak..strong) -> -2..2: the ends are dark, the middle is grey."""
+    if frac is None:
+        return 0
+    return 2 if frac >= 0.8 else 1 if frac >= 0.6 else 0 if frac >= 0.4 else -1 if frac >= 0.2 else -2
+
+
+def _sig_box(level: int):
+    """A container shaded for this level. Keys only need to be unique within one run."""
+    n = st.session_state["_sig_n"] = st.session_state.get("_sig_n", 0) + 1
+    return st.container(key=f"sig-{SIGNAL[level][0]}-{n}")
+
+
+# ---------------------------------------------------------------- clock, market state, theme
+
+def _market_tint(state: str) -> str:
+    colour = {"open": "46,160,67", "pre-open": "245,166,35"}.get(state)
+    if not colour:
+        return ""
+    return (f"<style>.stApp{{background-image:linear-gradient(180deg,rgba({colour},.18) 0,rgba({colour},0) 420px);}}</style>")
+
+
+def _dial(now, state: str) -> str:
+    """A round analogue clock as SVG: hour, minute and second hands, with the trading hours (09:15 to 15:30) marked as an arc."""
+    import math
+    colour = {"open": "#2EA043", "pre-open": "#F5A623"}.get(state, "#5B8DEF")
+
+    def pt(angle_deg: float, r: float) -> tuple[float, float]:
+        a = math.radians(angle_deg - 90)
+        return 60 + r * math.cos(a), 60 + r * math.sin(a)
+
+    def hand(angle: float, length: float, width: float, col: str) -> str:
+        x, y = pt(angle, length)
+        return f'<line x1="60" y1="60" x2="{x:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="{width}" stroke-linecap="round"/>'
+    ticks = "".join(
+        f'<line x1="{pt(i * 6, 50 if i % 5 else 45)[0]:.1f}" y1="{pt(i * 6, 50 if i % 5 else 45)[1]:.1f}" x2="{pt(i * 6, 54)[0]:.1f}" '
+        f'y2="{pt(i * 6, 54)[1]:.1f}" stroke="currentColor" stroke-opacity="{.25 if i % 5 else .7}" stroke-width="{1 if i % 5 else 2}"/>' for i in range(60))
+    nums = "".join(f'<text x="{pt(h * 30, 37)[0]:.1f}" y="{pt(h * 30, 37)[1] + 4:.1f}" font-size="10" text-anchor="middle" '
+                   f'fill="currentColor" fill-opacity=".8">{h}</text>' for h in (12, 3, 6, 9))
+    a0, a1 = (9 + 15 / 60) * 30, (15.5 % 12) * 30 + 360         # 09:15 and 15:30 on a 12-hour dial (the arc passes 12)
+    (x0, y0), (x1, y1) = pt(a0, 57), pt(a1, 57)
+    arc = f'<path d="M{x0:.1f},{y0:.1f} A57,57 0 1,1 {x1:.1f},{y1:.1f}" fill="none" stroke="{colour}" stroke-width="4" stroke-opacity=".8"/>'
+    h, m, sec = now.hour % 12, now.minute, now.second
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="132" height="132" role="img" aria-label="Clock showing {now:%H:%M} IST" '
+            f'style="color:var(--st-text-color, #e6e6e6)"><circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" stroke-opacity=".2" '
+            f'stroke-width="2"/>{arc}{ticks}{nums}{hand((h + m / 60) * 30, 26, 4, "currentColor")}{hand((m + sec / 60) * 6, 40, 3, "currentColor")}'
+            f'{hand(sec * 6, 46, 1.5, colour)}<circle cx="60" cy="60" r="3.5" fill="{colour}"/></svg>')
+
+
+@st.fragment(run_every=1)
+def market_clock() -> None:
+    """A live round clock in Indian time, with the trading hours drawn as an arc. The page takes a green tint while the market
+    is open, amber in pre-open, plain when closed."""
+    m = market_data.status()
+    if tint := _market_tint(m["state"]):
+        st.html(tint)
+    _svg(_dial(m["now"], m["state"]), 124, f"Clock showing {m['now']:%H:%M} IST, with trading hours marked",
+         tip=m["text"] + " The arc marks trading hours, 09:15 to 15:30.")
+    word = {"open": ":green[Market open]", "pre-open": ":orange[Pre-open]"}.get(m["state"], ":blue[Market closed]")
+    st.caption(f"**{m['now']:%H:%M:%S}** · {word}")             # one short line, no help icon: hover the clock for details
+
+
+def _ink() -> str:
+    return "#1F2328" if getattr(st.context.theme, "type", "dark") == "light" else "#E6EDF3"
+
+
+def _svg(svg: str, width: int, alt: str, tip: str = "") -> None:
+    """Show an SVG drawing as a plain <img>: always rendered, and without the full-screen button st.image adds."""
+    import base64
+    data = base64.b64encode(svg.replace("currentColor", _ink()).encode()).decode()
+    st.markdown(f'<img src="data:image/svg+xml;base64,{data}" width="{width}" alt="{alt}" title="{tip or alt}" style="display:block">', unsafe_allow_html=True)
+
+
+def _month_calendar(today) -> str:
+    """This month as a small SVG calendar: weekends dimmed, market holidays in red, weekend holidays with a dashed red ring, today ringed."""
+    import calendar as cal
+    cells, holiday = cal.Calendar(firstweekday=0).monthdatescalendar(today.year, today.month), "#E5534B"
+    w, top, cw, ch = 7 * 24, 34, 24, 19
+    out = [f'<text x="{w / 2}" y="13" font-size="11" font-weight="700" text-anchor="middle" fill="currentColor">{today:%B %Y}</text>']
+    out += [f'<text x="{i * cw + cw / 2}" y="28" font-size="8" text-anchor="middle" fill="currentColor" fill-opacity=".55">{d}</text>'
+            for i, d in enumerate("MTWTFSS")]
+    for r, week in enumerate(cells):
+        for c, d in enumerate(week):
+            if d.month != today.month:
+                continue
+            x, y = c * cw + cw / 2, top + r * ch + 10
+            hol = d.isoformat() in config.MARKET_HOLIDAYS
+            if hol:
+                out.append(f'<circle cx="{x}" cy="{y - 3.5}" r="8.5" fill="{holiday}" fill-opacity=".85"/>')
+            elif d.isoformat() in config.WEEKEND_HOLIDAYS:            # a holiday on a weekend: red ring, no trading day lost
+                out.append(f'<circle cx="{x}" cy="{y - 3.5}" r="8" fill="none" stroke="{holiday}" stroke-width="1.5" stroke-dasharray="2.5 1.8"/>')
+            if d == today:
+                out.append(f'<circle cx="{x}" cy="{y - 3.5}" r="9" fill="none" stroke="#5B8DEF" stroke-width="1.8"/>')
+            dim = ".35" if c >= 5 else "1"
+            out.append(f'<text x="{x}" y="{y}" font-size="9" text-anchor="middle" fill="{"#fff" if hol else "currentColor"}" '
+                       f'fill-opacity="{1 if hol else dim}">{d.day}</text>')
+    h = top + len(cells) * ch + 2
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">{"".join(out)}</svg>'
+
+
+def market_calendar() -> None:
+    """The month at a glance next to the clock: closed days (weekends and holidays) and the next holiday."""
+    today = market_data.status()["now"].date()
+    _svg(_month_calendar(today), 168, f"Calendar for {today:%B %Y}: weekends dimmed, market holidays in red, today ringed",
+         tip="Market hours, Mon to Fri (IST): pre-open 09:00 to 09:15, trading 09:15 to 15:30. Red: trading holiday. Dashed red ring: a holiday "
+             "on a weekend (no trading day lost). Dimmed: Saturday and Sunday. Blue ring: today.")
+    nxt = market_data.upcoming_holidays(today, limit=1)
+    st.caption(f":red[●] Next: **{nxt[0][0][:10]}** · {nxt[0][1]}" if nxt else ":red[●] No more holidays listed")
+
+
+# ---------------------------------------------------------------- small building blocks
+
+def _question(q: dict, labels: dict) -> None:
+    """One question with a plain answer and a tag saying which way it points, shaded by how strongly the facts point (darker = stronger).
+    The tag is a reading of the data, not advice."""
+    text, colour = labels[q["light"]]
+    level = signal_level(q["light"], q.get("strength", 1))
+    code, word, _, icon = SIGNAL[level]
+    with _sig_box(level):
+        top = st.columns([4, 1.6], vertical_alignment="center")
+        top[0].markdown(f"**{q['q']}**", help=q["help"] or None)
+        top[1].badge(f"{word}: {text}" if word == "Strong" else text, color=colour, icon=icon)
+        st.markdown(q["answer"])
+
+
+def dur(seconds: float) -> str:
+    """How long a step took: '350 ms' under a second (so a quick step never shows as 0s), else '1.3s'."""
+    return f"{max(1, round(seconds * 1000))} ms" if seconds < 1 else f"{seconds:.1f}s"
+
+
+def _amt(v: float) -> str:
+    """An amount of money invested, kept or lost: whole rupees (₹50,000), unlike a share price (₹12.99)."""
+    return f"₹{v:,.0f}"
+
+
+def _money(v: float) -> str:
+    return f"₹{v:,.2f}"
+
+
+TONE_ICON = {"positive": ":green[▲]", "negative": ":red[▼]", "neutral": ":gray[●]"}
+
+
+# ---------------------------------------------------------------- the stock card
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _quote(symbol: str) -> dict | None:
+    """Yahoo's latest 1-minute prices, at most a minute old in this app (cached 60 s so a busy page does not hammer Yahoo)."""
+    try:
+        return market_data.live_quote(symbol)
+    except Exception:
+        return None
+
+
+def _price_block(card: dict) -> None:
+    f = card["facts"]
+    q = _quote(card["symbol"])
+    if q:
+        _live_prices(card["symbol"], q["session"] == "live")
+    else:
+        st.markdown(f":gray-badge[:material/schedule: Last stored close · {f['as_of']}]")
+        st.markdown(f"## {_money(f['close'])} :{'green' if f['change_pct'] >= 0 else 'red'}[{'▲ up' if f['change_pct'] >= 0 else '▼ down'} {abs(f['change_pct']):.2f}%]",
+                    help="Live prices could not be fetched, so this is the last stored daily close.")
+        st.caption(f"Opened at {_money(f['open'])} · the day before closed at {_money(f['prev_close'])}")
+    if f.get("pos52") is not None:
+        cheap = "near its cheapest of the year" if f["pos52"] < 0.25 else "near its dearest of the year" if f["pos52"] > 0.75 else "in the middle of its year's range"
+        st.progress(min(1.0, max(0.0, f["pos52"])), text=f"Over the last year: {_money(f['low52'])} lowest ← it is {cheap} → {_money(f['high52'])} highest")
+
+
+def _live_prices(symbol: str, live: bool) -> None:
+    """While the market is open: the live price, refreshed every minute. When it is closed: the last session, with its date."""
+    @st.fragment(run_every=60 if live else None)
+    def _show() -> None:
+        q = _quote(symbol)
+        if not q:
+            return
+        up = (q["change_pct"] or 0) >= 0
+        since = "since yesterday's close" if q["session"] == "live" else "that day"
+        change = (f":{'green' if up else 'red'}[{'▲ up' if up else '▼ down'} {abs(q['change_pct']):.2f}% {since}]"
+                  if q["change_pct"] is not None else "")
+        if q["session"] == "live":
+            st.markdown(f":green-badge[:material/radio_button_checked: Live · {q['time']} IST] updates every minute")
+            st.markdown(f"## {_money(q['price'])} {change}", help="Yahoo's latest 1-minute price for NSE; it can be up to about a minute behind the exchange.")
+            st.caption(f"Opened at {_money(q['open'])} · today's range {_money(q['low'])} – {_money(q['high'])}"
+                       + (f" · yesterday closed at {_money(q['prev_close'])}" if q["prev_close"] else ""))
+        else:
+            st.markdown(f":gray-badge[:material/schedule: Market closed · last session {q['date']:%a %d %b}]")
+            st.markdown(f"## {_money(q['price'])} {change}")
+            st.caption(f"Closing price that day · opened at {_money(q['open'])} · range {_money(q['low'])} – {_money(q['high'])}"
+                       + (f" · the day before closed at {_money(q['prev_close'])}" if q["prev_close"] else ""))
+    _show()
+
+
+PLAIN_METRIC = {   # one everyday sentence per measure; {v} is the value as shown
+    "roe": "It earns {v} a year on the owners' money (15% or more is good)",
+    "roce": "It earns {v} a year on all the money in the business (15% or more is good)",
+    "roa": "It earns {v} a year on everything it owns",
+    "operating_margin": "It keeps {v} of its sales as profit",
+    "operating_margin_change_2y": "It keeps {v} more (or less) of its sales than 2 years ago",
+    "debt_equity": "It borrows {v} for every ₹1 of its own money (under 0.5 is safe)",
+    "interest_coverage": "Its profit covers its loan interest {v} over (3x or more is safe)",
+    "net_debt_to_ebitda": "It would need {v} of earnings to repay its debt",
+    "sales_cagr_3y": "Its sales grew about {v} a year over 3 years", "sales_cagr_5y": "Its sales grew about {v} a year over 5 years",
+    "profit_cagr_3y": "Its profit grew about {v} a year over 3 years", "profit_cagr_5y": "Its profit grew about {v} a year over 5 years",
+    "free_cash_flow": "Cash left after its costs and new equipment: {v}",
+    "operating_cash_flow": "Cash made by the business itself: {v}",
+    "fcf_conversion": "Each ₹1 of its profit turned into {v} of real cash (1x is ideal)",
+    "pe": "You pay {v} times its yearly profit",
+    "pb": "You pay {v} times what the company owns",
+    "ev_ebitda": "The whole business costs {v} times its yearly earnings",
+    "promoter_holding": "Founders and insiders own {v} of it",
+    "institutional_holding": "Big funds own {v} of it",
+    "promoter_pledge": "Founders have pledged {v} of their shares for loans",
+}
+GROUP_WORD = {"Is the price fair?": ("See the number", "gray"), "Who owns it?": ("Good to know", "gray")}
+
+
+def _plain(g: dict) -> str:
+    return PLAIN_METRIC.get(g.get("metric", ""), g["label"] + ": {v}").replace("{v}", f"**{g['value_text']}**")
+
+
+def _health_block(card: dict, key: int | str = 0) -> None:
+    """A short report card: one row per question (does it make money, is it safe...), each with a one-word answer and one plain
+    sentence about the number that decided it. Every number can be shown in a plain table on request."""
+    q = card["quality"].get("score")
+    if not card["gauges"]:
+        return
+    if q is not None:
+        word = "strong" if q >= 65 else "average" if q >= 45 else "weak"
+        st.progress(q / 100, text=f"Health score **{q:.0f} out of 100**: a {word} business")
+    groups: dict[str, list[dict]] = {}
+    for g in card["gauges"]:
+        groups.setdefault(g["group"], []).append(g)
+    for name, items in groups.items():
+        strong, weak = sum(g["word"] == "Strong" for g in items), sum(g["word"] == "Weak" for g in items)
+        answer, colour = GROUP_WORD.get(name) or (("Yes", "green") if strong > weak else ("Weak", "red") if weak > strong
+                                                  else ("Mixed", "orange") if strong else ("See the number", "gray"))
+        lead = max(items, key=lambda g: (g["word"] in ("Strong", "Weak"), g["word"] == ("Weak" if weak > strong else "Strong")))
+        st.markdown(f":{colour}-badge[{answer}] **{name}** {_plain(lead)}.", help=lead["help"] or None)
+    if st.toggle("Show all the numbers", key=f"allnums_{key}"):
+        st.dataframe(pd.DataFrame([{"Question": g["group"], "What it means": _plain(g).replace("**", ""), "Rating": g["word"] or "—",
+                                    "As of": g["period"]} for g in card["gauges"]]),
+                     hide_index=True, width="stretch", alt="Every business number with a plain sentence, its rating and its date")
+
+
+def clean_headline(text: str, n: int = 140) -> str:
+    """Headlines can hold brackets, hashtags, links and line breaks that break a markdown link: one short plain line instead."""
+    clean = " ".join(re.sub(r"[\[\]()#*_`]|https?://\S+", " ", text or "").split())
+    return clean if len(clean) <= n else clean[:n].rsplit(" ", 1)[0] + "…"
+
+
+def _news_block(card: dict) -> None:
+    """A count of good, bad and neutral headlines, the five newest, and the rest folded away."""
+    heads = card["headlines"]
+    if not heads:
+        st.caption("No recent headlines were found.")
+        return
+    n = {t: sum(h["tone"] == t for h in heads) for t in ("positive", "negative", "neutral")}
+    st.markdown(f":green-badge[▲ {n['positive']} sound good] :red-badge[▼ {n['negative']} sound bad] :gray-badge[● {n['neutral']} neutral]",
+                help="A guess from the words in each headline, not a reading of the article.")
+
+    def _line(h: dict) -> None:
+        clean = clean_headline(h["title"])
+        title = f"[{clean}](<{h['url']}>)" if h.get("url") else clean
+        age = _ago(h.get("published"))
+        fresh = "green" if age in ("today", "yesterday") or (age.endswith("days ago") and int(age.split()[0]) <= 7) else "gray"
+        st.markdown(f"{TONE_ICON[h['tone']]} {title}  \n:{fresh}-badge[{age}] :gray[{h['source']}]")
+    for h in heads:
+        _line(h)
+
+
+def _first_sentence(text: str, n: int = 160) -> str:
+    one = re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0]
+    return one if len(one) <= n else one[:n].rsplit(" ", 1)[0] + "…"
+
+
+HOLD_COLOUR = {2: "green", 1: "green", 0: "gray", -1: "orange", -2: "red"}
+
+
+RISK_LABEL = {"conservative": "Low", "moderate": "Medium", "aggressive": "High"}
+RISK_HINT = {"conservative": "if the price falls to the stop-loss, you lose at most 5% of this money (fewer shares, safest)",
+             "moderate": "if it falls to the stop-loss, you lose at most 10% of this money (balanced)",
+             "aggressive": "if it falls to the stop-loss, you lose up to 20% of this money (more shares, bigger swings)"}
+
+
+def _sizing_form(card: dict, key: str, label: str, with_held: bool) -> dict:
+    """The inputs of one tab, in shares. Pressing Analyse recomputes that tab's plan only."""
+    setup = card["setup"]
+    price = setup["price"]
+    with st.form(f"decide_{key}", border=True):
+        c = st.columns([1.2, 1.5, 1] if with_held else [1, 1], vertical_alignment="bottom")
+        money = c[0].number_input(label, min_value=1000.0, step=5000.0, format="%.0f", key=f"budget_{key}", value=float(max(1000, round(setup["capital"]))),
+                                  help="The money you can put into this, in rupees. The app works out how many shares that means for you.")
+        risk = c[1].segmented_control("Risk level", list(portfolio.TOLERANCE), default=setup["tolerance"], format_func=RISK_LABEL.get, key=f"risk_{key}",
+                                      help="How much you are ready to lose. " + " ".join(f"{RISK_LABEL[k]}: {RISK_HINT[k]}." for k in RISK_LABEL))
+        held = c[2].number_input("Shares you already hold", min_value=0, step=1, value=int(setup["held"]), key=f"held_{key}") if with_held else 0
+        st.caption(f"**{RISK_LABEL.get(risk or setup['tolerance'])} risk:** {RISK_HINT[risk or setup['tolerance']]}.")
+        st.caption(f"{_amt(money)} buys up to {int(money // price):,} shares at {_money(price)}. The risk level decides how many of them, "
+                   "so that a fall to the stop-loss costs only the part of this money you chose.")
+        go_ = st.form_submit_button("Analyse", icon=":material/analytics:", type="primary")
+    if go_:
+        return portfolio.share_setup(card, money, risk or setup["tolerance"], int(held), quote=_quote(card["symbol"]))
+    return {}
+
+
+def _invest_block(card: dict, key: int | str) -> None:
+    """Buy-and-hold tab: a few days to 1 month, about 3 months and 1 year or more. A fragment, so Analyse redraws only this panel."""
+    if not card.get("setup"):
+        return
+
+    if young := card["setup"].get("young"):
+        st.info(young, icon=":material/new_releases:", title="Too new for a buy-and-hold reading")
+        _before_you_decide(card, card["setup"])
+        return
+
+    @st.fragment
+    def _panel() -> None:
+        setup = card["setup"]
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.caption(f"Planned for **{_amt(setup['capital'])}** at **{RISK_LABEL.get(setup['tolerance'], setup['tolerance'])}** risk"
+                       + (f" · you hold {setup['held']}" if setup["held"] else ""), width="content")
+            with st.popover("Change", icon=":material/tune:", type="tertiary"):
+                if new := _sizing_form(card, f"inv_{key}", "Money you can invest (₹)", with_held=True):
+                    card["setup"] = new
+                    st.rerun(scope="fragment")
+        _horizons(card, card["setup"], key)
+    _panel()
+
+
+def _intraday_block(card: dict, key: int | str) -> None:
+    """Intraday tab: bought and sold the same day, sized from its own money and stop-loss, separate from the buy-and-hold plan."""
+    if not card.get("setup"):
+        st.info("No intraday reading: there are no 5-minute prices for this one from the free source (Yahoo Finance), and not enough "
+                "daily prices to work one out.", icon=":material/schedule:")
+        return
+
+    @st.fragment
+    def _panel() -> None:
+        intra = card.get("intraday", card["setup"].get("intraday"))
+        setup = card["setup"]
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.caption(f"Planned for **{_amt(setup['capital'])}** at **{RISK_LABEL.get(setup['tolerance'], setup['tolerance'])}** risk",
+                       width="content")
+            with st.popover("Change", icon=":material/tune:", type="tertiary"):
+                if new := _sizing_form(card, f"day_{key}", "Money for today's trade (₹)", with_held=False):
+                    card["intraday"] = new.get("intraday")
+                    st.rerun(scope="fragment")
+        if not intra:
+            st.info("No minute-by-minute prices for this one, so there is no intraday reading.", icon=":material/schedule:")
+            return
+        _intraday_view(card, intra, key)
+    _panel()
+
+
+def _time_left() -> tuple[str, str | None]:
+    """How long is left for a new intraday trade (until 14:45), as a short value and a note."""
+    m = market_data.status()
+    if m["state"] != "open":
+        return "Market closed", m["text"].split(". ", 1)[-1] if ". " in m["text"] else None
+    now = m["now"]
+    last = now.replace(hour=14, minute=45, second=0, microsecond=0)
+    if now < now.replace(hour=9, minute=30, second=0, microsecond=0):
+        return "Wait till 09:30", "first 15 minutes still forming"
+    if now >= last:
+        return "Too late today", "no new trade after 14:45"
+    mins = int((last - now).total_seconds() // 60)
+    return f"{mins // 60}h {mins % 60:02d}m", "until the last entry at 14:45"
+
+
+PLAIN_INTRADAY = [   # (pattern in the rule's reason, good or bad for buying, plain words)
+    (r"^above today's average price \(VWAP (₹[\d,.]+)\)", 1, "it trades above the day's average price ({0}): buyers are winning"),
+    (r"^below today's average price \(VWAP (₹[\d,.]+)\)", -1, "it trades below the day's average price ({0}): sellers are winning"),
+    (r"^broke above the first 15 minutes' high \((₹[\d,.]+)\)", 1, "it climbed past the morning's high ({0})"),
+    (r"^broke below the first 15 minutes' low \((₹[\d,.]+)\)", -1, "it fell below the morning's low ({0})"),
+    (r"^still inside the first 15 minutes' range", -1, "it is still stuck in the morning's range: no clear direction yet"),
+    (r"^the daily trend is up", 1, "it has been rising over the past months too"),
+    (r"^the daily trend is down", -1, "it has been falling over the past months too"),
+]
+
+
+def intraday_call(intra: dict) -> tuple[str, str, str]:
+    """One verdict for the day that never contradicts itself: (headline, one line under it, badge text). The rules' signal says
+    whether the day looks good; the market being closed or the money being too small can still mean no trade now, and the
+    headline says which."""
+    good = intra["level"] >= 1
+    if intra["session"] != "live":
+        return ("Market closed: no trade now",
+                "The last session " + ("looked good for a same-day trade" if good else "did not look good for a same-day trade")
+                + ". Check again after 09:30 on the next trading day.", "Last session: " + intra["decision"].lower())
+    if good and intra["qty"]:
+        return (f"Buy {intra['qty']} share{'s' if intra['qty'] > 1 else ''} now",
+                f"≈ {_money(intra['qty'] * intra['entry'])}. Sell them before 15:15 today, whatever happens.", intra["decision"])
+    if good:
+        need = re.search(r"need about (₹[\d,.]+(?: lakh| crore)?)", " ".join(intra["notes"]))
+        return ("Good day, but not enough money",
+                f"Needs about {need.group(1)} for even 1 share at this risk level." if need else "Your money is too small for even 1 share.",
+                intra["decision"])
+    return ("Skip intraday today" if intra["level"] < 0 else "Wait: no clear direction yet",
+            "The rules see no good same-day trade right now.", intra["decision"])
+
+
+def _intraday_view(card: dict, intra: dict, key: int | str) -> None:
+    """Today's trade as one card (what to do, your plan in rupees, two reasons for and against, the time left) and a compact chart
+    beside it (below it on a phone)."""
+    head, line, _ = intraday_call(intra)
+    live = intra["session"] == "live"
+    colour = ("green" if intra["level"] >= 1 else "red" if intra["level"] <= -1 else "gray") if live else "gray"
+    left, right = st.columns([1.05, 1], gap="medium")
+    with left, _sig_box(intra["level"] if live else 0):
+        st.markdown(f"### :{colour}[{head}]")
+        st.caption(line)
+        if intra["stop"] and (shares := intra["qty"] or intra["planned_qty"]):
+            loss = intra.get("worst_loss") or 0.0
+            gain = max(0.0, (intra["target"] - intra["entry"]) * shares)
+            st.markdown(f"**{'Your plan' if intra['qty'] else 'If it turns good'}: {shares} share{'s' if shares > 1 else ''} near {_money(intra['entry'])}**  \n"
+                        f":red[Exit at {_money(intra['stop'])} · lose ≈ {_amt(loss)}]  \n"
+                        f":green[Target {_money(intra['target'])} · gain ≈ {_amt(gain)}]  \n"
+                        "Sell by 15:15 whatever happens.")
+        good, bad = [], []
+        for w in intra["why"]:
+            for pat, sign, text in PLAIN_INTRADAY:
+                if m := re.match(pat, w):
+                    (good if sign > 0 else bad).append(text.format(*m.groups()))
+                    break
+        st.markdown("  \n".join([f":green[▲] {g}" for g in good[:2]] + [f":red[▼] {b}" for b in bad[:2]]) or "No clear sign either way.")
+        left_time, note = _time_left()
+        st.caption(f":material/schedule: {left_time}" + (f" · {note}" if note and live else ""))
+    with right:
+        if made := intraday_chart(card["symbol"], intra):
+            st.plotly_chart(made[0], width="stretch", key=f"intra_chart_{key}", config={"displayModeBar": False},
+                            alt=f"Today's 5-minute candles for {card['name']}, with the day's average price, the exit and the target")
+            st.caption(":violet[━] day's average price · :blue[▒] first 15 minutes · :gray[▒] too late for a new trade")
+    notes = [n_ for n_ in intra["notes"] if not n_.startswith(("The market is closed", "Not even 1 share fits", "It is after 14:45"))]
+    if notes:
+        st.caption(":material/warning: " + notes[0])
+    st.caption("Same-day rules: no trade before 09:30 or after 14:45; close everything by 15:15. Charges are paid on every trade, win or lose. Not advice.")
+
+
+PATTERN_CANDLES = {"morning star": 3, "evening star": 3, "bullish engulfing": 2, "bearish engulfing": 2}     # others are one candle
+PATTERN_LOOK = {   # how to spot it on the chart, in plain words
+    "hammer": "One candle with a small body near the top and a long thin wick below it, at least twice the body: the price fell a lot in the day, then came back up.",
+    "bullish engulfing": "Two candles: a red one, then a bigger green one whose body starts below the red body and ends above it, covering it completely.",
+    "bearish engulfing": "Two candles: a green one, then a bigger red one whose body starts above the green body and ends below it, covering it completely.",
+    "morning star": "Three candles: a long red one, a small one that opens lower (a pause), then a long green one that climbs back into the first candle's body.",
+    "evening star": "Three candles: a long green one, a small one that opens higher (a pause), then a long red one that falls back into the first candle's body.",
+    "doji": "One candle with almost no body, just a thin line (a cross): it opened and closed at nearly the same price.",
+}
+
+
+def _recent_patterns(setup: dict, direction: int, days: int = 14) -> list[dict]:
+    """The patterns of one direction from the last two weeks, newest first: the ones a 'when not to' line refers to."""
+    since = str((pd.Timestamp(setup["as_of"]) - pd.Timedelta(days=days)).date())
+    return [p for p in reversed(setup.get("patterns", [])) if p["dir"] == direction and p["date"] >= since]
+
+
+def pattern_chart(symbol: str, p: dict, around: int = 8) -> go.Figure:
+    """A close-up of a few weeks of candles around one pattern, with the pattern's candles shaded and pointed at."""
+    d = market_data.load_prices(symbol)
+    end = pd.Timestamp(p["date"])
+    pos = d.index.get_indexer([end], method="nearest")[0]
+    n = PATTERN_CANDLES.get(p["name"], 1)
+    win = d.iloc[max(0, pos - around): pos + around // 2 + 1]
+    first = d.index[max(0, pos - n + 1)]
+    colour = {1: "#16A34A", -1: "#DC2626", 0: "#6B7280"}[p["dir"]]
+    fig = go.Figure(go.Candlestick(x=win.index, open=win.open, high=win.high, low=win.low, close=win.close, increasing_line_color="#16A34A",
+                                   decreasing_line_color="#DC2626", showlegend=False))
+    pad = pd.Timedelta(hours=14)
+    fig.add_vrect(x0=first - pad, x1=end + pad, fillcolor=colour, opacity=0.15, line=dict(color=colour, width=1.5))
+    fig.add_annotation(x=end, y=p["high"], text=f"{p['name']} ({n} candle{'s' if n > 1 else ''})", showarrow=True, arrowhead=2, ay=-40,
+                       font=dict(color=colour, size=13), arrowcolor=colour)
+    fig.update_layout(height=340, xaxis_rangeslider_visible=False, margin=dict(t=30, b=10, l=10, r=10), yaxis_title="Price (₹)",
+                      showlegend=False, dragmode=False)
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    return fig
+
+
+@st.dialog("The candle pattern, up close", width="large")
+def _pattern_dialog(symbol: str, pats: list[dict]) -> None:
+    for j, p in enumerate(pats[:3]):
+        word = {1: ":green[rising]", -1: ":red[falling]", 0: ":gray[indecision]"}[p["dir"]]
+        st.markdown(f"#### {p['name'].capitalize()} · {pd.Timestamp(p['date']):%a %d %b}  \nA {word} pattern: {p['meaning']}")
+        st.plotly_chart(pattern_chart(symbol, p), width="stretch", key=f"pattern_{symbol}_{j}", config={"displayModeBar": False},
+                        alt=f"Close-up of the {p['name']} pattern on {p['date']}, its candles shaded")
+        st.info(PATTERN_LOOK.get(p["name"], "See the shaded candles."), icon=":material/visibility:", title="How to spot it")
+    st.caption("Patterns are hints about who was in control on those days, not promises. A green candle closed higher than it opened, a red one lower; "
+               "the thin lines are the day's high and low.")
+
+
+PLAIN_REASON, plain_reasons = portfolio.PLAIN_REASON, portfolio.plain_reasons
+
+
+HORIZON_PICK = {"short": "1 month", "medium": "3 months", "long": "1 year+"}
+
+
+def next_step(h: dict, setup: dict) -> tuple[str, str, str]:
+    """(what to do now, the price that would change it, colour) for one time frame, in plain words."""
+    z, s1, r1 = setup.get("zones") or {}, setup.get("support"), setup.get("resistance")
+    up = f"Buy if it closes above {_money(r1['level'])}, a price it turned down from before" if r1 else ""
+    dip = f"or if it dips to about {_money(z['buy_high'])}, near a price it bounced up from" if z.get("buy_high") else ""
+    if h["level"] >= 1 and h["qty"]:
+        best = f"Best below {_money(z['buy_high'])}" if z.get("buy_high") and h["entry"] > z["buy_high"] else f"At about {_money(h['entry'])} a share"
+        return f"Buy {h['qty']} share{'s' if h['qty'] > 1 else ''} now", best, "green"
+    if h["level"] >= 1:
+        why0 = next((w for w in h.get("warnings", []) if w.startswith(("1 share costs", "If the price falls", "With "))), "")
+        return "Good time, but 0 shares at this risk", why0 or "Your money is too small for even 1 share.", "green"
+    if h["level"] == 0:
+        return "Wait", " ".join(x for x in (up, dip) if x) or "Look again in a few days.", "gray"
+    return "Don't buy now", (up.replace("Buy if", "Look again if") if up else "Look again when the price stops falling."), "red" if h["level"] <= -2 else "orange"
+
+
+def _horizons(card: dict, setup: dict, key: int | str) -> None:
+    """The decision as one card for the time frame you pick: the next step, the price that would change it, your plan in rupees,
+    two good and two bad reasons, and a compact chart beside it (below it on a phone)."""
+    pick = st.segmented_control("How long would you hold?", list(HORIZON_PICK), default="medium", format_func=HORIZON_PICK.get,
+                                key=f"hz_{key}", label_visibility="collapsed") or "medium"
+    h = setup["horizons"][pick]
+    left, right = st.columns([1.05, 1], gap="medium")
+    with left, _sig_box(h["level"]):
+        what, trigger, colour = next_step(h, setup)
+        st.markdown(f"### :{colour}[{what}]")
+        st.caption(trigger)
+        shares = h["qty"] or h["planned_qty"]
+        if shares:
+            gain = max(0.0, (h["target"] - h["entry"]) * shares)
+            loss = h["worst_loss"] or 0.0
+            st.markdown(f"**{'Your plan' if h['qty'] else 'If you buy'}: {shares} share{'s' if shares > 1 else ''} ≈ {_amt(shares * h['entry'])}**  \n"
+                        f":red[Exit at {_money(h['stop'])} · lose ≈ {_amt(loss)}]  \n"
+                        f":green[Target {_money(h['target'])} · gain ≈ {_amt(gain)}]")
+            if loss > 0:
+                st.progress(min(1.0, gain / (gain + loss)), text=f"Possible gain is {gain / loss:.1f}× the possible loss")
+        if setup["held"]:
+            st.caption(f":material/account_balance_wallet: Your {setup['held']} shares: **{h['hold_decision']}**"
+                       + (f", sell {h['sell_qty']}" if h["sell_qty"] else ""))
+        good, bad = plain_reasons(h["why"])
+        st.markdown("  \n".join([f":green[▲] {g}" for g in good[:2]] + [f":red[▼] {b}" for b in bad[:2]]) or "No strong sign either way.")
+    with right:
+        st.plotly_chart(compact_chart(card["symbol"], setup, h), width="stretch", key=f"setup_chart_{key}", config={"displayModeBar": False},
+                        alt=f"{card['name']}: the last 3 months, with the exit price, the target, and the prices it bounced from and turned down at")
+        pats = _recent_patterns(setup, -1) + _recent_patterns(setup, 1)
+        if pats:
+            p0 = pats[0]
+            word = {1: ":green[rising]", -1: ":red[falling]", 0: "undecided"}[p0["dir"]]
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                st.caption(f"Candle sign {pd.Timestamp(p0['date']):%d %b}: {word}", width="content")
+                if st.button("See it", key=f"pat_{key}_{pick}", icon=":material/zoom_in:", type="tertiary"):
+                    _pattern_dialog(card["symbol"], pats)
+    _outlook_block(card)
+    _before_you_decide(card, setup)
+    st.caption("A plan from fixed rules on this share's own prices, to weigh against your own plans. Not advice.")
+
+
+def _outlook_block(card: dict) -> None:
+    """The next 2 market days, from the last 10 days of prices, volume and headlines and the past year's 2-day moves: a range, not a call."""
+    o = research.two_day_outlook(market_data.load_prices(card["symbol"]), card.get("headlines"))
+    if not o:
+        return
+    st.markdown(f"**:material/query_stats: Next {o['ahead']} market days** :gray[· from the last {o['days']} days and a year of this share's own moves]")
+    lo, hi = o["range50"]
+    lo8, hi8 = o["range80"]
+    mood = "more often up" if o["up_share"] >= 0.55 else "more often down" if o["up_share"] <= 0.45 else "about as often up as down"
+    with st.container(horizontal=True, gap="small"):
+        st.metric("Likely range", f"{_money(lo)} – {_money(hi)}", f"8 in 10 times: {_money(lo8)} – {_money(hi8)}", delta_color="off", border=True,
+                  help=f"Half of this share's {o['ahead']}-day moves in the past year ended inside the first range, 8 in 10 inside the wider one; "
+                       f"both are sized to how jumpy the last {o['days']} days were ({o['jumpier']:.1f}x its usual). From {_money(o['price'])} on {o['as_of']}.")
+        st.metric(f"Past {o['ahead']}-day moves", f"{o['up_share']:.0%} ended higher", mood, delta_color="off", border=True,
+                  help=f"Out of {o['samples']} stretches of {o['ahead']} market days in the past year.")
+        st.metric(f"Last {o['days']} days", f"{o['change_10d']:+.1%}", f"{o['up_days']} of {o['days']} days closed higher", delta_color="off", border=True)
+        if o["buy_share"] is not None:
+            st.metric("Volume, last 10 days", f"{o['buy_share']:.0%} on up days",
+                      "buyers stronger" if o["buy_share"] >= 0.58 else "sellers stronger" if o["buy_share"] <= 0.42 else "evenly matched",
+                      delta_color="off", border=True)
+        n = o["news"]
+        st.metric("News, last 10 days", f"{n['good']} good · {n['bad']} bad", f"{n['neutral']} neutral", delta_color="off", border=True)
+    st.caption("An estimate from past numbers, not a prediction anyone can promise: prices can move outside these ranges, most often on news.")
+
+
+def _before_you_decide(card: dict, setup: dict) -> None:
+    """The checklist items that matter for the decision, one line each: what needs care before buying, how long holds usually took,
+    and, if you own it, any reason to sell."""
+    lines = []
+    if card.get("buy"):
+        ok = sum(x["light"] == "pro" for x in card["buy"])
+        lines += [f":orange[!] **{q['q']}** {_first_sentence(q['answer'])}" for q in card["buy"] if q["light"] == "con"]
+        head = f"**:material/checklist: Before you decide** :gray[· {ok} of {len(card['buy'])} checks look good]"
+    else:
+        head = "**:material/checklist: Before you decide**"
+    if (stats := card.get("stats")) and (holding := card.get("holding")):
+        best = max(stats, key=lambda s_: s_["positive"])
+        lines.append(f":material/hourglass_top: Plan to hold for **{holding['range']}**: in the past, holding {best['horizon']} made money "
+                     f"**{best['positive']:.0%}** of the time.")
+    if setup.get("held") and card.get("sell"):
+        lines += [f":red[!] **{q['q']}** {_first_sentence(q['answer'])}" for q in card["sell"] if q["light"] == "pro"]
+    if lines:
+        st.markdown(head)
+        st.markdown("  \n".join(lines))
+
+
+def compact_chart(symbol: str, setup: dict, h: dict, bars: int = 60) -> go.Figure:
+    """3 months of candles with only what the decision needs, labelled at the right edge: exit and target (dashed), the price it bounced
+    up from (green band) and the price it turned down at (red band). Small enough to sit beside the card."""
+    d = market_data.load_prices(symbol).tail(bars)
+    z = setup.get("zones") or {}
+    fig = go.Figure(go.Candlestick(x=d.index, open=d.open, high=d.high, low=d.low, close=d.close, increasing_line_color="#16A34A",
+                                   decreasing_line_color="#DC2626", showlegend=False, hoverinfo="skip"))
+    if z.get("buy_low"):
+        fig.add_hrect(y0=z["buy_low"], y1=z["buy_high"], fillcolor="#16A34A", opacity=0.13, line_width=0)
+    if z.get("sell_low"):
+        fig.add_hrect(y0=z["sell_low"], y1=z["sell_high"], fillcolor="#DC2626", opacity=0.11, line_width=0)
+    for y, colour, label in ((h["stop"], "#EF4444", "Exit"), (h["target"], "#22C55E", "Target")):
+        fig.add_hline(y=y, line=dict(color=colour, dash="dash", width=1.3),
+                      annotation=dict(text=f"{label} {y:,.2f}", font=dict(color=colour, size=11), xanchor="right", x=1, yanchor="bottom"))
+    fig.update_layout(height=260, xaxis_rangeslider_visible=False, margin=dict(t=6, b=6, l=6, r=6), showlegend=False, dragmode=False,
+                      yaxis=dict(side="right", tickfont=dict(size=10)), xaxis=dict(tickfont=dict(size=10)))
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    return fig
+
+
+OFFICIAL_ICON = {"results": ":material/receipt_long:", "presentation": ":material/slideshow:", "transcript": ":material/record_voice_over:",
+                 "rating": ":material/star_half:", "announcement": ":material/campaign:", "annual_report": ":material/menu_book:",
+                 "filing": ":material/description:", "regulator": ":material/gavel:"}
+OFFICIAL_ASK = {"results": "What did the latest quarterly results say?", "annual_report": "What does the annual report say about risks?",
+                "transcript": "What did management say on the latest earnings call?", "presentation": "What does the latest investor presentation say?",
+                "rating": "What is the latest credit rating and why?", "announcement": "What has the company announced recently?"}
+
+
+def _ago(date: str | None) -> str:
+    if not date:
+        return "undated"
+    try:
+        days = (pd.Timestamp(market_data.status()["now"].date()) - pd.Timestamp(date[:10])).days
+    except ValueError:
+        return date
+    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago" if days < 31 else f"{pd.Timestamp(date[:10]):%d %b %Y}"
+
+
+def _official_counts(docs: list[dict]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for d in docs:
+        counts[d["kind"]] = counts.get(d["kind"], 0) + 1
+    return counts
+
+
+def _official_summary(docs: list[dict]) -> str:
+    """'2 quarterly results · 1 annual report · 5 exchange filings'."""
+    return " · ".join(f"{n} {assistant.OFFICIAL_SOURCE_NAMES.get(k, k)}{'s' if n > 1 and not k.endswith('s') else ''}"
+                      for k, n in _official_counts(docs).items())
+
+
+def _official_block(card: dict, key: int | str = 0) -> None:
+    """The official documents read for this share, grouped by kind, each one line with its age and a link, plus ready-made questions
+    that are answered from their text."""
+    docs = card.get("official") or []
+    if not docs:
+        return
+    counts = _official_counts(docs)
+    label = _official_summary(docs)
+    for d in docs[:12]:
+        name = assistant.OFFICIAL_SOURCE_NAMES.get(d["kind"], d["kind"]).capitalize()
+        title = clean_headline(d["title"], 100)
+        link = f" · [open ↗](<{d['url']}>)" if str(d["url"]).startswith("http") else " · saved file"
+        st.markdown(f"{OFFICIAL_ICON.get(d['kind'], ':material/description:')} **{name}** · {_ago(d['date'])}{link}  \n:gray[{title}]")
+    asks = [OFFICIAL_ASK[k] for k in counts if k in OFFICIAL_ASK][:3]
+    if asks:
+        st.markdown("**Ask about them:**")
+        with st.container(horizontal=True):
+            for j, q in enumerate(asks):
+                st.button(q, key=f"official_ask_{key}_{j}", icon=":material/arrow_outward:", type="tertiary",
+                          on_click=_ask_instead_text, args=(f"{q} ({card['name']})",))
+
+
+def _section(num: str, title: str, hint: str) -> None:
+    """One clear step of the Invest tab: a numbered heading and one plain line on what the section answers."""
+    st.space("small")
+    st.markdown(f"#### {num} {title}".replace("####  ", "#### "))
+    st.caption(hint)
+
+
+VERDICT = {   # the 3-month decision as one friendly sentence: (alert, icon, headline)
+    "Good time to buy": ("success", ":material/sentiment_very_satisfied:", "Looks like a good time to buy"),
+    "Okay to buy": ("success", ":material/sentiment_satisfied:", "Looks okay to buy"),
+    "Wait and watch": ("info", ":material/sentiment_neutral:", "No clear sign either way: wait and watch"),
+    "Better not to buy yet": ("warning", ":material/sentiment_dissatisfied:", "Better to wait for now"),
+    "Don't buy now": ("error", ":material/sentiment_very_dissatisfied:", "Not a good time to buy"),
+}
+
+
+def _news_mood(card: dict) -> tuple[str, str]:
+    tones = [h["tone"] for h in card.get("headlines", [])]
+    if not tones:
+        return "no recent news", "gray"
+    up, down = tones.count("positive"), tones.count("negative")
+    return ("mostly good news", "green") if up > down else ("mostly bad news", "red") if down > up else ("mixed news", "gray")
+
+
+def _at_a_glance(card: dict) -> None:
+    """One friendly sentence for the next few months, then three small tags: the company, the news, the last year."""
+    f, setup = card.get("facts") or {}, card.get("setup") or {}
+    q = (card.get("quality") or {}).get("score")
+    mid = (setup.get("horizons") or {}).get("medium")
+    if mid:
+        kind, icon, head = VERDICT[mid["decision"]]
+        getattr(st, kind)("For the next few months, by fixed rules. Details in ② below.", icon=icon, title=head)
+    elif setup.get("young"):
+        st.info("Listed too recently for a buy-and-hold reading. The Intraday tab still works.", icon=":material/new_releases:", title="Too new to judge")
+    tags = []
+    if q is not None:
+        tags.append(f":{'green' if q >= 65 else 'orange' if q >= 45 else 'red'}-badge[:material/domain: "
+                    f"{'Strong' if q >= 65 else 'Average' if q >= 45 else 'Weak'} company · {q:.0f}/100]")
+    mood, colour = _news_mood(card)
+    tags.append(f":{colour}-badge[:material/newspaper: {mood.capitalize()}]")
+    if f.get("return1y") is not None:
+        tags.append(f":{'green' if f['return1y'] >= 0 else 'red'}-badge[:material/timeline: {f['return1y']:+.0%} in a year]")
+    st.markdown(" ".join(tags))
+
+
+def volume_flow(symbol: str, days: int = 21) -> dict | None:
+    """Shares traded each day over the last month, split by how the day ended: a day that closed higher than it opened counts as a
+    buying day, lower as a selling day. (Every trade has a buyer and a seller, so exchanges do not publish 'buy' and 'sell' volume;
+    which side pushed the price is the usual way to read it.) None without enough data."""
+    d = market_data.load_prices(symbol).tail(days)
+    if len(d) < 5 or "volume" not in d or not d["volume"].sum():
+        return None
+    up = d["close"] >= d["open"]
+    buy, sell = float(d.loc[up, "volume"].sum()), float(d.loc[~up, "volume"].sum())
+    share = buy / (buy + sell)
+    verdict = "buyers stronger" if share >= 0.58 else "sellers stronger" if share <= 0.42 else "evenly matched"
+    recent, before = d["volume"].tail(5).mean(), d["volume"].head(len(d) - 5).mean()
+    return {"days": d, "up": up, "buy": buy, "sell": sell, "share": share, "verdict": verdict,
+            "busier": (recent / before - 1) if before else None}
+
+
+def _volume_block(card: dict, flow: dict, key: int | str) -> None:
+    d, up = flow["days"], flow["up"]
+    st.progress(flow["share"], text=f"**{flow['share']:.0%}** of the shares traded changed hands on buying days, "
+                                    f"**{1 - flow['share']:.0%}** on selling days: {flow['verdict']}")
+    fig = go.Figure(go.Bar(x=d.index, y=d["volume"], marker_color=["#16A34A" if u else "#DC2626" for u in up],
+                           hovertemplate="%{x|%d %b}: %{y:,.0f} shares<extra></extra>"))
+    fig.update_layout(height=200, margin=dict(t=6, b=6, l=6, r=6), showlegend=False, dragmode=False, bargap=0.25,
+                      yaxis=dict(side="right", tickfont=dict(size=10)), xaxis=dict(tickfont=dict(size=10)))
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    st.plotly_chart(fig, width="stretch", key=f"volume_{key}", config={"displayModeBar": False},
+                    alt=f"Shares traded each day over the last month for {card['name']}: green on days it closed higher, red on days it closed lower")
+    busier = flow["busier"]
+    st.caption(":green[■] closed higher that day (buyers pushed) · :red[■] closed lower (sellers pushed)"
+               + (f" · the last 5 days were {abs(busier):.0%} {'busier' if busier > 0 else 'quieter'} than before" if busier is not None else ""))
+
+
+def _news_and_filings(card: dict, key: int | str) -> None:
+    """Headlines and official filings side by side (one above the other on a phone)."""
+    news_col, files_col = st.columns(2, gap="large") if card.get("official") else (st.container(), None)
+    with news_col:
+        st.markdown("**:material/newspaper: Headlines**")
+        _news_block(card)
+    if files_col is not None:
+        with files_col:
+            st.markdown("**:material/verified: Official filings**", help="Downloaded from the exchange (NSE) or dropped into data/filings, read and "
+                        "stored on this computer. Ask about this share and the answer quotes the parts closest to your question.")
+            _official_block(card, key)
+
+
+def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
+    """The share card as closed bars, each with its answer in the label so you can read the card without opening anything:
+    (label, icon, what to draw inside)."""
+    f, setup = card.get("facts") or {}, card.get("setup") or {}
+    bars = []
+    if f:
+        q = _quote(card["symbol"])
+        price, chg = (q["price"], q["change_pct"]) if q else (f["close"], f.get("change_pct"))
+        bars.append((f"Price today · {_money(price)}" + (f" ({'up' if chg >= 0 else 'down'} {abs(chg):.2f}%)" if chg is not None else ""), ":material/payments:", lambda: _price_block(card)))
+    if setup:
+        mid = (setup.get("horizons") or {}).get("medium")
+        verdict = VERDICT[mid["decision"]][2] if mid else "too new to judge"
+        bars.append((f"Should you buy, and how many? · {verdict}", ":material/shopping_cart:", lambda: _invest_block(card, key)))
+    elif card.get("buy"):                                         # no decision panel (too little price history): the checklist still helps
+        bars.append(("Before you decide", ":material/checklist:", lambda: _before_you_decide(card, {})))
+    intra = (card.get("intraday") or setup.get("intraday")) if setup else None    # the intraday bar is always there: it explains itself
+    bars.append((f"Trade it today (intraday) · {intraday_call(intra)[0] if intra else 'no reading'}", ":material/bolt:", lambda: _intraday_block(card, key)))
+    if card["gauges"]:
+        qs = (card.get("quality") or {}).get("score")
+        bars.append(("Is it a good business?" + (f" · {'Strong' if qs >= 65 else 'Average' if qs >= 45 else 'Weak'}, {qs:.0f}/100" if qs is not None else ""),
+                     ":material/domain:", lambda: _health_block(card, key)))
+    docs = card.get("official") or []
+    bars.append((f"News and filings · {_news_mood(card)[0]}" + (f" · {len(docs)} official filing{'s' if len(docs) != 1 else ''}" if docs else ""),
+                 ":material/newspaper:", lambda: _news_and_filings(card, key)))
+    if (flow := volume_flow(card["symbol"])) is not None:
+        bars.append((f"Buying vs selling, last month · {flow['verdict']}", ":material/swap_vert:", lambda: _volume_block(card, flow, key)))
+    return [(f"{NUMS[i]} {label}", icon, draw) for i, (label, icon, draw) in enumerate(bars)]
+
+
+NUMS = "①②③④⑤⑥⑦⑧⑨"
+
+
+def render_card(card: dict, key: int | str = 0) -> None:
+    st.divider()
+    head = st.columns([4, 1], vertical_alignment="center")
+    head[0].subheader(f"{card['name']} · {card['symbol']}")
+    head[1].badge({"stock": "Company", "bank": "Bank", "reit": "Property trust", "etf": "Fund", "bond_fund": "Bond fund", "index": "Index"}[card["kind"]], color="green")
+    if card["sector"] and card["sector"] != "Unknown":
+        st.caption(f"Sector: {card['sector']}")
+    if card["note"]:
+        st.info(card["note"], icon=":material/info:")
+    failed = [s for s in card["steps"] if not s["ok"]]
+    if failed:
+        st.warning("Some data could not be fetched, so parts of this card may be missing or old: " + "; ".join(f"{s['step']} ({s['detail']})" for s in failed))
+    _at_a_glance(card)
+    bars = _card_bars(card, key)
+    slots = [st.skeleton(height=50) for _ in bars]               # the bars' places, shown at once; each fills in when it is ready
+    for n, (slot, (label, icon, draw)) in enumerate(zip(slots, bars)):
+        with slot.container():
+            with st.expander(label, icon=icon, key=f"bar_{key}_{n}"):
+                draw()
+    st.caption("How this was gathered: " + ", ".join(f"{s['step']} {'✓' if s['ok'] else '✗'} ({dur(s['seconds'])})" for s in card["steps"]) + " · all fetched in parallel.")
+    st.caption(DECISION_NOTE)
+
+
+# ---------------------------------------------------------------- the lookup conversation
+# Every query is one "turn" kept in st.session_state["turns"], shown as a user bubble and an answer bubble, oldest first, so the
+# page scrolls like a chat. Each turn keeps its own matches, pick and results, and every widget key carries the turn id, so
+# the forms of earlier answers still work.
+
+def _turns() -> list[dict]:
+    return st.session_state.setdefault(st.session_state.get("_store", "turns"), [])
+
+
+def _new_id() -> int:
+    """Turn ids are unique across the current chat and every reopened history tab, so widget keys never clash."""
+    return st.session_state.get("_id_base", 0) + len(_turns())
+
+
+def _find_turn(tid: int) -> dict:
+    for name in [k for k in st.session_state if k == "turns" or str(k).startswith("hist_turns_")]:
+        for t in st.session_state[name]:
+            if t["id"] == tid:
+                return t
+    raise KeyError(tid)
+
+
+def _choose(tid: int, match: dict) -> None:
+    t = _find_turn(tid)
+    t["pending"], t["picked"] = match, match
+
+
+def _lookup(text: str, found: dict | None = None, question: str = "") -> dict:
+    """An investment turn. `found` comes from the router's investment agent; `question` is set when the message also asked something
+    about this investment, which is then answered as soon as its analysis is ready."""
+    t = {"id": _new_id(), "kind": "investment", "text": question or text, "name": text, "question": question,
+         "notice": "", "errors": [], "choices": [], "picked": None, "pending": None, "view": None}
+    _turns().append(t)
+    if found is None:
+        try:
+            found = products.find(text)
+        except ValueError as exc:
+            found = {"matches": [], "errors": [], "notice": str(exc)}
+    t["notice"], t["errors"], matches = found.get("notice", ""), found["errors"], found["matches"]
+    online = [m for m in matches if m["category"] in ("scheme", "listed", "fund")]
+    t["choices"] = matches
+    _log("lookup", text, "\n".join(f"{m['label']} · {m['detail']}" for m in matches), notice=t["notice"], errors=t["errors"], matches=len(matches))
+    if online and online[0]["category"] == "listed" and online[0]["payload"]["symbol"].upper() == text.strip().upper():
+        _choose(t["id"], online[0])                                         # an exact ticker needs no question
+    elif online and question:
+        _choose(t["id"], online[0])                                         # a question about a name: take the closest match and say so
+        t["auto_picked"] = True
+    elif not online and matches:
+        digits = " Yahoo Finance cannot look up BSE scrip codes, so type the name instead." if text.strip().isdigit() else ""
+        t["notice"] = f"Nothing listed on NSE or BSE and no mutual fund matched “{text}”.{digits} If it is a bond, an FD or something else, pick that below."
+    return t
+
+
+def _open(t: dict, match: dict) -> None:
+    """Run the analysis that fits the category the person picked, and store it on the turn."""
+    cat, p = match["category"], match["payload"]
+    if cat == "listed":
+        if card := _run(p, t):
+            t.update(view="listed", symbol=card["symbol"])
+            _log("analysis", t["text"], "\n".join(research.card_lines(card)), picked=match["label"], category=cat, symbol=card["symbol"])
+    elif cat == "fund":
+        with st.spinner(f"Loading the NAV history of {p['name']}..."):
+            try:
+                st.session_state.setdefault("funds", {})[p["code"]] = products.analyse_fund(p["code"])
+            except Exception as exc:
+                t["error"] = f"Could not load this fund: {type(exc).__name__}: {str(exc)[:100]}"
+                return
+        t.update(view="fund", fund=p["code"])
+        _log("analysis", t["text"], "\n".join(st.session_state["funds"][p["code"]]["notes"]), picked=p["name"], category=cat, code=p["code"])
+        st.session_state["current"] = None
+    elif cat == "bond":
+        t["view"] = "bond"
+        _bond_lookup(t, p["text"])
+    elif cat == "scheme":
+        t.update(view="scheme", scheme=p["key"])
+    else:
+        t.update(view=cat, typed=p["text"])
+
+
+def _run(cand: dict, t: dict) -> dict | None:
+    with st.status(f"Analysing {cand['name']}...", expanded=True) as status:
+        try:
+            card = research.analyse_listed(cand["symbol"], cand["name"], cand["kind"],
+                                    progress=lambda r: st.write(f"{':green[✓]' if r['ok'] else ':red[✗]'} **{r['step'].capitalize()}**: {r['detail']} ({dur(r['seconds'])})"))
+        except Exception as exc:
+            status.update(label="Could not analyse this", state="error")
+            t["error"] = f"Could not analyse this: {type(exc).__name__}: {exc}"         # kept on the turn, so it survives the redraw
+            return None
+        st.write(":green[✓] **Working out the numbers**: health, price facts, both paths, holding history")
+        status.update(label=f"Done: {cand['name']}", state="complete", expanded=False)
+    st.session_state.setdefault("cards", {})[card["symbol"]] = card
+    st.session_state["current"] = card["symbol"]
+    return card
+
+
+def _listed_view(t: dict) -> None:
+    if card := st.session_state.get("cards", {}).get(t.get("symbol")):
+        render_card(card, t["id"])
+
+
+# The new tax regime (the default from FY 2025-26). Old-regime slabs (0, 5, 20, 30%) are all in this list too.
+TAX_SLABS = {0: "0% · income up to ₹12 lakh (no tax after the rebate)", 5: "5% · ₹4-8 lakh part of income", 10: "10% · ₹8-12 lakh",
+             15: "15% · ₹12-16 lakh", 20: "20% · ₹16-20 lakh (old regime: ₹5-10 lakh)", 25: "25% · ₹20-24 lakh", 30: "30% · above ₹24 lakh (old regime: above ₹10 lakh)"}
+
+
+def _slab(col, help_: str, key: str, disabled: bool = False) -> float:
+    """Income-tax slab as a fixed list: the slabs are set by law, so there is nothing to type."""
+    return float(col.selectbox("Your income-tax slab", list(TAX_SLABS), index=len(TAX_SLABS) - 1, format_func=TAX_SLABS.get, disabled=disabled, key=key,
+                               help=help_ + " Pick the highest slab your income reaches: extra interest is taxed at that rate. A 4% cess is added on top."))
+
+
+def _fund_view(t: dict) -> None:
+    f = st.session_state.get("funds", {}).get(t.get("fund"))
+    if not f:
+        return
+    example = config.MODEL_CAPITAL
+    st.subheader(f["name"])
+    st.caption(f"{f['house']} · {f['category']} · NAV history since {f['since']}")
+    rets = {k: v for k, v in f["returns"].items() if v is not None}
+    longest = list(rets)[-1] if rets else None
+    with st.container(horizontal=True):
+        st.metric("Latest NAV", _money(f["nav"]), f"on {f['as_of']}", delta_color="off", border=True,
+                  help="The price of one unit. A fund's NAV is set once a day by AMFI.")
+        st.metric(f"Yearly return, last {longest}" if longest else "Yearly return", f"{rets[longest]:.1%}" if longest else "too new",
+                  "after fees, not a promise", delta_color="off", border=True)
+        st.metric("Worst fall so far", f"{f['worst_fall']:.0%}", "from a high, in its history", delta_color="off", border=True)
+        st.metric("Plan type", ("Direct" if f["direct"] else "Regular") + " · " + ("Growth" if f["growth"] else "Payout"),
+                  "lower fee" if f["direct"] else "higher fee", delta_color="off" if f["direct"] else "inverse", border=True)
+
+    best = f"{rets[longest]:.1%} a year over {longest}" if longest else "too new to say"
+    with st.expander(f"① How it has done · {best}", icon=":material/trending_up:", key=f"fund_bar1_{t['id']}"):
+        st.caption(f"Yearly growth of the price per unit, after the fund's own fees, and what {_amt(example)} put in back then would be worth today.")
+        with st.container(horizontal=True):
+            for period, r in f["returns"].items():
+                years = int(period.split()[0])
+                st.metric(f"Last {period}", "too new" if r is None else f"{r:.1%} a year",
+                          None if r is None else f"{_amt(example)} → {_amt(example * (1 + r) ** years)}", delta_color="off", border=True,
+                          help="Average yearly growth over that time. Past returns do not promise future ones.")
+        if f["history"]:
+            st.line_chart(pd.DataFrame(f["history"], columns=["Date", "NAV"]).set_index("Date"), height=240,
+                          alt=f"Price per unit (NAV) of {f['name']} over its recent history; worst fall from a high {f['worst_fall']:.0%}")
+    fall = "hardly any fall so far" if f["worst_fall"] > -0.005 else f"fell {-f['worst_fall']:.0%} at its worst"
+    with st.expander(f"② The rough patches · {fall}", icon=":material/trending_down:", key=f"fund_bar2_{t['id']}"):
+        st.caption("How far it has fallen before. A fall like this can happen again.")
+        st.progress(min(1.0, -f["worst_fall"]), text=f"At its worst it fell {-f['worst_fall']:.0%} from a high: {_money(example)} would have dropped to about "
+                                                        f"{_amt(example * (1 + f['worst_fall']))} for a while.")
+    flags = sum([not f["direct"], not f["growth"]])
+    with st.expander("③ Good to know · " + ("all good" if not flags else f"{flags} thing{'s' if flags > 1 else ''} to be careful about"),
+                     icon=":material/checklist:", key=f"fund_bar3_{t['id']}"):
+        st.markdown((":green-badge[Good] Direct plan: lower yearly fee" if f["direct"] else
+                     ":orange-badge[Be careful] Regular plan: the fee includes a distributor commission. The Direct plan of the same fund costs less each year"))
+        st.markdown((":green-badge[Good] Growth option: gains stay invested" if f["growth"] else
+                     ":orange-badge[Be careful] Payout (IDCW) option: payouts are taxed at your slab and are not extra returns"))
+    if o := f.get("official_nav"):
+        st.caption(f":material/verified: Official NAV from AMFI: **₹{o['nav']:.4f}** on {o['date']}. History from mfapi.in, which republishes AMFI's data. " + DECISION_NOTE)
+    else:
+        st.caption("NAVs from AMFI via mfapi.in. " + DECISION_NOTE)
+
+
+def _fd_view(t: dict) -> None:
+    i = t["id"]
+    _section("①", f"Your deposit{': ' + t['typed'] if t.get('typed') else ''}", "Type the terms from the bank's rate page, then press the button.")
+    with st.form(f"fd_form_{i}", border=True):
+        c = st.columns(3)
+        amount = c[0].number_input("Amount (₹)", min_value=1.0, value=100000.0, step=10000.0, format="%.0f", key=f"fd_amount_{i}")
+        rate = c[1].number_input("Interest rate (% a year)", min_value=0.0, max_value=20.0, value=7.0, step=0.05, key=f"fd_rate_{i}")
+        years = c[2].number_input("Years", min_value=0.1, value=1.0, step=0.5, key=f"fd_years_{i}")
+        c = st.columns(3)
+        comp = c[0].selectbox("Interest added", list(fixed_income.COMPOUNDING), help="How often interest is added to the deposit. Most banks: every 3 months.", key=f"fd_comp_{i}")
+        tax = _slab(c[1], "FD interest is taxed at your slab.", key=f"fd_tax_{i}")
+        infl = c[2].number_input("Expected price rise (% a year)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key=f"fd_infl_{i}",
+                                 help="Inflation: how fast prices rise. Used to show what the money can buy.")
+        if st.form_submit_button("Work it out", icon=":material/calculate:", type="primary"):
+            try:
+                t["fd_result"] = fixed_income.analyse_deposit(fixed_income.Deposit(amount, rate, years, fixed_income.COMPOUNDING[comp], tax, infl))
+                _log("analysis", t["text"], "\n".join(t["fd_result"]["notes"]), picked="Fixed deposit", category="fd",
+                     inputs={"amount": amount, "rate": rate, "years": years, "compounding": comp, "slab": tax, "inflation": infl})
+            except ValueError as exc:
+                st.error(str(exc))
+    if o := t.get("fd_result"):
+        put_in = o["deposit"].amount
+        st.success(f"Put in **{_amt(put_in)}** → **{_amt(o['maturity'])}** at the end. After tax you keep **{_amt(o['after_tax'])}**: "
+                   f"**{_amt(o['after_tax'] - put_in)}** more than you put in.", icon=":material/savings:")
+        with st.expander(f"② The details · {_amt(o['maturity'] - o['after_tax'])} tax, {o['real']:+.2%} a year after inflation",
+                         icon=":material/calculate:", key=f"fd_bar_{i}"), st.container(horizontal=True):
+            st.metric("You get at maturity", _amt(o["maturity"]), "before tax", delta_color="off", border=True)
+            st.metric("After tax", _amt(o["after_tax"]), f"tax about {_amt(o['maturity'] - o['after_tax'])}", delta_color="off", border=True)
+            st.metric("Yearly growth after tax", f"{o['yearly_after_tax']:.2%}", border=True)
+            st.metric("After inflation", f"{o['real']:+.2%} a year", "buys more at the end" if o["real"] > 0 else "buys less at the end",
+                      delta_color="normal" if o["real"] > 0 else "inverse", border=True,
+                      help="Above zero: your money buys more at the end. Below zero: less, even though the number grew.")
+        st.caption(" ".join(o["notes"][2:]) + " " + DECISION_NOTE)
+
+
+def _scheme_view(t: dict) -> None:
+    i, s = t["id"], fixed_income.SCHEMES[t["scheme"]]
+    st.subheader(s.name)
+    st.caption(f"{s.rate}% a year · {s.years:g} years · rates for {fixed_income.RATES_AS_OF}. The government resets them every quarter: check indiapost.gov.in.")
+    with st.form(f"scheme_form_{i}", border=True):
+        c = st.columns(2)
+        amount = c[0].number_input(fixed_income.AMOUNT_LABEL[s.how], min_value=0.0, value=min(fixed_income.DEFAULT_AMOUNT[s.how], s.max_amount or 1e12), format="%.0f",
+                                   step=1000.0, key=f"scheme_amount_{i}")
+        tax = _slab(c[1], "Interest from this scheme is tax-free." if s.tax_free else "Interest is added to your income and taxed at your slab.",
+                    key=f"scheme_tax_{i}", disabled=s.tax_free)
+        if st.form_submit_button("Work it out", icon=":material/calculate:", type="primary"):
+            try:
+                t["scheme_result"] = fixed_income.analyse_scheme(s.key, amount, tax)
+                _log("analysis", t["text"], "\n".join(t["scheme_result"]["notes"]), picked=s.name, category="scheme", inputs={"amount": amount, "slab": tax})
+            except ValueError as exc:
+                st.error(str(exc))
+    o = t.get("scheme_result")
+    if o:
+        cols = st.columns(4)
+        cols[0].metric("You put in", _amt(o["invested"]), border=True)
+        if o["periodic"]:
+            cols[1].metric(f"Paid to you every {o['every']}", _amt(o["periodic"]), border=True, help="Before tax. The deposit itself comes back at the end.")
+        else:
+            cols[1].metric("Interest earned", _amt(o["interest"]), border=True, help="Added to the account and paid at the end.")
+        cols[2].metric("Tax on the interest", _amt(o["tax"]), border=True)
+        cols[3].metric("Back to you at the end", _amt(o["maturity"]), border=True,
+                       help="Only the deposit: the interest was already paid out along the way." if o["periodic"] else "Deposit plus interest, before tax.")
+        st.caption(f"Total interest over {s.years:g} years: {_amt(o['interest'])} before tax, {_amt(o['after_tax_interest'])} after.")
+    for f in (o or fixed_income.analyse_scheme(s.key, max(s.min_amount, 1), 30))["facts"]:
+        st.markdown(f"- {f}")
+    st.caption(DECISION_NOTE)
+
+
+def _ask_instead_text(text: str) -> None:
+    st.session_state["pending_question"] = text
+
+
+def _ask_instead(text: str) -> None:
+    st.session_state["pending_question"] = f"What is “{text}” as an investment? Explain how it works, its risks, costs and tax in India."
+
+
+def _other_view(t: dict) -> None:
+    st.info(f"“{t.get('typed', '')}” has no free price feed this app can read. The local model can explain what it is, its risks, costs and tax.", icon=":material/help:")
+    st.button("Ask the model about it", icon=":material/forum:", on_click=_ask_instead, args=(t.get("typed", ""),), type="primary", key=f"ask_other_{t['id']}")
+
+
+VIEWS = {"scheme": _scheme_view, "listed": _listed_view, "fund": _fund_view, "bond": lambda t: _bond_view(t), "fd": _fd_view, "other": _other_view}
+
+
+def _answer(t: dict, model: str) -> None:
+    """Everything below one message. A question turn shows its answer; an investment turn shows the matches (until one is picked), that
+    pick's analysis, and, if the message also asked a question, the answer about it once the analysis is ready."""
+    if t.get("route") and (t["kind"] != "question" or t.get("answer") is None):     # an answered question has it in its steps
+        st.caption(t["route"])
+    if t["kind"] == "question":
+        _question_answer(t, model)
+        return
+    if t["kind"] == "compare":
+        _compare_view(t, model)
+        return
+    if t["kind"] == "plan":
+        _plan_view(t, model)
+        return
+    if t["notice"]:
+        st.warning(t["notice"], icon=":material/search_off:")
+    for err in t["errors"]:
+        st.caption(f":red[✗] Could not search {err}")
+    if t["choices"] and not t["picked"]:
+        st.markdown("**What is it? Pick the one you mean**")
+        for n, m in enumerate(t["choices"]):
+            st.button(f"**{m['label']}** · {m['detail']}", key=f"choice_{t['id']}_{n}", on_click=_choose, args=(t["id"], m), icon=CATEGORY_ICON[m["category"]])
+    elif t["picked"]:
+        how = " · the closest match to what you typed; type the exact name if it is not the one" if t.get("auto_picked") else ""
+        st.caption(f"{CATEGORY_ICON[t['picked']['category']]} {t['picked']['label']} · {t['picked']['detail']}{how}")
+    if match := t.pop("pending", None):
+        _open(t, match)
+    if t.get("error"):
+        st.error(t["error"])
+    if t["view"]:
+        VIEWS[t["view"]](t)
+    if t.get("question"):
+        subject = _subject_of(t)
+        if subject:
+            st.markdown(f"##### :material/forum: Your question: “{t['question']}”")
+            _question_answer(t, model, subject)
+        elif t["view"] in ("bond", "fd"):
+            st.caption(f"Fill in the form above and press the button: then your question “{t['question']}” is answered from the result.")
+
+
+def _subject_of(t: dict) -> dict | None:
+    """The fact sheet subject for an investment turn, once its analysis exists."""
+    if t.get("kind") != "investment":
+        return None
+    if t.get("view") == "listed" and (c := st.session_state.get("cards", {}).get(t.get("symbol"))):
+        return {"symbol": c["symbol"], "name": c["name"], "sector": c["sector"], "kind": c["kind"], "notes": research.card_lines(c)}
+    if t.get("view") == "fund" and (f := st.session_state.get("funds", {}).get(t.get("fund"))):
+        return {"symbol": None, "name": f["name"], "sector": f"Mutual fund, {f['category']}", "kind": assistant.kind_of_fund(f["category"]), "notes": f["notes"]}
+    if t.get("view") == "scheme":
+        s = fixed_income.SCHEMES[t["scheme"]]
+        sr = t.get("scheme_result") or fixed_income.analyse_scheme(s.key, min(fixed_income.DEFAULT_AMOUNT[s.how], s.max_amount or 1e12), 30.0)
+        return {"symbol": None, "name": s.name, "sector": "Government small-savings scheme", "kind": "scheme", "amount": sr["amount"],
+                "slab": sr.get("slab", 30.0), "notes": sr["notes"]}
+    if br := t.get("bond_result"):
+        return {"symbol": None, "name": t["name"], "sector": "Bond", "kind": "gsec" if br["bond"].kind in ("gsec", "sdl") else "bond",
+                "slab": br["bond"].tax_pct, "amount": br["bond"].price, "notes": fixed_income.bond_notes(br)}
+    if fd := t.get("fd_result"):
+        return {"symbol": None, "name": "Fixed deposit", "sector": "Bank deposit", "kind": "fd", "amount": fd["deposit"].amount,
+                "slab": fd["deposit"].tax_pct, "notes": fd["notes"]}
+    return None
+
+
+def _latest_subject() -> dict | None:
+    for t in reversed(_turns()):
+        if s := _subject_of(t):
+            return s
+    return None
+
+
+def _history_for_model(before: int) -> list[dict]:
+    out = []
+    for t in [t for t in _turns() if t["id"] < before]:
+        if t.get("answer"):
+            out += [{"role": "user", "content": t.get("question") or t["text"]}, {"role": "assistant", "content": t["answer"]}]
+    return out
+
+
+def _cite(text: str) -> str:
+    """[F3] and [F2, F5] become small grey footnote numbers (³, ²˒⁵), so the fact ids read as references, not clutter."""
+    sup = str.maketrans("0123456789,", "⁰¹²³⁴⁵⁶⁷⁸⁹˒")
+    return re.sub(r"\s*\[(F\d+(?:\s*,\s*F\d+)*)\]",
+                  lambda m: " :gray[" + m.group(1).replace("F", "").replace(" ", "").translate(sup) + "]", text)
+
+
+def split_sections(answer: str) -> list[tuple[str, str]]:
+    """The model's answer, cut at its bold section headings ('**In short:**'). Text before the first heading has the title ''."""
+    parts = re.split(r"\*\*(Bottom line|In short|Key numbers|Watch out|Who it suits|Not covered(?: here)?):\*\*", answer, flags=re.I)   # only real headings
+    out = [("", parts[0].strip())] if parts[0].strip() else []
+    out += [(parts[i].strip(), parts[i + 1].strip()) for i in range(1, len(parts) - 1, 2)]
+    return out
+
+
+BUY_WORDS = re.compile(r"good time to buy|okay to buy|keep holding|keeps the most|good day to trade|okay day to trade", re.I)
+AVOID_WORDS = re.compile(r"don't buy now|better not to buy|sell some|think about selling|poor day to trade|bad day to trade", re.I)
+
+
+def render_answer(answer: str) -> None:
+    """Short and clear: the bottom line in a highlighted box (green when the decision favours buying or holding, amber when it says avoid
+    or sell, blue otherwise), then the key numbers and what to watch out for side by side, then one quiet line on what is not covered."""
+    sections = split_sections(answer)
+    if [t for t, _ in sections] == ["", "Who it suits"]:            # a plain general answer that ends with its "who it suits" line
+        st.markdown(_cite(sections[0][1]))
+        st.info(_cite(sections[1][1]), icon=":material/person_check:", title="Who it suits")
+        return
+    if not any(title for title, _ in sections):
+        st.markdown(_cite(answer))
+        return
+    body = {title.lower(): text for title, text in sections}
+    for title, text in sections:
+        if not title:
+            st.markdown(_cite(text))
+    if bottom := body.get("bottom line") or body.get("in short"):
+        box = st.warning if AVOID_WORDS.search(bottom) else st.success if BUY_WORDS.search(bottom) else st.info
+        box(_cite(bottom), icon=":material/flag:", title="The answer")
+    known = {"bottom line", "in short", "key numbers", "watch out", "not covered", "not covered here", "who it suits"}
+    left, right = st.columns([3, 2])
+    if key := body.get("key numbers"):
+        with left.container(border=True, height="stretch"):
+            st.markdown("**:material/query_stats: The numbers that matter**")
+            st.markdown(_cite(key))
+    if watch := body.get("watch out"):
+        with right, _sig_box(-1):
+            st.markdown("**:material/warning: Be careful about**")
+            st.markdown(_cite(watch))
+    for title, text in sections:                         # any other heading the model added still shows, in plain form
+        if title and title.lower() not in known:
+            st.markdown(f"**{title}:** {_cite(text)}")
+    if suits := body.get("who it suits"):
+        st.info(_cite(suits), icon=":material/person_check:", title="Who it suits")
+    if missing := body.get("not covered") or body.get("not covered here"):
+        st.caption(f":material/help: **Not covered here:** {_cite(missing)}")
+
+
+def _show_steps(t: dict) -> None:
+    """The agent's work, replayed as a collapsed step timeline: routing, tools, fact sheet, self-check."""
+    steps = t.get("steps")
+    if not steps:
+        return
+    with st.status(f"How this was worked out · {dur(t.get('seconds', 0))}", type="compact", state="complete"):
+        for label, detail in steps:
+            with st.status(label, type="step", state="complete"):
+                st.markdown(detail)
+
+
+MORE_ELSEWHERE = ("For a longer explanation, ask a general AI assistant (ChatGPT, Gemini, Claude), search Google, or read SEBI's investor "
+                  "site (investor.sebi.gov.in) and AMFI (amfiindia.com); for advice on your own money, a SEBI-registered investment adviser.")
+
+
+def _answer_footer(t: dict, subject: dict | None) -> None:
+    """One quiet line under an answer: what it was about, that it is done, and whether every number checked out; the steps fold away."""
+    about = f"About {subject['name']}" if subject else "General question"
+    if t.get("unsupported"):
+        st.warning("These numbers in the answer are not in the facts Python worked out, so treat them with care: " + ", ".join(t["unsupported"][:8]),
+                   icon=":material/fact_check:")
+    check = ":orange[:material/build: rewritten once after a self-check]" if t.get("revised") else \
+            ("" if t.get("unsupported") else ":green[:material/fact_check: every number checked]")
+    done = ":green[:material/bolt:] Instant answer from the app's own explanations" if t.get("instant") else \
+        f":gray[:material/history:] Saved answer from {t['reused']} (nothing new since)" if t.get("reused") else \
+        f":green[:material/task_alt:] Done in {dur(t.get('seconds', 0))}"
+    st.caption(" · ".join(x for x in [done, about, check,
+                                       "small numbers point to the facts used" if t.get("answer") and "[F" in t["answer"] else ""] if x))
+    _show_steps(t)
+    if subject is None and t.get("answer"):
+        if assistant.wants_long_answer(t.get("question") or t["text"]):
+            st.info("Your question asked for a lot, so this answer is fuller than usual, but this app is built for short answers from facts "
+                    "it has checked, not long guides. " + MORE_ELSEWHERE, icon=":material/menu_book:", title="Want more detail?")
+        else:
+            st.caption(":material/travel_explore: Short answer on purpose. " + MORE_ELSEWHERE)
+    if subject is None and t.get("answer") and t.get("context") and not t.get("unsupported") and not t.get("instant"):
+        if not t.get("learned"):
+            st.caption(":material/school: **Was this helpful?** A 👍 teaches the app this answer, so future questions like it get better answers.")
+        st.feedback("thumbs", key=f"fb_{t['id']}", on_change=_rate, args=(t,))
+        if t.get("learned"):
+            st.caption(":green[:material/school:] Kept: the next similar question gets this answer in its facts, and it is saved for fine-tuning.")
+
+
+def _rate(t: dict) -> None:
+    """Thumbs up on a general answer: keep it (see assistant.learn). Thumbs down: nothing is kept."""
+    if st.session_state.get(f"fb_{t['id']}") == 1 and not t.get("learned"):
+        t["learned"] = assistant.learn(t.get("question") or t["text"], t["answer"], t["context"])
+
+
+def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
+    """Show the stored answer, or write it now the first time. The question agent: Python's fact sheet, the model writes it up, and the
+    self-checking loop: Python checks the draft (numbers, sections, fact ids, buy/sell wording) and, if anything is wrong, sends the model
+    its own draft plus the list of problems for one rewrite. The better of the two is kept."""
+    subject = subject if subject is not None else t.get("subject")
+    if subject is None and model and config.GENERAL_MODEL != config.ASK_MODEL and _installed(config.GENERAL_MODEL):
+        model = config.GENERAL_MODEL                          # only when a separate model for general questions is set
+    if t.get("answer") is not None:
+        if t["answer"]:
+            render_answer(t["answer"])
+        else:
+            st.error(f"The model could not answer: {t['error']}" if t.get("error") else "No answer")
+        _answer_footer(t, subject)
+        return
+    if not model:
+        st.info("Start the local model above to get a written answer. The numbers above do not need it.")
+        return
+    question = t.get("question") or t["text"]
+    symbol = subject["symbol"] if subject else None
+    if subject is None and (ready := assistant.instant_answer(question)):     # a term the app already explains: no model, no wait
+        t.update(answer=ready, checks=["", ""], unsupported=[], seconds=0.001, instant=True,
+                 steps=t.get("steps_before", []) + [("Answered from the app's own explanations", "no model needed for a term the app explains")])
+        _log("ask", question, ready, model="instant (the app's own explanations)", about="nothing in particular", intent=t.get("intent", ""), seconds=0)
+        st.rerun()
+    if "job" not in t and (saved := st.session_state.get(f"saved_{st.session_state.get('_store')}")) and saved.get("fact_sheet") and not saved.get("used"):
+        saved["used"] = True
+        same_facts = assistant.build_context(question, symbol, subject) == saved["fact_sheet"]
+        if same_facts and saved.get("version") == assistant.PROMPT_VERSION:
+            t.update(answer=saved["answer"], checks=["", ""], unsupported=[], seconds=saved.get("seconds", 0), reused=saved["ts"],
+                     steps=[("Checked for new data", f"nothing new since {saved['ts']}: showing the answer saved then")])
+            st.rerun()
+        why = (f"new data since {saved['ts']}" if not same_facts else "the app answers better than when this was first asked")
+        t["steps_before"] = t.get("steps_before", []) + [("Checked for new data", f"{why}: the answer was written again")]
+    if "job" not in t:
+        job = t["job"] = {"text": "", "stage": "writing", "done": False, "t0": time.time()}
+        args = (job, _history_for_model(t["id"]), question, symbol, model, subject, [] if subject is None else subject.get("required"), t.get("intent") == "question")
+        if config.BACKGROUND_ANSWERS:
+            threading.Thread(target=_write_answer, args=args, daemon=True).start()
+        else:
+            _write_answer(*args)
+    _await_answer(t, model, subject, question)
+
+
+def _write_answer(job: dict, history: list, question: str, symbol, model: str, subject, required, general: bool) -> None:
+    """Runs in a background thread: no Streamlit calls here, only plain Python writing into `job`, which the screen polls."""
+    try:
+        if general:
+            try:
+                news.fetch_sebi()                                 # SEBI's latest releases, at most once a day
+            except Exception:
+                pass
+        for piece in assistant.reply(history, question, symbol, model, subject=subject):
+            job["text"] += piece
+        draft, context = job["text"], assistant.last_context
+        problem = assistant.check_answer(draft, context, required, assistant.max_words(question))
+        answer, checks = draft, [problem, ""]
+        if problem:
+            job.update(stage=f"Self-check found “{problem}”, fixing it", text="")
+            for piece in assistant.revise(history, question, draft, problem, symbol, model, subject=subject):
+                job["text"] += piece
+            revised = job["text"]
+            checks[1] = assistant.check_answer(revised, context, required, assistant.max_words(question))
+            if not checks[1] or len(assistant.unsupported_numbers(revised, context)) <= len(assistant.unsupported_numbers(draft, context)):
+                answer = revised
+            job["revised"] = True
+        job.update(answer=answer, checks=checks, draft=draft, context=context)
+    except Exception as exc:
+        job["error"] = f"{type(exc).__name__}: {exc}"
+    job["seconds"] = round(time.time() - job["t0"], 1)
+    job["done"] = True
+
+
+def _await_answer(t: dict, model: str, subject: dict | None, question: str) -> None:
+    """Polls the background job twice a second inside a fragment, so the rest of the chat stays usable while the model writes."""
+    @st.fragment(run_every=0.5)
+    def _watch() -> None:
+        job = t.get("job")
+        if job and job["done"]:
+            _finish_answer(t, model, subject, question)
+            st.rerun(scope="app")
+        if not job:
+            return
+        stage = "Writing the answer" if job["stage"] == "writing" else job["stage"]
+        st.caption(f":material/hourglass_top: {stage}... {time.time() - job['t0']:.0f}s")
+        if job["text"]:
+            st.markdown(job["text"] + " :primary[▍]")
+    _watch()
+
+
+def _finish_answer(t: dict, model: str, subject: dict | None, question: str) -> None:
+    job = t.pop("job")
+    about = subject["name"] if subject else "nothing in particular"
+    if job.get("error"):
+        t.update(answer="", error=job["error"], seconds=job["seconds"])
+        _log("ask", question, "", model=model, about=about, error=job["error"], seconds=job["seconds"])
+        return
+    answer, checks, context = job["answer"], job["checks"], job["context"]
+    t.update(answer=answer, checks=checks, unsupported=assistant.unsupported_numbers(answer, context), seconds=job["seconds"], revised=job.get("revised", False),
+             context=context)
+    steps = [s for s in [("Understood the message", t["route"].split("· ")[0].replace(":material/alt_route: ", "") + " · decided by " + t["route"].split("decided by ")[-1])
+                         if t.get("route") else None] if s]
+    steps.append(("Prepared the fact sheet", f"{len(re.findall(r'^\[F\d+\]', context, re.M))} numbered facts worked out by Python"
+                  + (f" about **{subject['name']}**" if subject else " (the comparison map of investment types)")))
+    steps.append(("Wrote the answer", f"{model}, no hidden reasoning, temperature 0.1"))
+    steps.append(("Checked it with Python", "passed" if not checks[0] else f"found: {checks[0]}"))
+    if t.get("revised"):
+        steps.append(("Rewrote it once", "passed" if not checks[1] else f"still: {checks[1]}"))
+    t["steps"] = t.get("steps_before", []) + steps
+    _log("ask", question, answer, model=model, about=about, intent=t.get("intent", ""), seconds=job["seconds"],
+         unsupported_numbers=t["unsupported"], self_check=checks, first_draft=job["draft"] if t.get("revised") else "", fact_sheet=context,
+         prompt_version=assistant.PROMPT_VERSION)
+
+
+def _compare_view(t: dict, model: str) -> None:
+    """The comparison agent: every option found and analysed by Python, one side-by-side table, then the write-up."""
+    if "result" not in t:
+        with st.status(f"Comparing {len(t['names'])} options...", expanded=True) as status:
+            st.write(f"Options: {', '.join(t['names'])} · for {_amt(t['amount'])} · tax slab {t['slab']:g}%")
+            t["result"] = advisor.compare(t["names"], t["amount"], t["slab"])
+            status.update(label=f"Compared: {', '.join(r['matched'] for r in t['result']['rows'])}", state="complete", expanded=False)
+        _log("analysis", t["text"], "\n".join(t["result"]["subject"]["notes"]), category="compare", names=t["names"], amount=t["amount"], slab=t["slab"])
+    rows = t["result"]["rows"]
+    ranked = sorted((r["after_tax"] for r in rows if r["after_tax"] is not None), reverse=True)
+
+    def _verdict(r: dict) -> str:
+        if r["after_tax"] is None:
+            return "No fixed return"
+        if len(ranked) > 1 and r["after_tax"] == ranked[0]:
+            return "Keeps the most after tax"
+        if len(ranked) > 1 and r["after_tax"] == ranked[-1]:
+            return "Keeps the least after tax"
+        return "In between"
+    risk_of = lambda r: assistant.INVESTMENT_TYPES.get(assistant.KIND_ROW.get(r["kind"], r["kind"]), ("", "not known"))[1]
+
+    _section("①", "Who keeps the most after tax", f"For {_amt(t['amount'])} at a {t['slab']:g}% tax slab: what each option leaves you with in a year, after tax.")
+    if ranked and len(ranked) > 1:
+        best = next(r for r in rows if r["after_tax"] == ranked[0])
+        st.success(f"**{best['name']}** keeps the most: about **{_amt(best['after_tax'] * t['amount'])} a year** after tax "
+                   f"({best['after_tax']:.2%}). Risk: {risk_of(best)}.", icon=":material/emoji_events:")
+    with st.container(horizontal=True):
+        for r in sorted(rows, key=lambda r: -(r["after_tax"] if r["after_tax"] is not None else -1)):
+            if r["after_tax"] is None:
+                st.metric(r["name"][:32], "No fixed return", f"past {r['past']:.1%} a year, not a promise" if r.get("past") is not None else None,
+                          delta_color="off", border=True, help=f"Matched as {r['matched']}. Risk: {risk_of(r)}.")
+            else:
+                st.metric(r["name"][:32], f"{_amt(r['after_tax'] * t['amount'])} a year", f"{r['after_tax']:.2%} after tax · {r['before_tax']:.2%} before",
+                          delta_color="off", border=True, help=f"Matched as {r['matched']}. Risk: {risk_of(r)}. {_verdict(r)}.")
+    fixed = [r for r in rows if r["before_tax"] is not None]
+    if fixed:
+        df = pd.DataFrame({"Option": [r["name"][:40] for r in fixed], "Before tax": [round(r["before_tax"] * 100, 2) for r in fixed],
+                           "After tax": [round(r["after_tax"] * 100, 2) for r in fixed]})
+        best_name = df.loc[df["After tax"].idxmax(), "Option"]
+        st.echarts_chart({"legend": {}, "tooltip": {"trigger": "axis", "valueFormatter": "%.2f%%"}, "dataset": {"source": df},
+                          "xAxis": {"type": "value", "axisLabel": {"formatter": "{value}%"}}, "yAxis": {"type": "category", "inverse": True},
+                          "series": [{"type": "bar", "name": "Before tax", "itemStyle": {"color": "#9CA3AF"}},
+                                     {"type": "bar", "name": "After tax", "itemStyle": {"color": "#0F766E"}}]},
+                         height=90 + 55 * len(fixed), key=f"compare_chart_{t['id']}",
+                         alt=f"Yearly return before and after tax for each option; {best_name} keeps the most after tax")
+    with st.expander("② The full comparison table", icon=":material/table:"):
+        st.dataframe(pd.DataFrame([{"Option": r["name"], "Ranked": _verdict(r),
+                                    "After tax, a year": "no fixed return" if r["after_tax"] is None else f"{_amt(r['after_tax'] * t['amount'])} ({r['after_tax']:.2%})",
+                                    "Before tax": "no fixed return" if r["before_tax"] is None else f"{r['before_tax']:.2%}",
+                                    "Past yearly return": "" if r.get("past") is None else f"{r['past']:.1%} (not a promise)",
+                                    "Risk": risk_of(r), "Matched as": r["matched"]} for r in rows]),
+                     hide_index=True, width="stretch", alt="Each option's yearly return before and after tax, its rank, past return, risk and what it was matched to")
+    st.caption("Amount and tax slab are read from your message (₹1,00,000 and 30% when not given). A fixed deposit with no rate uses the rate set in config.py, "
+               "said so in the facts. " + DECISION_NOTE)
+    _question_answer(t, model, t["result"]["subject"])
+
+
+MONTHS_IN = {"month": 1, "3 months": 3, "6 months": 6, "year": 12}      # fixed_income's payout periods, in months
+
+
+def _plan_view(t: dict, model: str) -> None:
+    """The planner agent: a small form (filled from the message), a rule-based split worked out by Python, then the write-up."""
+    pf, i = t["profile"], t["id"]
+    _section("①", "Your situation", "Read from your message: check it, change anything, then press the button.")
+    with st.form(f"plan_form_{i}", border=True):
+        c = st.columns(3)
+        amount = c[0].number_input("Amount (₹)", min_value=1000.0, value=float(pf.get("amount") or 500000.0), step=50000.0, format="%.0f", key=f"plan_amount_{i}")
+        years = c[1].number_input("For how many years", min_value=0.5, value=float(pf.get("years") or 5.0), step=1.0, key=f"plan_years_{i}")
+        goal = c[2].selectbox("Main goal", list(advisor.GOALS), index=list(advisor.GOALS).index(pf.get("goal") or "growth"), format_func=advisor.GOALS.get, key=f"plan_goal_{i}")
+        c = st.columns(3)
+        risk = c[0].selectbox("How much risk is fine", list(advisor.RISKS), index=list(advisor.RISKS).index(pf.get("risk") or "medium"), format_func=str.capitalize,
+                              key=f"plan_risk_{i}", help="Low: you would not want to see the money fall. High: a 30-50% fall for a while would not change your plans.")
+        slab = _slab(c[1], "Interest from the fixed parts is taxed at your slab.", key=f"plan_slab_{i}")
+        senior = c[2].toggle("Aged 60 or over", value=bool(pf.get("senior")), key=f"plan_senior_{i}", help="Opens the Senior Citizens Savings Scheme (SCSS).")
+        go = st.form_submit_button("Make the plan", icon=":material/calculate:", type="primary")
+    if go or ("result" not in t and pf.get("amount") and pf.get("years")):
+        try:
+            t["result"] = advisor.plan(advisor.Profile(amount, years, goal, risk, slab, senior))
+            t.pop("answer", None)
+            t.pop("revised", None)
+            _log("analysis", t["text"], "\n".join(t["result"]["subject"]["notes"]), category="plan",
+                 inputs={"amount": amount, "years": years, "goal": goal, "risk": risk, "slab": slab, "senior": senior})
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+    if "result" not in t:
+        st.caption("Fill in the amount and years, then press the button.")
+        return
+    parts = t["result"]["parts"]
+    fixed = [p for p in parts if p["rate"] is not None]
+    total = sum(p["amount"] for p in parts)
+    _section("②", "Where the money goes", f"{_amt(total)} split by fixed rules: "
+             f"{t['result']['equity_share']:.0%} in shares or equity funds for growth, the rest in government-backed options.")
+    left, right = st.columns([2, 3], vertical_alignment="center")
+    with left:
+        split = pd.DataFrame({"Part": [p["part"].split(" (")[0] for p in parts], "Amount": [p["amount"] for p in parts]})
+        st.echarts_chart({"tooltip": {"trigger": "item", "valueFormatter": "%,d"}, "legend": {"bottom": 0},
+                          "dataset": {"source": split},
+                          "series": [{"type": "pie", "radius": ["45%", "72%"], "center": ["50%", "42%"], "label": {"formatter": "{d}%"}}]},
+                         height=300, key=f"plan_chart_{t['id']}",
+                         alt=f"How the {_amt(total)} is split: largest part {split.loc[split['Amount'].idxmax(), 'Part']}")
+    with right:
+        for p in parts:
+            does = (f"pays {_amt(p['periodic'])} every {p['every']}" if p["periodic"] else
+                    "grows with the market, no fixed result" if p["at_end"] is None else f"about {_amt(p['at_end'])} back at the end")
+            with st.container(border=True):
+                st.markdown(f"**{p['part'].split(' (')[0]}** · {_amt(p['amount'])} ({p['amount'] / total:.0%})  \n"
+                            f":gray[{'market-linked' if p['rate'] is None else str(p['rate']) + '% a year'} · {does}]")
+    _section("③", "What it adds up to", "Totals for the fixed parts, after tax at your slab, over each part's own term.")
+    with st.container(horizontal=True):
+        st.metric("Amount planned", _amt(total), border=True)
+        st.metric("Fixed, government-backed", _amt(sum(p["amount"] for p in fixed)), f"{sum(p['amount'] for p in fixed) / total:.0%} of it", delta_color="off", border=True)
+        st.metric("Interest after tax (fixed parts)", _amt(sum(p["after_tax_interest"] for p in fixed)) if fixed else "none", border=True,
+                  help="Over each part's own term, at your tax slab. The equity part has no fixed result.")
+        monthly = sum(p["periodic"] / MONTHS_IN[p["every"]] for p in parts if p["periodic"] and p["every"] in MONTHS_IN)
+        if monthly:
+            st.metric("Paid to you, per month", _amt(monthly), "on average" if any(p["every"] not in (None, "month") for p in parts if p["periodic"]) else None,
+                      delta_color="off", border=True)
+    with st.expander("The full plan table", icon=":material/table:"):
+        st.dataframe([{"Part": p["part"], "Amount": _amt(p["amount"]), "Rate": "market-linked" if p["rate"] is None else f"{p['rate']}%",
+                       "Paid out": "" if not p["periodic"] else f"{_amt(p['periodic'])} every {p['every']}",
+                       "Back at the end": "moves with the market" if p["at_end"] is None else _amt(p["at_end"]),
+                       "Interest after tax": "" if p["after_tax_interest"] is None else _amt(p["after_tax_interest"])} for p in parts], hide_index=True, width="stretch",
+                     alt="Each part of the plan: amount, rate, what it pays out and what comes back at the end")
+    st.caption(f"A rule-based starting point, worked out by Python: {t['result']['equity_share']:.0%} in equity, the rest in government options. "
+               "The rules are listed in the facts below. " + DECISION_NOTE)
+    _question_answer(t, model, t["result"]["subject"])
+
+
+def _clear_turns(store: str = "turns") -> None:
+    st.session_state[store] = []
+
+
+ROUTE_NOTE = {"investment": "Looking it up", "investment_question": "A question about a named investment: looking it up, then answering",
+              "followup": "A follow-up about the investment above", "question": "A general question",
+              "compare": "A comparison: each option is analysed, then compared side by side", "plan": "A plan: a rule-based split worked out by Python"}
+
+
+def _queue_prompt() -> None:
+    st.session_state["pending_question"] = st.session_state.get("chat_input")
+    if st.session_state.get("open_history"):                    # a typed message goes to the current chat: show that tab
+        st.session_state["tab_focus"] = CURRENT_TAB
+        st.session_state["tab_nonce"] = st.session_state.get("tab_nonce", 0) + 1
+
+
+def _prompt() -> str | None:
+    """The chat box, placed at the top of the page (not pinned to the bottom), so the page never scrolls by itself: Streamlit only
+    sticks the view to the end when the chat box is pinned there. Newest answers appear right under it. While a message is being
+    worked on, the box is replaced by a note."""
+    prompt = st.session_state.pop("pending_question", None)
+    with st.container(key="ask-bar"):
+        if not prompt and not any("job" in t for t in _turns()):
+            st.chat_input("Type an investment (ITC, Parag Parikh Flexi Cap, Navi Finserv NCD) or ask anything (Is MIS good for retirees?)",
+                          key="chat_input", on_submit=_queue_prompt)
+        else:
+            st.caption(":material/hourglass_top: Working on your message… the box comes back when it is done.")
+    return prompt
+
+
+def _conversation(model: str, prompt: str | None) -> None:
+    """One chat for everything: the router decides, per message, whether the investment agent or the question agent handles it.
+    Everything is drawn inside one replaceable slot, so a new message instantly clears what was there (e.g. the welcome cards)
+    instead of leaving it greyed out but still clickable while the message is worked on."""
+    with st.empty().container():
+        _conversation_body(model, prompt)
+
+
+def _conversation_body(model: str, prompt: str | None) -> None:
+    turns = _turns()
+    earlier = list(turns)                                     # shown newest first, under the message being worked on now
+    if not turns and not prompt and st.session_state.get("open_history") and st.session_state.get("_store", "turns") == "turns":
+        st.caption(":material/chat: A new chat: type in the box above. Reopened history is in the tabs above.")
+    elif not turns and not prompt:
+        with st.expander("What can this app do?", icon=":material/help:", key=f"about_{st.session_state.get('_store', 'turns')}"):
+            st.markdown(ABOUT_APP)
+    elif turns:
+        st.button("Clear the conversation", icon=":material/delete:", on_click=_clear_turns, args=(st.session_state.get("_store", "turns"),),
+                  key=f"clear_{st.session_state.get('_store', 'turns')}")
+    if prompt:
+        _new_message(prompt, model, turns)
+    for t in reversed(earlier):
+        with st.chat_message("user", avatar=USER_AVATAR):
+            st.markdown(t["text"])
+        with st.chat_message("assistant", avatar=BOT_AVATAR):
+            _answer(t, model)
+    if prompt and not any("job" in t for t in _turns()):
+        st.rerun()                                            # done: redraw with the chat box back
+
+
+def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
+    with st.chat_message("user", avatar=USER_AVATAR):
+        st.markdown(prompt)
+    with st.chat_message("assistant", avatar=BOT_AVATAR):
+        with st.spinner("Working out what you are asking..."):
+            subject = _latest_subject()
+            r = assistant.route(prompt, has_subject=subject is not None)
+        if r["agent"] in ("compare", "plan", "investment") or r["intent"] == "followup":
+            _warm_now(model)                                  # load the answer model while the investment's data is fetched
+        if r["agent"] == "compare":
+            t = {"id": _new_id(), "kind": "compare", "text": prompt, "names": r["names"], "amount": advisor.parse_amount(prompt) or 100000.0,
+                 "slab": advisor.parse_slab(prompt) or 30.0}
+            turns.append(t)
+        elif r["agent"] == "plan":
+            t = {"id": _new_id(), "kind": "plan", "text": prompt, "profile": advisor.profile_from_text(prompt)}
+            turns.append(t)
+        elif r["agent"] == "investment":
+            t = _lookup(r["name"], r.get("found"), question=prompt if r["intent"] == "investment_question" else "")
+        else:
+            t = {"id": _new_id(), "kind": "question", "text": prompt, "intent": r["intent"], "subject": subject if r["intent"] == "followup" else None}
+            turns.append(t)
+        t["intent"], t["route"] = r["intent"], f":material/alt_route: {ROUTE_NOTE[r['intent']]} · decided by {r['how']}"
+        _answer(t, model)
+
+
+# ---------------------------------------------------------------- bonds
+
+def _bond_lookup(t: dict, text: str) -> None:
+    with st.status(f"Looking up “{text}” online...", expanded=True) as status:
+        try:
+            found = fixed_income.lookup(text, progress=lambda r: st.write(
+                f"{':green[✓]' if r['ok'] else ':red[✗]'} **{r['step'].capitalize()}** ({dur(r['seconds'])})" + ("" if r["ok"] else f": {r.get('detail', '')}")))
+        except ValueError as exc:
+            status.update(label="Nothing to look up online", state="error")
+            t["bond_note"] = str(exc)
+            return
+        status.update(label="Found what could be found online", state="complete", expanded=False)
+    t["bond_lookup"] = found
+
+
+def _bond_found(t: dict, found: dict) -> None:
+    """What the internet gave us, shown before the form so the person can see what the analysis will use."""
+    with st.container(border=True):
+        st.markdown(f"#### What was found online for “{found['issuer'] or 'this bond'}”")
+        cols = st.columns(2)
+        bench = found["benchmark"]
+        cols[0].metric("Government 10-year bond pays", f"{bench[0]:.2%}" if bench else "not available", border=True,
+                       help=fixed_income.BOND_HELP["gsec"] + (f" As of {bench[1]}." if bench and bench[1] else " The page could not be read just now, so this comparison is skipped."))
+        if found["candidates"]:
+            labels = [f"{c['name']} · {c['symbol']}" for c in found["candidates"]] + ["None of these"]
+            cols[1].selectbox("Listed company behind the bond", labels, key=f"bond_issuer_{t['id']}",
+                              help="Found by name. A bond is only as safe as the company that must repay it, so we check this company's health. Pick 'None of these' if it is not the right one.")
+        elif found["kind_guess"] in ("corporate", "taxfree"):
+            cols[1].caption("No listed company matched that name, so the borrower's own health could not be checked.")
+        if found.get("terms"):
+            terms = found["terms"]
+            pick = st.selectbox("Which bond is it?", range(len(terms)), index=fixed_income.best_bond(terms, t["text"]), key=f"bond_pick_{t['id']}",
+                                format_func=lambda n: f"{terms[n]['name']} · {terms[n]['isin']} · {terms[n]['coupon']:g}% · {terms[n]['freq_text'] or 'payouts n/a'} · "
+                                                      f"matures {terms[n]['maturity']} · {terms[n]['rating']} ({terms[n]['agency']}) · yield {terms[n]['ytm']:g}%",
+                                help="Found on a bond platform's public page. The form below is filled from it: check it against your broker app before relying on it.")
+            tm = terms[pick]
+            st.caption(f":green[✓] Terms filled in from [its public page]({tm['url']}). The price is worked out from the quoted {tm['ytm']:g}% yield.")
+        else:
+            st.caption("This bond's terms were not found online, so type them below.")
+        if found["news"]:
+            st.markdown("**Recent news about its bonds and borrowing**")
+            for n in found["news"][:5]:
+                st.markdown(f"{TONE_ICON[n['tone']]} [{n['title']}]({n['url']})" if n.get("url") else f"{TONE_ICON[n['tone']]} {n['title']}",
+                            help=f"{n['source']} · {n['published']}" + (" · about a rating or default" if n["rating"] else ""))
+        elif found["news"] is not None:
+            st.caption("No recent headlines were found.")
+
+
+def _bond_form(i: int, guess: str, tm: dict | None = None) -> fixed_income.Bond | None:
+    """The bond's terms. When they were found online they are filled in (the key carries the ISIN, so picking another bond refills the form)."""
+    tm = tm or {}
+    k = f"{i}_{tm.get('isin', '')}"
+    rating = fixed_income.rating_choice(tm["rating"]) if tm.get("rating") else "Not sure"
+    freqs = [1, 2, 4, 12]
+    with st.form(f"bond_form_{k}", border=True):
+        st.markdown("Check the bond's terms below (filled in from its public page) and change anything that differs from your broker app." if tm else
+                    "Type the bond's own terms, from its offer document or your broker app.")
+        c = st.columns(3)
+        kinds = list(fixed_income.BOND_TYPES)
+        kind = c[0].selectbox("Type of bond", kinds, index=kinds.index(guess) if guess in kinds else 0, format_func=fixed_income.BOND_TYPES.get, key=f"bond_kind_{k}",
+                              help="G-Secs and SDLs are government loans. SGBs pay 2.5% plus the gold price. Tax-free bonds pay interest that is free of income tax.")
+        face = c[1].number_input("Printed value (₹)", min_value=1.0, value=tm.get("face", 1000.0), key=f"bond_face_{k}",
+                                 help="The amount printed on the bond that is repaid at the end (G-Secs: ₹100; many company bonds: ₹1,000 or ₹10,000).")
+        price = c[2].number_input("Price you would pay (₹)", min_value=0.01, value=tm.get("price", 1000.0), key=f"bond_price_{k}",
+                                  help="The quoted price for one bond of that printed value. Below the printed value is a discount; above is a premium.")
+        c = st.columns(4)
+        coupon = c[0].number_input("Yearly interest (%)", min_value=0.0, max_value=40.0, value=tm.get("coupon", 8.5), step=0.05, key=f"bond_coupon_{k}", help=fixed_income.BOND_HELP["coupon"] + " For an SGB, enter 2.5.")
+        years = c[1].number_input("Years left until repaid", min_value=0.1, value=float(tm.get("years", 5.0)), step=0.5, key=f"bond_years_{k}", help=fixed_income.BOND_HELP["years"])
+        freq = c[2].selectbox("Interest payments a year", freqs, index=freqs.index(tm["freq"]) if tm.get("freq") in freqs else 0, key=f"bond_freq_{k}", help="G-Secs and SGBs pay twice a year. Company bonds often pay once a year or monthly.")
+        rating = c[3].selectbox("Credit rating", fixed_income.RATINGS, index=fixed_income.RATINGS.index(rating), key=f"bond_rating_{k}", help=fixed_income.BOND_HELP["rating"] + " Look it up in the offer document if you are not sure.")
+        c = st.columns(2)
+        tax = _slab(c[0], "Interest on most bonds is taxed at your slab. Tax-free bonds ignore this.", key=f"bond_tax_{k}")
+        fd = c[1].number_input("What a bank FD pays you (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.1, key=f"bond_fd_{k}",
+                               help="Used to see whether the bond pays more than a plain bank deposit.")
+        if st.form_submit_button("Analyse this bond", icon=":material/calculate:", type="primary"):
+            return fixed_income.Bond(kind, face, coupon, price, years, int(freq), rating, tax, fd)
+    return None
+
+
+def _issuer_card(t: dict, found: dict) -> dict | None:
+    """Run the full company analysis (prices, statements, news, fetched in parallel) on the company picked as the borrower."""
+    label = st.session_state.get(f"bond_issuer_{t['id']}")
+    pick = next((c for c in found["candidates"] if label == f"{c['name']} · {c['symbol']}"), None) if label else (found["candidates"][0] if found["candidates"] else None)
+    if not pick:
+        return None
+    cards = st.session_state.setdefault("cards", {})
+    if pick["symbol"] not in cards:
+        with st.spinner(f"Checking the health of {pick['name']}..."):
+            try:
+                cards[pick["symbol"]] = research.analyse_listed(pick["symbol"], pick["name"], pick["kind"])
+            except Exception as exc:
+                st.warning(f"Could not check {pick['name']}: {type(exc).__name__}: {str(exc)[:100]}")
+                return None
+    return cards[pick["symbol"]]
+
+
+def _bond_result(o: dict) -> None:
+    b: fixed_income.Bond = o["bond"]
+    st.divider()
+    st.subheader(o["type_name"])
+    st.caption(f"Printed value {_money(b.face)} · price {_money(b.price)} · {b.coupon_pct:g}% yearly interest · {b.years:g} years left · rating: {b.rating}")
+    cols = st.columns(4)
+    cols[0].metric("Yearly return if held to the end", "n/a" if o["ytm"] is None else f"{o['ytm']:.2%}", border=True,
+                   help=fixed_income.BOND_HELP["ytm"] if o["ytm"] is not None else "Not worked out for this bond: a gold bond is repaid at the gold price, not a fixed amount.")
+    cols[1].metric("Interest as % of the price", f"{o['current_yield']:.2%}", border=True, help=fixed_income.BOND_HELP["current_yield"])
+    cols[2].metric("Yearly return after tax", "n/a" if o["after_tax"] is None else f"{o['after_tax']:.2%}", border=True, help=fixed_income.BOND_HELP["aftertax"])
+    cols[3].metric("How much the price reacts to interest rates", "n/a" if o["duration"] is None else f"{o['duration']:.1f} years", border=True, help=fixed_income.BOND_HELP["duration"])
+    if o["spread"] is not None:
+        st.progress(min(1.0, max(0.0, (o["spread"] + 0.02) / 0.06)), text=f"Compared with a bank FD: {o['spread'] * 100:+.2f} points a year (the bar runs from 2 points below to 4 above)")
+    buy, sell = st.tabs([":green[:material/trending_up:] Path 1: if you are thinking of buying", ":red[:material/trending_down:] Path 2: if you are thinking of selling"])
+    with buy:
+        st.caption("Questions a buyer asks before getting in. Each tag shows which way the facts point; it is not a recommendation.")
+        for q in o["buy"]:
+            _question(q, BUY_LABEL)
+        with st.container(border=True):
+            st.markdown(f"#### If you decide to buy: how long to hold\n**{o['hold']['range'].capitalize()}**", help="Worked out from the bond's own terms (when it is repaid and how much its price reacts to interest rates), not from a forecast.")
+            st.markdown(o["hold"]["why"])
+    with sell:
+        st.caption("Questions a seller, or someone who already owns it, asks before getting out. These are different questions from the buyer's.")
+        for q in o["sell"]:
+            _question(q, SELL_LABEL)
+    used = [x for x, ok in (("the government bond yield", o["ctx"].get("benchmark")), ("the issuer's company health check", o["ctx"].get("issuer")), ("recent news", o["ctx"].get("news"))) if ok]
+    st.caption("Fetched online and used here: " + (", ".join(used) if used else "nothing (every online lookup failed or found no match)") + ". The bond's own terms are the ones you typed.")
+    st.caption(DECISION_NOTE)
+
+
+def _bond_view(t: dict) -> None:
+    found = t.get("bond_lookup")
+    if found:
+        _bond_found(t, found)
+    elif t.get("bond_note"):
+        st.caption(t["bond_note"])
+    terms = (found or {}).get("terms") or []
+    tm = terms[st.session_state.get(f"bond_pick_{t['id']}", fixed_income.best_bond(terms, t["text"]))] if terms else None
+    b = _bond_form(t["id"], found["kind_guess"] if found else "corporate", tm)
+    if b:
+        try:
+            ctx = {"benchmark": found["benchmark"], "news": found["news"], "issuer": _issuer_card(t, found)} if found else {}
+            ctx = {k: v for k, v in ctx.items() if v is not None}
+            t["bond_result"] = fixed_income.analyse_bond(b, ctx)
+            _log("analysis", t["text"], "\n".join(fixed_income.bond_notes(t["bond_result"])), picked=fixed_income.BOND_TYPES[b.kind], category="bond", inputs=vars(b),
+                 fetched=sorted(ctx))
+        except ValueError as exc:
+            t.pop("bond_result", None)
+            st.error(str(exc))
+    if res := t.get("bond_result"):
+        _bond_result(res)
+
+
+def _log(kind: str, query: str, response: str, **meta) -> None:
+    """Save to the database and data/logs/queries.log straight away; logging must never break the screen."""
+    try:
+        storage.record(kind, query, response, session=st.session_state.setdefault("sid", uuid.uuid4().hex[:8]), **meta)
+    except Exception:
+        pass
+
+
+def _summary(text: str, n: int = 110) -> str:
+    """One short line from a saved answer: markdown, fact ids and section headings removed."""
+    t = re.sub(r"\[F\d+\]|\*\*[A-Za-z ]+:\*\*|[*#>`_]|:material/\w+:", "", text or "")
+    t = re.sub(r"\s+([.,;:!?])", r"\1", " ".join(t.split()))          # no gap left where a fact id was removed
+    return t[:n].rsplit(" ", 1)[0] + "…" if len(t) > n else t
+
+
+CURRENT_TAB = ":material/chat: Current chat"
+HISTORY_ICON = {"lookup": ":material/search:", "analysis": ":material/calculate:", "ask": ":material/forum:"}
+
+
+HORIZON_SHORT = {"Intraday": "Intraday", "A few days to 1 month": "1 month", "About 3 months": "3 months", "1 year or more": "1 year+"}
+
+
+def _when(ts: str) -> str:
+    """'Today 16:40', 'Yesterday 09:12' or '21 Dec 14:05'."""
+    t = pd.Timestamp(ts)
+    days = (pd.Timestamp(market_data.status()["now"].date()) - t.normalize()).days
+    return ("Today" if days == 0 else "Yesterday" if days == 1 else f"{t:%d %b}") + f" {t:%H:%M}"
+
+
+def _tone(decision: str) -> str:
+    return "red" if AVOID_WORDS.search(decision) or "not good" in decision.lower() or "poor" in decision.lower() else \
+           "green" if BUY_WORDS.search(decision) or "good for" in decision.lower() or "strong buy" in decision.lower() else "gray"
+
+
+def history_summary(r: dict, rows: list[dict]) -> tuple[str, str]:
+    """(what it was, what came out) for one history entry, in plain words. A looked-up share shows its name and each time frame's
+    decision, read from the analysis saved right after the lookup; a question shows the first sentence of its answer."""
+    m = r["meta"]
+    if r["kind"] == "ask":
+        first = re.split(r"(?<=[.!?])\s", _summary(r["response"], 400), maxsplit=1)[0] if r["response"] else ""
+        return ":material/forum: Question", (first[:130].rsplit(" ", 1)[0] + "…" if len(first) > 130 else first) or f":red[{m.get('error', 'no answer')}]"
+    q = " ".join(r["query"].lower().split())
+    after = [a for a in rows if a["kind"] == "analysis" and a["session"] == r["session"] and " ".join(a["query"].lower().split()) == q
+             and a["ts"] >= r["ts"]]
+    if after:
+        a = min(after, key=lambda x: x["ts"])
+        name = a["meta"].get("picked") or r["query"]
+        found = []
+        for line in a["response"].splitlines():
+            hit = re.match(r"^(Intraday) \([^)]*\): ([^(;]+)|^(A few days to 1 month|About 3 months|1 year or more): ([^(;]+)", line)
+            if hit:
+                label, d = (hit.group(1), hit.group(2)) if hit.group(1) else (hit.group(3), hit.group(4))
+                d = d.strip().rstrip(".")
+                found.append(f"{HORIZON_SHORT[label]}: :{_tone(d)}[{d}]")
+        if found:
+            return f":material/show_chart: {name}", " · ".join(found[:4])
+        return f":material/calculate: {name}", _summary(a["response"], 110)
+    if m.get("notice"):
+        return ":material/search_off: Nothing found", _summary(m["notice"], 110)
+    first = (r["response"] or "").splitlines()[0] if r["response"] else ""
+    n = m.get("matches", 0)
+    return ":material/search: Looked up", f"{n} match{'es' if n != 1 else ''}" + (f", first: {first.split(' · ')[0]}" if first else "") + " (not opened)"
+
+
+def _tab_label(r: dict) -> str:
+    """A short, readable tab name: the kind's icon, the query in sentence case (cut at a word), and the time it was first asked."""
+    q = " ".join(r["query"].split())
+    q = q[:1].upper() + q[1:]
+    if len(q) > 28:
+        q = q[:28].rsplit(" ", 1)[0] + "…"
+    return f"{HISTORY_ICON.get(r['kind'], ':material/history:')} {q} · {r['ts'][11:16]}"
+
+
+def _open_history(r: dict) -> None:
+    if any(t.get("text") == r["query"] or t.get("question") == r["query"] for t in st.session_state.get("turns", [])):
+        st.session_state["tab_focus"] = CURRENT_TAB              # already answered in this chat: no second tab with the same thing
+        st.session_state["tab_nonce"] = st.session_state.get("tab_nonce", 0) + 1
+        st.toast("That query is already in the current chat", icon=":material/chat:")
+        return
+    opened = st.session_state.setdefault("open_history", [])
+    if r["id"] not in opened:
+        opened.append(r["id"])
+    st.session_state["tab_focus"] = _tab_label(r)
+    st.session_state["tab_nonce"] = st.session_state.get("tab_nonce", 0) + 1     # a new tabs key, so `default` takes effect
+
+
+def _close_history(rid) -> None:
+    st.session_state["open_history"] = [i for i in st.session_state.get("open_history", []) if i != rid]
+    for k in (f"hist_turns_{rid}", f"saved_hist_turns_{rid}"):
+        st.session_state.pop(k, None)
+    st.session_state["tab_focus"] = CURRENT_TAB
+    st.session_state["tab_nonce"] = st.session_state.get("tab_nonce", 0) + 1
+
+
+def _history_rows() -> list[dict]:
+    """Saved queries. A guest (signed in with the guest password) sees only what they asked in this visit, never the owner's history."""
+    try:
+        rows = storage.recent(200)
+    except Exception:
+        return []
+    if st.session_state.get("role") == "guest":
+        sid = st.session_state.setdefault("sid", uuid.uuid4().hex[:8])
+        rows = [r for r in rows if r["session"] == sid]
+    return rows
+
+
+def _history_sidebar(rows: list[dict]) -> None:
+    """Saved queries as a short list in the sidebar; clicking one opens it in its own tab next to the current chat."""
+    icon = {"lookup": ":material/search:", "analysis": ":material/calculate:", "ask": ":material/forum:"}
+    with st.sidebar:
+        head = st.columns([3, 2], vertical_alignment="center")
+        head[0].subheader("History", icon=":material/history:")
+        if rows and st.session_state.get("role") != "guest" and head[1].button("Clear", icon=":material/delete_sweep:", key="clear_history",
+                                                                              help="Delete every saved query and answer"):
+            _confirm_clear()
+        if not rows:
+            st.caption("Nothing saved yet.")
+        seen, shown = set(), []
+        for r in rows:                                   # newest first: one entry per query (repeats and the analysis row are hidden)
+            k = (r["kind"] == "ask", " ".join(r["query"].lower().split()))
+            if r["kind"] != "analysis" and k not in seen:
+                seen.add(k)
+                shown.append(r)
+        for r in shown[:40]:
+            with st.container(border=True, gap="small", key=f"histitem_{r['id']}"):
+                st.button(r["query"][:60], key=f"hist_{r['id']}", icon=icon.get(r["kind"], ":material/chat:"), type="tertiary",
+                          on_click=_open_history, args=(r,), width="stretch")
+                what, result = history_summary(r, rows)
+                st.caption(f"{_when(r['ts'])} · {what}")
+                with st.container(key=f"histres_{r['id']}"):          # the result line; hidden on phones to keep the list short
+                    st.caption(result)
+        with st.container(key="hist-foot"):
+            st.caption(f"Saved in the query_log table of research.db and in {storage.LOG_FILE.name}.")
+
+
+@st.dialog("Clear all history?")
+def _confirm_clear() -> None:
+    st.markdown("This deletes **every saved query and answer** from the database and the log file, and closes the history tabs. "
+                "It cannot be undone. Your current chat stays on screen.")
+    left, right = st.columns(2)
+    if left.button("Cancel", width="stretch", key="clear_no"):
+        st.rerun()
+    if right.button("Delete all history", type="primary", icon=":material/delete_forever:", width="stretch", key="clear_yes"):
+        storage.clear_history()
+        for k in [k for k in st.session_state if str(k).startswith(("hist_turns_", "saved_hist_turns_"))]:
+            del st.session_state[k]
+        st.session_state["open_history"] = []
+        st.session_state["tab_focus"] = CURRENT_TAB
+        st.toast("History cleared", icon=":material/delete_sweep:")
+        st.rerun()
+
+
+def _history_view(r: dict, model: str) -> None:
+    """A reopened query runs again with the latest data, in its own conversation (so the current chat is untouched).
+    For a saved answer: if the fact sheet is unchanged, the old answer is shown; if anything new came in, it is written again."""
+    store = f"hist_turns_{r['id']}"
+    top = st.columns([5, 1], vertical_alignment="center")
+    top[0].caption(f":material/history: First asked {r['ts'][:16].replace('T', ' ')} · run again with the latest data")
+    top[1].button("Close tab", key=f"close_{r['id']}", icon=":material/close:", on_click=_close_history, args=(r["id"],), width="stretch")
+    first = store not in st.session_state
+    if first and r["kind"] == "ask":
+        st.session_state[f"saved_{store}"] = {"fact_sheet": r["meta"].get("fact_sheet", ""), "answer": r["response"], "ts": r["ts"][:16].replace("T", " "),
+                                              "version": r["meta"].get("prompt_version", 1), "seconds": r["meta"].get("seconds", 0)}
+    ids = [k for k in st.session_state.get("open_history", [])]
+    st.session_state["_store"], st.session_state["_id_base"] = store, 100000 * (ids.index(r["id"]) + 1 if r["id"] in ids else 99)
+    if not first and not st.session_state.get(store):            # emptied (cleared or interrupted): offer to run it again, no welcome page
+        if st.button("Run this query again", key=f"rerun_{r['id']}", icon=":material/replay:", type="primary"):
+            st.session_state.pop(store, None)
+            st.session_state.pop(f"saved_{store}", None)
+            st.rerun()
+        return
+    try:
+        st.session_state.setdefault(store, [])
+        _conversation(model, r["query"] if first else None)
+    finally:
+        st.session_state["_store"], st.session_state["_id_base"] = "turns", 0
+
+
+# ---------------------------------------------------------------- the page
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _installed(model: str) -> bool:
+    try:
+        return model in assistant.chat_models()
+    except Exception:
+        return False
+
+
+def _warm_now(model: str) -> None:
+    """Start loading a model in the background (no waiting)."""
+    threading.Thread(target=lambda: _quietly(llm.warm_up, model), daemon=True).start()
+
+
+@st.cache_resource(show_spinner=False)
+def _warm(model: str) -> bool:
+    """Load the chosen model in the background once per model, so the first question does not wait ~10 s for it to load."""
+    threading.Thread(target=lambda: _quietly(llm.warm_up, model), daemon=True).start()
+    return True
+
+
+def _quietly(fn, *a) -> None:
+    try:
+        fn(*a)
+    except Exception:
+        pass
+
+
+def _models() -> list[str] | None:
+    try:
+        models = assistant.chat_models()
+    except Exception:
+        st.error("The local model is not running.")
+        if st.button("Start the local model", icon=":material/play_arrow:"):
+            with st.spinner("Starting Ollama..."):
+                try:
+                    llm.ensure_ollama()
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not start it: {exc}")
+        return None
+    return models or None
+
+
+SIDEBAR_CSS = """<style>
+/* Streamlit's "Press Enter to submit form" hint overlaps the number in narrow boxes; every form here has its own button */
+[data-testid="InputInstructions"] { display: none; }
+/* The ticking time uses equal-width digits, so "19:31:11" and "19:31:48" take the same space */
+.st-key-hdr-time [data-testid="stCaptionContainer"] { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-key-hdr-time img { max-width: 100%; height: auto; }
+.st-key-hdr-time { overflow: visible !important; min-width: 0; }
+.st-key-hdr-clock, .st-key-hdr-cal { flex-shrink: 1; min-width: 0; }
+/* "Show me this pattern": a sky-blue link-style button, so it reads as an action next to the sentence */
+[class*="st-key-pat_"] button { color: #38BDF8 !important; font-weight: 600; padding: 0 .3rem; }
+[class*="st-key-pat_"] button:hover { color: #7DD3FC !important; text-decoration: underline; }
+/* Result bars: a teal-tinted header you click, and a calmer panel inside once open, so the bar and its contents look different */
+[class*="st-key-bar_"] details, [class*="st-key-fund_bar"] details, [class*="st-key-fd_bar"] details {
+  border: 1px solid rgba(15,118,110,.40) !important; border-left: 4px solid #0F766E !important; border-radius: .75rem; overflow: hidden; }
+[class*="st-key-bar_"] summary, [class*="st-key-fund_bar"] summary, [class*="st-key-fd_bar"] summary {
+  background: rgba(15,118,110,.16); font-weight: 600; }
+[class*="st-key-bar_"] summary:hover, [class*="st-key-fund_bar"] summary:hover, [class*="st-key-fd_bar"] summary:hover { background: rgba(15,118,110,.26); }
+[class*="st-key-bar_"] details[open] > summary, [class*="st-key-fund_bar"] details[open] > summary, [class*="st-key-fd_bar"] details[open] > summary {
+  border-bottom: 1px solid rgba(15,118,110,.35); }
+[class*="st-key-bar_"] [data-testid="stExpanderDetails"], [class*="st-key-fund_bar"] [data-testid="stExpanderDetails"],
+[class*="st-key-fd_bar"] [data-testid="stExpanderDetails"] { background: rgba(128,128,128,.06); padding-top: .9rem; }
+/* The chat box sits at the top and stays in view while you scroll the answers below it */
+.st-key-ask-bar { position: sticky; top: 3.5rem; z-index: 50; background: var(--st-background-color, #0B0D12); padding: .35rem 0; }
+/* Phones: the clock and calendar shrink away as you scroll down (CSS scroll-driven animation, no JavaScript) */
+@keyframes hdr-shrink {   /* shrink the whole block evenly (never crop it): its size and its height go down together */
+  from { max-height: 240px; transform: scale(1); opacity: 1; }
+  to   { max-height: 0; transform: scale(0.15); opacity: 0; margin: 0; } }
+@media (max-width: 640px) {
+  .st-key-hdr-time { max-height: 240px; overflow: visible; transform-origin: top left;
+    animation: hdr-shrink linear both; animation-timeline: scroll(nearest block); animation-range: 0 180px; }
+  /* each half fills its share of the phone's width (no empty space), up to a comfortable size */
+  .st-key-hdr-clock, .st-key-hdr-cal { flex: 1 1 0 !important; max-width: none; min-width: 0; width: auto !important; }
+  .st-key-hdr-clock img { width: 100% !important; max-width: 170px; height: auto; margin: 0 auto; }
+  .st-key-hdr-cal img { width: 100% !important; max-width: 210px; height: auto; margin: 0 auto; }
+  .st-key-hdr-time { gap: 1.25rem !important; justify-content: center; }
+  .st-key-hdr-time [data-testid="stCaptionContainer"] { white-space: nowrap; text-align: center; font-size: .7rem; }
+  .st-key-hdr-time [data-testid="stCaptionContainer"] { font-size: .72rem; }
+}
+/* Phones: the history list is one compact line pair per query (question, then when and what), no result line or footnote */
+@media (max-width: 640px) {
+  [class*="st-key-histres_"], .st-key-hist-foot { display: none; }
+  [class*="st-key-histitem_"] { padding: .35rem .6rem !important; gap: .1rem !important; }
+  [class*="st-key-histitem_"] button p { text-align: left; font-size: .9rem; }
+}
+/* History sidebar: one fixed width, so it opens the same size every time and cannot be dragged wider or narrower */
+section[data-testid="stSidebar"][aria-expanded="true"] { width: 320px !important; min-width: 320px !important; max-width: 320px !important; }
+section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[data-testid="stSidebar"] + div[style*="cursor"] { display: none; }
+@media (max-width: 640px) {   /* after the fixed width above, so it wins on phones: the list takes most of the screen */
+  section[data-testid="stSidebar"][aria-expanded="true"] { width: 86vw !important; min-width: 86vw !important; max-width: 86vw !important; }
+}
+</style>"""
+
+
+def page_home() -> None:
+    st.session_state["_sig_n"] = 0
+    st.html(SIGNAL_CSS)
+    st.html(SIDEBAR_CSS)
+    head = st.columns([3, 3.2, 1.5], vertical_alignment="top")            # top-aligned: the clock and calendar never jump
+    with head[0]:
+        st.title("Stock helper", icon=":material/candlestick_chart:")
+        st.caption("Research for Indian investments · Python does the numbers, a local model writes them up · evidence, not advice")
+    model = ""
+    with head[1], st.container(horizontal=True, wrap=False, gap="large", horizontal_alignment="center", vertical_alignment="top", key="hdr-time"):     # side by side, also on a phone
+        with st.container(width="content", horizontal_alignment="center", key="hdr-clock"):   # steady width: the time uses equal-width digits
+            market_clock()
+        with st.container(width="content", horizontal_alignment="center", key="hdr-cal"):
+            market_calendar()
+    with head[2]:
+        models = _models()
+        if models:
+            model = st.selectbox("Local model", models, index=models.index(config.ASK_MODEL) if config.ASK_MODEL in models else 0, key="ask_model",
+                                 help="Every model installed in Ollama is listed. gemma4 (the default) cites more facts and compares options more fully; qwen2.5 is about "
+                                      "twice as fast. The model only writes up: all numbers are worked out by Python.")
+            _warm(config.GENERAL_MODEL if _installed(config.GENERAL_MODEL) else model)    # the first thing any message uses
+    rows = _history_rows()
+    _history_sidebar(rows)
+    prompt = _prompt()
+    by_id = {r["id"]: r for r in rows}
+    opened = [by_id[i] for i in dict.fromkeys(st.session_state.get("open_history", [])) if i in by_id]     # each saved query once
+    if not opened:
+        _conversation(model, prompt)
+        return
+    labels = [CURRENT_TAB] + [_tab_label(r) for r in opened]
+    focus = st.session_state.get("tab_focus")
+    tabs = st.tabs(labels, default=focus if focus in labels else None, key=f"view_tabs_{st.session_state.get('tab_nonce', 0)}")
+    with tabs[0]:
+        _conversation(model, prompt)
+    for tab, r in zip(tabs[1:], opened):
+        with tab:
+            _history_view(r, model)
+
+
+def _passwords() -> dict[str, str]:
+    """{'owner': ..., 'guest': ...} from .streamlit/secrets.toml, or {} when none are set (then the app is open, as on your own laptop)."""
+    try:
+        return {k: str(v) for k, v in dict(st.secrets.get("passwords", {})).items() if v}
+    except Exception:
+        return {}
+
+
+def gate() -> bool:
+    """When passwords are set (for use over the internet), ask for one. The owner password sees everything; the guest password gets the
+    full app but only its own history. Returns True when the page may be shown."""
+    import hmac
+    import os
+    pw = _passwords() if os.environ.get("STOCK_HELPER_PUBLIC") else {}       # only the internet copy (run_public.sh) asks
+    if not pw:
+        st.session_state["role"] = "owner"
+        return True
+    if st.session_state.get("role"):
+        return True
+    st.title("Stock helper", icon=":material/candlestick_chart:")
+    with st.form("sign_in", border=True, width=420):
+        typed = st.text_input("Password", type="password", key="pw_typed")
+        if st.form_submit_button("Open", icon=":material/lock_open:", type="primary"):
+            role = next((r for r, v in pw.items() if hmac.compare_digest(typed.encode(), v.encode())), None)
+            if role:
+                st.session_state["role"] = role
+                st.rerun()
+            st.error("That password is not right.")
+    return False
+
+
+if __name__ == "__main__":      # Streamlit runs this file as __main__ (stock_research/run_dashboard.sh); importing it in tests does not start the app
+    st.set_page_config(layout="wide", page_title="Stock helper", page_icon=":material/candlestick_chart:")
+    if gate():
+        page_home()

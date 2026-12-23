@@ -1,0 +1,344 @@
+"""Market data: market hours and holidays, price storage and download, and finding anything listed on NSE/BSE.
+
+Parts (each section below keeps its own notes):
+  market: NSE market hours in Indian time: is the market open, and how long until it opens or closes.
+  ddsearch: Yahoo search helpers and sector naming used by the NSE/BSE search.
+  price_data: Daily prices: SQLite storage, Yahoo download, data-quality checks.
+  instruments: Find anything listed on NSE or BSE from a name, a ticker or a BSE scrip code, and say what kind of instrument it is.
+"""
+
+import logging
+import re
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import yfinance as yf
+
+from stock_research import config
+
+
+# ====================================================================================================
+# market
+# NSE market hours in Indian time: is the market open, and how long until it opens or closes.
+#
+# Pre-open 09:00-09:15, regular session 09:15-15:30, Monday to Friday. Exchange holidays are NOT known here: add their dates
+# (as "YYYY-MM-DD") to config.MARKET_HOLIDAYS and they will show as closed.
+# ====================================================================================================
+
+IST = ZoneInfo("Asia/Kolkata")
+PRE_OPEN, OPEN, CLOSE = time(9, 0), time(9, 15), time(15, 30)
+
+
+def _is_trading_day(d) -> bool:
+    return d.weekday() < 5 and d.isoformat() not in config.MARKET_HOLIDAYS
+
+
+def _span(delta: timedelta) -> str:
+    mins = int(delta.total_seconds() // 60)
+    days, rest = divmod(mins, 1440)
+    hours, minutes = divmod(rest, 60)
+    return " ".join(p for p in (f"{days}d" if days else "", f"{hours}h" if hours else "", f"{minutes}m" if minutes or not (days or hours) else "") if p)
+
+
+def holiday_name(d) -> str | None:
+    return config.HOLIDAY_NAMES.get(d.isoformat()) or ("Market holiday" if d.isoformat() in config.MARKET_HOLIDAYS else None)
+
+
+def upcoming_holidays(today=None, limit: int = 5) -> list[tuple[str, str]]:
+    """The next listed weekday holidays as [(date text, name)]."""
+    today = today or datetime.now(IST).date()
+    days = sorted(d for d in config.MARKET_HOLIDAYS if d >= today.isoformat())[:limit]
+    return [(f"{datetime.fromisoformat(d):%a %d %b %Y}", holiday_name(datetime.fromisoformat(d).date()) or "") for d in days]
+
+
+def status(now: datetime | None = None) -> dict:
+    """{'state': 'open' | 'pre-open' | 'closed', 'now': aware datetime, 'text': plain-language line}."""
+    now = (now or datetime.now(IST)).astimezone(IST)
+    today, t = now.date(), now.time()
+    at = lambda d, tm: datetime.combine(d, tm, IST)
+    if _is_trading_day(today) and OPEN <= t < CLOSE:
+        return {"state": "open", "now": now, "text": f"Market open. Closes at 15:30 IST, in {_span(at(today, CLOSE) - now)}."}
+    if _is_trading_day(today) and PRE_OPEN <= t < OPEN:
+        return {"state": "pre-open", "now": now, "text": f"Pre-open session. Trading starts at 09:15 IST, in {_span(at(today, OPEN) - now)}."}
+    nxt = today if _is_trading_day(today) and t < PRE_OPEN else today + timedelta(days=1)
+    while not _is_trading_day(nxt):
+        nxt += timedelta(days=1)
+    when = at(nxt, OPEN)
+    if holiday_name(today) and today.weekday() < 5:
+        return {"state": "closed", "now": now, "text": f"Market closed today for {holiday_name(today)}. Opens {when:%a %d %b} at 09:15 IST, in {_span(when - now)}."}
+    return {"state": "closed", "now": now, "text": f"Market closed. Opens {when:%a %d %b} at 09:15 IST, in {_span(when - now)}."}
+
+
+# ====================================================================================================
+# ddsearch
+# Yahoo search helpers and sector naming used by the NSE/BSE search.
+# ====================================================================================================
+
+def _yahoo_search(query: str) -> list[dict]:
+    import yfinance as yf
+    return yf.Search(query, max_results=15, news_count=0).quotes
+
+
+def _query_variants(query: str) -> list[str]:
+    """The query as typed, then with punctuation spaced out, then shorter prefixes, so abbreviations still find the company."""
+    words = re.findall(r"[A-Za-z0-9&]+", query)
+    variants = [query, " ".join(words)] + [" ".join(words[:n]) for n in range(len(words) - 1, 0, -1)]
+    out: list[str] = []
+    for v in variants:
+        if len(v) >= 2 and v not in out:
+            out.append(v)
+    return out
+
+
+UNIT_TRUST_WORDS = ("reit", "invit", "trust", "real estate investment", "infrastructure investment")
+
+
+def classify_sector(info: dict) -> str:
+    """Map Yahoo's profile to our sector names. 'Banking' and 'REIT' matter: they pick the bank / REIT scoring formula."""
+    industry = info.get("industry") or ""
+    name = (info.get("longName") or info.get("shortName") or "").lower()
+    if "reit" in industry.lower() or (info.get("quoteType") == "MUTUALFUND" and any(w in name for w in UNIT_TRUST_WORDS)):
+        return "REIT"                                                # REIT and InvIT units; Yahoo files them as funds
+    if industry.startswith("Banks"):
+        return "Banking"
+    return info.get("sector") or "Unknown"
+
+
+# ====================================================================================================
+# price_data
+# Daily prices: SQLite storage, Yahoo download, data-quality checks.
+#
+# python -m stock_research.price_data [fetch|check] [SYMBOL ...]
+# ====================================================================================================
+
+# ---------------------------------------------------------------- price storage (SQLite)
+
+COLS = ["open", "high", "low", "close", "volume"]
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS prices (
+    symbol TEXT NOT NULL, date TEXT NOT NULL,
+    open REAL, high REAL, low REAL, close REAL, volume REAL,
+    PRIMARY KEY (symbol, date)
+)"""
+
+
+def _connect() -> sqlite3.Connection:
+    config.DATA_DIR.mkdir(exist_ok=True)
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.execute(_SCHEMA)
+    return conn
+
+
+def upsert_prices(symbol: str, df: pd.DataFrame) -> int:
+    """df: DatetimeIndex + open/high/low/close/volume. Returns rows written."""
+    if df.empty:
+        return 0
+    rows = [
+        (symbol, pd.Timestamp(str(idx)).strftime("%Y-%m-%d"), *(None if pd.isna(r[c]) else float(r[c]) for c in COLS))
+        for idx, r in df.iterrows()
+    ]
+    with closing(_connect()) as conn, conn:
+        conn.executemany("INSERT OR REPLACE INTO prices VALUES (?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+def load_prices(symbol: str) -> pd.DataFrame:
+    with closing(_connect()) as conn:
+        df = pd.read_sql_query(
+            "SELECT date, open, high, low, close, volume FROM prices WHERE symbol=? ORDER BY date",
+            conn, params=(symbol,), parse_dates=["date"], index_col="date",
+        )
+    return df
+
+
+def last_date(symbol: str) -> pd.Timestamp | None:
+    with closing(_connect()) as conn:
+        (d,) = conn.execute("SELECT MAX(date) FROM prices WHERE symbol=?", (symbol,)).fetchone()
+    return pd.Timestamp(d) if d else None
+
+
+# ---------------------------------------------------------------- price download (Yahoo)
+
+log = logging.getLogger(__name__)
+
+
+def _download(symbol: str, start: date) -> pd.DataFrame:
+    # auto_adjust=True -> prices already adjusted for splits/bonus/dividends
+    df = yf.download(config.yahoo_ticker(symbol), start=start.isoformat(), auto_adjust=True,
+                     progress=False, threads=False)
+    if df is None or df.empty:                      # yfinance's type hints allow None
+        return pd.DataFrame(columns=COLS)
+    if isinstance(df.columns, pd.MultiIndex):       # newer yfinance returns (field, ticker)
+        df.columns = df.columns.get_level_values(0)
+    df = df.rename(columns=str.lower)[COLS]
+    df.index = pd.to_datetime(df.index).tz_localize(None)
+    return df.dropna(subset=["close"])
+
+
+def update_prices(symbol: str) -> int:
+    """Fetch only candles after what we already hold."""
+    last = last_date(symbol)
+    start = (last + timedelta(days=1)).date() if last is not None else (
+        date.today() - timedelta(days=365 * config.YEARS_OF_HISTORY))
+    if start > date.today():
+        return 0
+    return upsert_prices(symbol, _download(symbol, start))
+
+
+# ====================================================================================================
+# instruments
+# Find anything listed on NSE or BSE from a name, a ticker or a BSE scrip code, and say what kind of instrument it is.
+#
+# Kinds: stock, reit (REIT/InvIT units), bank, etf, bond_fund (gilt, bond, liquid, target-maturity ETFs and funds), index.
+# ====================================================================================================
+
+BOND_WORDS = ("gilt", "bond", "g-sec", "gsec", "liquid", "sdl", "treasury", "t-bill", "money market", "overnight", "target maturity",
+              "10 yr", "10yr", "g sec", "debt")
+TICKERISH = re.compile(r"^(\^?[A-Za-z0-9&]{1,12}(-[A-Za-z0-9]{1,6})?)(\.(NS|BO))?$")      # real tickers are short: a long phrase is a name, not a guess worth sending to Yahoo
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)           # probing a guessed ticker that does not exist is normal: keep the terminal quiet
+
+
+def classify(info: dict, name: str = "", quote_type: str = "") -> str:
+    """What sort of thing this is, from Yahoo's profile. Picks which numbers make sense (a bond fund has no P/E)."""
+    qt = (quote_type or info.get("quoteType") or "").upper()
+    label = (name or info.get("longName") or info.get("shortName") or "").lower()
+    if qt == "INDEX":
+        return "index"
+    sector = classify_sector(info) if info else "Unknown"
+    if sector == "REIT":
+        return "reit"
+    if any(w in label for w in BOND_WORDS):
+        return "bond_fund"
+    if qt == "ETF" or "etf" in label or "bees" in label:
+        return "etf"
+    return "bank" if sector == "Banking" else "stock"
+
+
+def _symbol_from(raw: str) -> tuple[str, str]:
+    """Yahoo ticker -> (our symbol, exchange). NSE tickers lose '.NS'; BSE-only ones keep '.BO' so they stay distinct."""
+    if raw.endswith(config.NSE_SUFFIX):
+        return raw[:-3], "NSE"
+    if raw.endswith(config.BSE_SUFFIX):
+        return raw, "BSE"
+    return raw, "Index" if raw.startswith("^") else "NSE"
+
+
+def _has_prices(symbol: str) -> bool:
+    from datetime import date
+
+    import pandas as pd
+    pass  # (import merged)
+    return not _download(symbol, date.today() - pd.Timedelta(days=10)).empty
+
+
+def search_listed(query: str, search_fn=None, exists=None, limit: int = 8) -> list[dict]:
+    """Candidates for what the user typed: [{symbol, name, kind, exchange, quote_type}], best first.
+    A ticker-like query is checked directly while Yahoo's name search runs at the same time."""
+    query = query.strip()
+    if len(query) < 2:
+        return []
+    exists = exists or _has_prices
+    search_fn = search_fn or _yahoo_search
+
+    def by_name() -> list[dict]:
+        hits: list[dict] = []
+        for attempt in _query_variants(query):       # Yahoo matches whole words, so fall back to shorter prefixes
+            hits = list(search_fn(attempt))
+            if any(h.get("quoteType") in ("EQUITY", "ETF", "INDEX", "MUTUALFUND") for h in hits):
+                break
+        return hits
+
+    def direct() -> str | None:
+        if not TICKERISH.match(query):
+            return None
+        raw = query.upper()
+        if raw.startswith("^") or raw.endswith((".NS", ".BO")):
+            guesses = [raw]
+        else:
+            guesses = [raw + ".BO"] if raw.isdigit() else [raw + ".NS", raw + ".BO"]          # a bare number is a BSE scrip code
+        for g in guesses:
+            sym = _symbol_from(g)[0]
+            if exists(sym):
+                return g
+        return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_name, f_direct = pool.submit(by_name), pool.submit(direct)
+        try:
+            hits = f_name.result()
+        except Exception:
+            hits = []
+        exact = f_direct.result()
+
+    found: dict[str, dict] = {}
+    if exact:
+        sym, exch = _symbol_from(exact)
+        found[sym] = {"symbol": sym, "name": sym, "exchange": exch, "quote_type": "INDEX" if sym.startswith("^") else "EQUITY", "exact": True}
+    for q in hits:
+        raw, qt = str(q.get("symbol", "")), q.get("quoteType")
+        if qt not in ("EQUITY", "ETF", "INDEX", "MUTUALFUND"):
+            continue
+        if not (raw.startswith("^") or raw.endswith((".NS", ".BO"))):
+            continue
+        if qt == "MUTUALFUND" and not any(w in (q.get("longname") or q.get("shortname") or "").lower() for w in ("trust", "reit", "invit")):
+            continue                                                # ordinary mutual funds have NAVs, not market prices
+        sym, exch = _symbol_from(raw)
+        if exch == "NSE" and "-" in sym:
+            sym = sym.split("-")[0]                                 # share series (NXST-RR) map to the plain NSE ticker
+        name = q.get("longname") or q.get("shortname") or sym
+        row = found.setdefault(sym, {"symbol": sym, "name": name, "exchange": exch, "quote_type": qt})
+        if row.get("exact") and row["name"] == sym:
+            row.update(name=name, quote_type=qt)
+        if row["name"].isupper() and not str(name).isupper():
+            row["name"] = name
+    rows = sorted(found.values(), key=lambda r: not r.get("exact"))          # stable: Yahoo's own relevance order otherwise
+    out = []
+    for r in rows:
+        kind = classify({}, r["name"], r["quote_type"])
+        out.append({"symbol": r["symbol"], "name": r["name"], "kind": kind, "exchange": r["exchange"], "quote_type": r["quote_type"]})
+    # drop a BSE listing when the same company is already offered on NSE under its plain name
+    seen_names = {o["name"].lower() for o in out if o["exchange"] == "NSE"}
+    out = [o for o in out if not (o["exchange"] == "BSE" and o["name"].lower() in seen_names)]
+    return out[:limit]
+
+
+# ---------------------------------------------------------------- live quote and today's intraday bars (Yahoo)
+# Yahoo's 1-minute bars for NSE shares run up to the current minute while the market is open (checked 22 Dec 2026: the 12:57 bar was
+# there at 12:57). When the market is closed, the same request returns the LAST session, whatever day that was.
+
+def _yahoo_history(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    import yfinance as yf
+    return yf.Ticker(config.yahoo_ticker(symbol)).history(period=period, interval=interval, auto_adjust=False)
+
+
+def live_quote(symbol: str, history=None, now: datetime | None = None) -> dict | None:
+    """The latest price and today's (or the last session's) open, high, low and volume, with its 5-minute bars.
+    session = 'live' when the bars are from today and the market is open, else 'last' (the most recent finished session)."""
+    get = history or _yahoo_history
+    bars = get(symbol, "1d", "1m")
+    if bars is None or bars.empty:
+        return None
+    bars = bars.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna()
+    idx = pd.DatetimeIndex(bars.index)
+    bars.index = idx.tz_convert(IST) if idx.tz is not None else idx.tz_localize(IST)
+    day = bars.index[-1].date()
+    daily = get(symbol, "5d", "1d")
+    daily = daily.rename(columns=str.lower) if daily is not None else pd.DataFrame()
+    prev = None
+    if not daily.empty:
+        dates = [pd.Timestamp(i).date() for i in daily.index]
+        earlier = [c for d, c in zip(dates, daily["close"]) if d < day]
+        prev = float(earlier[-1]) if earlier else None
+    m = status(now)
+    live = m["state"] == "open" and day == m["now"].date()
+    price = float(bars["close"].iloc[-1])
+    five = bars.resample("5min", label="left", closed="left").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
+    return {"symbol": symbol, "session": "live" if live else "last", "date": day, "time": bars.index[-1].strftime("%H:%M"),
+            "price": price, "open": float(bars["open"].iloc[0]), "high": float(bars["high"].max()), "low": float(bars["low"].min()),
+            "volume": float(bars["volume"].sum()), "prev_close": prev, "change_pct": (price / prev - 1) * 100 if prev else None,
+            "bars": five}

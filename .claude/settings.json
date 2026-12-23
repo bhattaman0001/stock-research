@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__claude_ai_Claude_Docs__guide",
+      "mcp__claude_ai_Claude_Docs__read",
+      "Bash(git --version)",
+      "Bash(cd ~/.claude 2>/dev/null && ls; echo ---SETTINGS; cat settings.json 2>/dev/null | head -60; echo ---PROJECT; cat /Users/shtlpmac050/Documents/stockHelper/.claude/settings*.json 2>/dev/null; ls -la /Users/shtlpmac050/Documents/stockHelper/CLAUDE.md 2>&1; echo ---TRANSCRIPTS; ls projects | head -20; find projects -name \"*.jsonl\" -mtime -31 | wc -l)",
+      "Read(//Users/shtlpmac050/.claude/**)"
+    ]
+  }
+}
