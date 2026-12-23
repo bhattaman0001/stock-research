@@ -319,27 +319,6 @@ def build_history(progress=None, get=None, prices_fn=None, workers: int = 4, ref
     return len(todo)
 
 
-def fix_splits(workers: int = 8, splits_fn=None) -> int:
-    """Recompute the listing-day figures of every saved IPO with its split factor (for histories built before splits were handled)."""
-    rows = history_rows()
-    nifty = _nifty() if splits_fn is None else pd.Series(dtype=float)
-
-    def one(r):
-        f = split_factor(r["symbol"], r["listing_date"], splits_fn)
-        if f == r.get("split_factor", 1.0) and "split_factor" in r:
-            return None
-        r.update(returns_after(r["symbol"], r["listing_date"], r["issue_price"], None, nifty if len(nifty) else None, f))
-        return r
-    n = 0
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for r in pool.map(one, rows):
-            if r:
-                with closing(_connect()) as conn, conn:
-                    conn.execute("INSERT OR REPLACE INTO ipo_history VALUES (?,?,?)", (r["symbol"], json.dumps(r), datetime.now().isoformat(timespec="seconds")))
-                n += 1
-    return n
-
-
 _job: dict = {"running": False}
 _lock = threading.Lock()
 
@@ -511,25 +490,6 @@ def verdict(d: dict, ev: dict | None = None, today: date | None = None, sme: boo
         dates.append({"date": (base + timedelta(days=548)).isoformat(), "what": "The promoters' minimum lock-in (18 months) ends for most of their shares."})
     return {"listing_plan": listing_plan, "call": call, "why": why, "tier": tier, "who": who, "demand": demand, "listing": lst, "after": after, "flags": flags, "plan": plan,
             "dates": dates, "final": final, "evidence_n": ev.get("n", 0), "rank_corr": ev.get("rank_corr")}
-
-
-def ipo_lines(d: dict, v: dict) -> list[str]:
-    """The IPO and its call as fact lines for the chat model."""
-    s = d["sub"]
-    sub = ", ".join(f"{k.upper() if k == 'qib' else k} {s[k]:.1f}x" for k in ("qib", "nii", "retail", "total") if s.get(k) is not None)
-    out = [f"IPO: {d.get('company')} ({d['symbol']}), {d.get('start')} to {d.get('end')}, price band ₹{d.get('low'):,.0f}-₹{d.get('high'):,.0f}, lot "
-           f"{d.get('lot') or 'n/a'} shares" + (f" (₹{d['lot'] * d['high']:,.0f} at the top of the band)" if d.get("lot") and d.get("high") else "") + ".",
-           f"Subscription so far: {sub or 'not yet shown'}." + ("" if v["final"] else " Not final: most institutional bids come on the last day."),
-           f"Call (Python rules on {v['evidence_n']} past mainboard IPOs): {v['call']}. {v['why']}"]
-    if d.get("ofs_share") is not None:
-        out.append(f"Of the money raised, {1 - d['ofs_share']:.0%} is fresh money for the company and {d['ofs_share']:.0%} goes to owners selling (OFS).")
-    lst = v["listing"]
-    if lst.get("n", 0) >= MIN_SAMPLE:
-        out.append(f"Listing day for past IPOs with this demand: median {lst['median']:+.0%}; 1 in 10 did worse than {lst['p10']:+.0%}, 1 in 10 better than {lst['p90']:+.0%}.")
-    out += [f"Listing day: {p}" for p in v.get("listing_plan", [])]
-    out += [f"Hold plan: {p}" for p in v["plan"]] + [f"Watch out: {f}" for f in v["flags"]]
-    out += [f"Date to watch, {x['date']}: {x['what']}" for x in v["dates"]]
-    return out
 
 
 if __name__ == "__main__":

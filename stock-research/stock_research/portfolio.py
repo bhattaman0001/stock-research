@@ -170,7 +170,6 @@ RULES = {          # the decision panel's tunable numbers; tune.py tests other v
     "oversold": 0.5,   # weight of being oversold, as a share of the chart's weight
 }
 VALUE_CHEAP = 0.20         # base fair value at least this far above the price: a margin of safety (long holds)
-VALUE_STRETCH = 0.10       # the price assumes this much more yearly growth than the business has shown: stretched (long holds)
 HORIZONS = {"short": "A few days to 1 month", "medium": "About 3 months", "long": "1 year or more"}
 DECISION = {2: "Good time to buy", 1: "Okay to buy", 0: "Wait and watch", -1: "Better not to buy yet", -2: "Don't buy now"}
 HOLD_DECISION = {2: "Keep holding", 1: "Keep holding", 0: "Keep, but watch the exit price", -1: "Think about selling a little", -2: "Sell some"}

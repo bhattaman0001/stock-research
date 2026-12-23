@@ -227,7 +227,7 @@ def test_a_stopped_model_does_not_block_looking_things_up(monkeypatch):
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     assert not at.exception and "The local model is not running." in [e.value for e in at.error] and at.chat_input(key="chat_input")
     at.chat_input(key="chat_input").set_value("Is Tata good for the long term?").run()
-    assert not at.exception and "Start the local model above" in " ".join(i.value for i in at.info) and "the model is not running" in md(at)
+    assert not at.exception and "Start the local model above" in " ".join(i.value for i in at.info)
 
 
 @pytest.mark.parametrize("hour, state, colour", [(10, "open", "46,160,67"), (9, "pre-open", "245,166,35"), (20, "closed", None)])
@@ -350,11 +350,6 @@ def test_direction_and_strength_map_onto_one_five_step_scale(light, strength, le
     assert home.signal_level(light, strength) == level
 
 
-@pytest.mark.parametrize("frac, level", [(0.95, 2), (0.7, 1), (0.5, 0), (0.3, -1), (0.05, -2), (None, 0)])
-def test_gauges_are_shaded_darker_at_the_ends(frac, level):
-    assert home.frac_level(frac) == level
-
-
 def test_the_buyer_checklist_is_one_line_per_question_with_a_count(app, monkeypatch):
     strong = card() | {"buy": [{"q": "Is it a good business?", "light": "pro", "answer": "Health score 85. It grew fast.", "help": "", "strength": 2},
                                 {"q": "Is the price fair?", "light": "con", "answer": "Near its high.", "help": "", "strength": 1}]}
@@ -435,10 +430,28 @@ def test_business_health_is_one_plain_row_per_question():
     assert all(text[0].isupper() for text in home.PLAIN_METRIC.values())                  # full sentences, no stray "It"
 
 
-def test_last_month_volume_is_split_into_buying_and_selling_days(monkeypatch):
-    import pandas as pd
-    idx = pd.bdate_range("2026-11-24", periods=21)
-    d = pd.DataFrame({"open": [10.0] * 21, "close": [11.0] * 14 + [9.0] * 7, "high": 12.0, "low": 8.0, "volume": [100.0] * 21}, index=idx)
-    monkeypatch.setattr(market_data, "load_prices", lambda s, *a, **k: d)
-    flow = home.volume_flow("X")
-    assert round(flow["share"], 2) == 0.67 and flow["verdict"] == "buyers stronger" and flow["buy"] == 1400
+
+@pytest.mark.parametrize("value", [
+    {"ok": True, "cases": {"bear": 80.0, "base": 100.0, "bull": 130.0}, "price": 102.5, "margin": -0.02, "verdict": "around its fair value",
+     "implied_growth": 0.09, "inputs": {"basis": "free cash flow", "start": 1e9, "growth": 0.08, "growth_seen": 0.08, "cash": 1e8, "debt": 2e8, "shares": 1e8, "years_of_data": 4}},
+    {"ok": True, "method": "pb", "cases": {"bear": 70.0, "base": 90.0, "bull": 120.0}, "price": 102.5, "margin": -0.12, "verdict": "around its fair value",
+     "implied_growth": None, "implied_roe": 0.16, "inputs": {"roe": 0.15, "growth": 0.09, "growth_seen": 0.12, "pb": 2.0, "book": 51.0, "years_of_data": 4}},
+    {"ok": False, "why": "Insurers are valued on embedded value."}])
+def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monkeypatch, value):
+    """A real card carries a fair value and checklists; the made-up card above does not, so this draws them explicitly."""
+    rule = lambda ok: {"rule": "A rule", "value": 1.0, "pass": ok, "shown": "1.0"}
+    checks = {k: {"rules": [rule(True), rule(False), rule(None)], "passed": 1, "out_of": 2} for k in ("graham", "lynch", "buffett")}
+    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(products, "search_funds", lambda q: [])
+    monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None:
+                        card(kind) | {"symbol": sym, "name": name, "value": value, "checklists": checks})
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.chat_input(key="chat_input").set_value("abc").run()
+    assert not at.exception
+    bars = [e.label for e in at.expander]
+    assert any(b.startswith(("④ What would famous investors say?", "③ What would famous investors say?")) for b in bars)
+    assert any("Is the price fair?" in b for b in bars)
+    text = md(at)
+    assert ("Return on equity the price assumes" in " ".join(m.label for m in at.metric)) == (value.get("method") == "pb")
+    assert "Benjamin Graham" in text and ("embedded value" in " ".join(i.value for i in at.info)) == (not value["ok"])

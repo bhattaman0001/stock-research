@@ -396,40 +396,6 @@ def headlines(symbol: str, limit: int = NEWS_ONE_LINERS, name: str = "") -> list
 
 # ---------------------------------------------------------------- the next 2 market days
 
-def two_day_outlook(df: pd.DataFrame, headlines: list[dict] | None = None, days: int = 10, ahead: int = 2, today: date | None = None) -> dict | None:
-    """What the numbers say about the next `ahead` market days. Not a forecast of one price: a range from how far this share has
-    really moved over `ahead` days in the past year, sized to how jumpy its last `days` days were, plus how often such a stretch ended
-    higher, and what the last `days` days of prices, volume and headlines show. Every figure comes from stored daily prices."""
-    if df is None or len(df) < 60:
-        return None
-    close = df["close"].astype(float)
-    last = float(close.iloc[-1])
-    moves = (close.shift(-ahead) / close - 1).dropna().tail(250)                    # every 2-day move in the past year
-    daily = close.pct_change().dropna()
-    year_vol, recent_vol = float(daily.tail(250).std()), float(daily.tail(days).std())
-    scale = min(2.0, max(0.5, recent_vol / year_vol)) if year_vol else 1.0          # calmer or jumpier lately than usual
-    centre = float(moves.median())
-    lo50, hi50 = (float(moves.quantile(q) - centre) * scale + centre for q in (0.25, 0.75))
-    lo80, hi80 = (float(moves.quantile(q) - centre) * scale + centre for q in (0.10, 0.90))
-    recent = df.tail(days)
-    up_days = int((recent["close"] > recent["open"]).sum())
-    vol = recent["volume"].astype(float) if "volume" in recent else None
-    buy_share = None
-    if vol is not None and vol.sum() > 0:
-        buy_share = float(vol[recent["close"] >= recent["open"]].sum() / vol.sum())
-    today = today or date.today()
-    since = (pd.Timestamp(today) - pd.Timedelta(days=days)).date().isoformat()
-    tones = [h["tone"] for h in (headlines or []) if str(h.get("published", ""))[:10] >= since]
-    return {"price": last, "as_of": str(df.index[-1].date()), "ahead": ahead, "days": days,
-            "range50": (last * (1 + lo50), last * (1 + hi50)), "range80": (last * (1 + lo80), last * (1 + hi80)),
-            "up_share": float((moves > 0).mean()), "samples": int(len(moves)),
-            "change_10d": float(close.iloc[-1] / close.iloc[-days - 1] - 1), "up_days": up_days,
-            "jumpier": scale, "buy_share": buy_share,
-            "news": {"good": tones.count("positive"), "bad": tones.count("negative"), "neutral": tones.count("neutral")}}
-
-
-# ---------------------------------------------------------------- the card
-
 def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, progress=None) -> dict:
     """Fetch (in parallel), then build the card. Never raises for a failed source: that step is listed in card['steps'] instead."""
     steps = fetch(symbol, name, kind, progress)

@@ -74,6 +74,8 @@ def buffett(m: dict, value: dict | None, lender: bool) -> list[dict]:
 
 def run(symbol: str, kind: str = "stock", value: dict | None = None) -> dict | None:
     """{'graham'|'lynch'|'buffett': {'rules', 'passed', 'out_of'}} for one share, or None without stored numbers."""
+    if kind in ("reit", "etf", "bond_fund", "index"):        # trusts and funds: these company checklists do not apply
+        return None
     rows = fundamentals.load_metrics(symbol)
     if not rows:
         return None

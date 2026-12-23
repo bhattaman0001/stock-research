@@ -32,8 +32,40 @@ def _get(url: str):
         return json.loads(r.read().decode("utf-8"))
 
 
+GENERIC = {"fund", "funds", "debt", "plan", "direct", "regular", "growth", "scheme", "the", "mutual", "mf", "option", "of", "india"}
+
+
+def amfi_search(text: str, limit: int = 8) -> list[dict]:
+    """Fund names from AMFI's own daily list that contain every meaningful word typed ('HDFC Short Term Debt' finds 'HDFC Short Term
+    Fund'), Direct-Growth first. Used when mfapi.in's search finds nothing for the exact wording."""
+    from stock_research import fund_rank
+    words = [w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in GENERIC]
+    if not words:
+        return []
+    out, seen = [], set()
+    for line in fund_rank._navall_text().splitlines():
+        parts = line.split(";")
+        if len(parts) < 6 or not parts[0].strip().isdigit():
+            continue
+        name = parts[3].strip()
+        low = name.lower()
+        if all(re.search(rf"\b{re.escape(w)}", low) for w in words):
+            plan, option = (parts[4].strip(), parts[5].strip()) if len(parts) >= 8 else ("", "")
+            label = f"{name} - {plan} - {option}" if plan else name
+            if label not in seen:
+                seen.add(label)
+                out.append({"code": int(parts[0]), "name": label})
+    out.sort(key=lambda r: ("direct" not in r["name"].lower(), "growth" not in r["name"].lower() or "idcw" in r["name"].lower()))
+    return out[:limit]
+
+
 def search_funds(text: str, get=None, limit: int = 8) -> list[dict]:
     rows = (get or _get)(f"{API}/search?q={urllib.parse.quote(text.strip())}") or []
+    if not rows and get is None:
+        try:
+            return amfi_search(text, limit)
+        except Exception:
+            return []
     rows = sorted(rows, key=lambda r: ("direct" not in r["schemeName"].lower(), "growth" not in r["schemeName"].lower()))   # Direct-Growth first: the usual choice
     return [{"code": int(r["schemeCode"]), "name": r["schemeName"]} for r in rows[:limit]]
 

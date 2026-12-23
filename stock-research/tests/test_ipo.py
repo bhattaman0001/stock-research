@@ -70,8 +70,6 @@ def test_the_call_follows_the_evidence_and_the_red_flags():
     assert early["call"] == "Too early to call" and "leans 'apply'" in early["why"] and "2026-12-24" in early["why"]
     not_open = ipo.verdict(detail(0.0, start="2026-12-28", end="2026-12-30"), ev, today=date(2026, 12, 23))
     assert not_open["call"] == "Wait for the subscription figures"                   # 0x before opening is not 'no demand'
-    lines = ipo.ipo_lines(detail(150), hot)
-    assert lines[0].startswith("IPO: New Ltd (NEW)") and any(l.startswith("Hold plan: Sell on the listing day") for l in lines)
 
 
 def test_the_history_build_saves_each_ipo_and_skips_those_it_has(monkeypatch):

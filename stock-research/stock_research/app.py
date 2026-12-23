@@ -65,13 +65,6 @@ def _wrap(text: str, width: int) -> list[str]:
     return lines + [line] if line else lines
 
 
-def _hover(key: str, value: str) -> str:
-    name, text = CHART_TERMS[key]
-    return f"<b>{name}</b>: {value}<br><i>{'<br>'.join(_wrap(text, 48))}</i><extra></extra>"
-
-
-
-
 # ====================================================================================================
 # home
 # The one screen: live clock and market state (green while open), a model picker, and two sections.
@@ -94,10 +87,11 @@ DECISION_NOTE = ("Figures come from free public sources (Yahoo Finance, Google N
 BUY_LABEL = {"pro": ("Looks good", "green"), "con": ("Be careful", "orange"), "neutral": ("Good to know", "gray")}
 SELL_LABEL = {"pro": ("A reason to sell", "red"), "con": ("A reason to stay", "green"), "neutral": ("Good to know", "gray")}
 
-ABOUT_APP = """- **Look up any investment:** shares, mutual funds, bonds, FDs and government schemes, with a clear "buy, wait or avoid" for each time frame and how many to buy for your money.
+ABOUT_APP = """- **Look up any investment:** shares, exchange-traded and mutual funds, property trusts, bonds, FDs and government schemes: buy, wait or avoid, how many, and whether the price is fair.
+- **Plan a sum:** "10 lakh for 7 years": three plans (safe, balanced, growth) with the funds to use and a bad, typical and good case.
 - **Compare options:** two or more side by side, after tax, to see which leaves you the most.
-- **Plan a sum:** split an amount across safe and growth options for your goal and time.
-- **Explain money terms:** what P/E, PPF, NAV and the like mean, in a sentence or two.
+- **IPOs:** apply or skip, the likely listing-day move, how long to hold and when to get out (sidebar).
+- **My holdings and Find shares:** the tax if you sold today and when to sell; good shares in a Nifty index (sidebar).
 
 :gray[Python works out every number from free public data; the local AI only writes it up.]"""
 USER_AVATAR, BOT_AVATAR = ":material/person:", ":material/insights:"
@@ -121,13 +115,6 @@ SIGNAL_CSS = """<style>
 def signal_level(light: str, strength: int = 1) -> int:
     """'pro'/'con'/'neutral' plus strength 1 or 2 -> -2..2."""
     return 0 if light == "neutral" else (1 if light == "pro" else -1) * max(1, min(2, strength or 1))
-
-
-def frac_level(frac: float | None) -> int:
-    """A 0..1 gauge (weak..strong) -> -2..2: the ends are dark, the middle is grey."""
-    if frac is None:
-        return 0
-    return 2 if frac >= 0.8 else 1 if frac >= 0.6 else 0 if frac >= 0.4 else -1 if frac >= 0.2 else -2
 
 
 def _sig_box(level: int):
@@ -341,9 +328,6 @@ def _first_sentence(text: str, n: int = 160) -> str:
     return one if len(one) <= n else one[:n].rsplit(" ", 1)[0] + "…"
 
 
-HOLD_COLOUR = {2: "green", 1: "green", 0: "gray", -1: "orange", -2: "red"}
-
-
 RISK_LABEL = {"conservative": "Low", "moderate": "Medium", "aggressive": "High"}
 RISK_HINT = {"conservative": "if the price falls to the stop-loss, you lose at most 5% of this money (fewer shares, safest)",
              "moderate": "if it falls to the stop-loss, you lose at most 10% of this money (balanced)",
@@ -451,34 +435,8 @@ def _horizons(card: dict, setup: dict, key: int | str) -> None:
     with right:
         st.plotly_chart(compact_chart(card["symbol"], setup, h), width="stretch", key=f"setup_chart_{key}", config={"displayModeBar": False},
                         alt=f"{card['name']}: the last 3 months, with the exit price, the target, and the prices it bounced from and turned down at")
-    _outlook_block(card)
     _before_you_decide(card, setup)
     st.caption("A plan from fixed rules on this share's own prices.")
-
-
-def _outlook_block(card: dict) -> None:
-    """The next 2 market days, from the last 10 days of prices, volume and headlines and the past year's 2-day moves: a range, not a call."""
-    o = research.two_day_outlook(market_data.load_prices(card["symbol"]), card.get("headlines"))
-    if not o:
-        return
-    st.markdown(f"**:material/query_stats: Next {o['ahead']} market days** :gray[· from the last {o['days']} days and a year of this share's own moves]")
-    lo, hi = o["range50"]
-    lo8, hi8 = o["range80"]
-    mood = "more often up" if o["up_share"] >= 0.55 else "more often down" if o["up_share"] <= 0.45 else "about as often up as down"
-    with st.container(horizontal=True, gap="small"):
-        st.metric("Likely range", f"{_money(lo)} – {_money(hi)}", f"8 in 10 times: {_money(lo8)} – {_money(hi8)}", delta_color="off", border=True,
-                  help=f"Half of this share's {o['ahead']}-day moves in the past year ended inside the first range, 8 in 10 inside the wider one; "
-                       f"both are sized to how jumpy the last {o['days']} days were ({o['jumpier']:.1f}x its usual). From {_money(o['price'])} on {o['as_of']}.")
-        st.metric(f"Past {o['ahead']}-day moves", f"{o['up_share']:.0%} ended higher", mood, delta_color="off", border=True,
-                  help=f"Out of {o['samples']} stretches of {o['ahead']} market days in the past year.")
-        st.metric(f"Last {o['days']} days", f"{o['change_10d']:+.1%}", f"{o['up_days']} of {o['days']} days closed higher", delta_color="off", border=True)
-        if o["buy_share"] is not None:
-            st.metric("Volume, last 10 days", f"{o['buy_share']:.0%} on up days",
-                      "buyers stronger" if o["buy_share"] >= 0.58 else "sellers stronger" if o["buy_share"] <= 0.42 else "evenly matched",
-                      delta_color="off", border=True)
-        n = o["news"]
-        st.metric("News, last 10 days", f"{n['good']} good · {n['bad']} bad", f"{n['neutral']} neutral", delta_color="off", border=True)
-    st.caption("An estimate from past numbers, not a prediction anyone can promise: prices can move outside these ranges, most often on news.")
 
 
 def _before_you_decide(card: dict, setup: dict) -> None:
@@ -620,38 +578,6 @@ def _at_a_glance(card: dict) -> None:
     st.markdown(" ".join(tags))
 
 
-def volume_flow(symbol: str, days: int = 21) -> dict | None:
-    """Shares traded each day over the last month, split by how the day ended: a day that closed higher than it opened counts as a
-    buying day, lower as a selling day. (Every trade has a buyer and a seller, so exchanges do not publish 'buy' and 'sell' volume;
-    which side pushed the price is the usual way to read it.) None without enough data."""
-    d = market_data.load_prices(symbol).tail(days)
-    if len(d) < 5 or "volume" not in d or not d["volume"].sum():
-        return None
-    up = d["close"] >= d["open"]
-    buy, sell = float(d.loc[up, "volume"].sum()), float(d.loc[~up, "volume"].sum())
-    share = buy / (buy + sell)
-    verdict = "buyers stronger" if share >= 0.58 else "sellers stronger" if share <= 0.42 else "evenly matched"
-    recent, before = d["volume"].tail(5).mean(), d["volume"].head(len(d) - 5).mean()
-    return {"days": d, "up": up, "buy": buy, "sell": sell, "share": share, "verdict": verdict,
-            "busier": (recent / before - 1) if before else None}
-
-
-def _volume_block(card: dict, flow: dict, key: int | str) -> None:
-    d, up = flow["days"], flow["up"]
-    st.progress(flow["share"], text=f"**{flow['share']:.0%}** of the shares traded changed hands on buying days, "
-                                    f"**{1 - flow['share']:.0%}** on selling days: {flow['verdict']}")
-    fig = go.Figure(go.Bar(x=d.index, y=d["volume"], marker_color=["#16A34A" if u else "#DC2626" for u in up],
-                           hovertemplate="%{x|%d %b}: %{y:,.0f} shares<extra></extra>"))
-    fig.update_layout(height=200, margin=dict(t=6, b=6, l=6, r=6), showlegend=False, dragmode=False, bargap=0.25,
-                      yaxis=dict(side="right", tickfont=dict(size=10)), xaxis=dict(tickfont=dict(size=10)))
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
-    st.plotly_chart(fig, width="stretch", key=f"volume_{key}", config={"displayModeBar": False},
-                    alt=f"Shares traded each day over the last month for {card['name']}: green on days it closed higher, red on days it closed lower")
-    busier = flow["busier"]
-    st.caption(":green[■] closed higher that day (buyers pushed) · :red[■] closed lower (sellers pushed)"
-               + (f" · the last 5 days were {abs(busier):.0%} {'busier' if busier > 0 else 'quieter'} than before" if busier is not None else ""))
-
-
 CHECK_ABOUT = {"graham": "Benjamin Graham: buy cheap, safe businesses with a margin of safety. Strict: few large Indian shares pass all of it.",
                "lynch": "Peter Lynch: growth at a fair price, from companies not yet crowded by big investors.",
                "buffett": "Warren Buffett: a wonderful business (high returns, little debt, cash-rich) at a sensible price."}
@@ -740,17 +666,17 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         mid = (setup.get("horizons") or {}).get("medium")
         verdict = VERDICT[mid["decision"]][2] if mid else "too new to judge"
         bars.append((f"Should you buy, and how many? · {verdict}", ":material/shopping_cart:", lambda: _invest_block(card, key)))
-    elif card.get("buy"):                                         # no decision panel (too little price history): the checklist still helps
+    elif card.get("buy") and card.get("kind") != "index":       # no decision panel (too little price history): the checklist still helps
         bars.append(("Before you decide", ":material/checklist:", lambda: _before_you_decide(card, {})))
     if card["gauges"]:
         qs = (card.get("quality") or {}).get("score")
         bars.append(("Is it a good business?" + (f" · {'Strong' if qs >= 65 else 'Average' if qs >= 45 else 'Weak'}, {qs:.0f}/100" if qs is not None else ""),
                      ":material/domain:", lambda: _health_block(card, key)))
-    if (ck := card.get("checklists")):
+    if (ck := card.get("checklists")) and sum(r["out_of"] for r in ck.values()) >= 6:      # too few numbers (a new listing): leave it out
         from stock_research import checklists
         summary = " · ".join(f"{checklists.NAMES[k]} {r['passed']}/{r['out_of']}" for k, r in ck.items())
         bars.append((f"What would famous investors say? · {summary}", ":material/school:", lambda: _checklist_block(card)))
-    if (val := card.get("value")) is not None:
+    if (val := card.get("value")) is not None and (val.get("ok") or card.get("kind") != "reit"):   # trusts are judged on payouts, not this
         from stock_research import valuation
         pb = val.get("method") == "pb"
         word = ("not worked out" if not val.get("ok") else
@@ -765,8 +691,6 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
     docs = card.get("official") or []
     bars.append((f"News and filings · {_news_mood(card)[0]}" + (f" · {len(docs)} official filing{'s' if len(docs) != 1 else ''}" if docs else ""),
                  ":material/newspaper:", lambda: _news_and_filings(card, key)))
-    if (flow := volume_flow(card["symbol"])) is not None:
-        bars.append((f"Buying vs selling, last month · {flow['verdict']}", ":material/swap_vert:", lambda: _volume_block(card, flow, key)))
     return [(f"{NUMS[i]} {label}", icon, draw) for i, (label, icon, draw) in enumerate(bars)]
 
 
@@ -786,13 +710,9 @@ def render_card(card: dict, key: int | str = 0) -> None:
     if failed:
         st.warning("Some data could not be fetched, so parts of this card may be missing or old: " + "; ".join(f"{s['step']} ({s['detail']})" for s in failed))
     _at_a_glance(card)
-    bars = _card_bars(card, key)
-    slots = [st.skeleton(height=50) for _ in bars]               # the bars' places, shown at once; each fills in when it is ready
-    for n, (slot, (label, icon, draw)) in enumerate(zip(slots, bars)):
-        with slot.container():
-            with st.expander(label, icon=icon, key=f"bar_{key}_{n}"):
-                draw()
-    st.caption("How this was gathered: " + ", ".join(f"{s['step']} {'✓' if s['ok'] else '✗'} ({dur(s['seconds'])})" for s in card["steps"]) + " · all fetched in parallel.")
+    for n, (label, icon, draw) in enumerate(_card_bars(card, key)):   # drawn at their own height (a fixed-height placeholder clipped them)
+        with st.expander(label, icon=icon, key=f"bar_{key}_{n}"):
+            draw()
     st.caption(DECISION_NOTE)
 
 
@@ -845,7 +765,12 @@ def _lookup(text: str, found: dict | None = None, question: str = "") -> dict:
         t["auto_picked"] = True
     elif not online and matches:
         digits = " Yahoo Finance cannot look up BSE scrip codes, so type the name instead." if text.strip().isdigit() else ""
-        t["notice"] = f"Nothing listed on NSE or BSE and no mutual fund matched “{text}”.{digits} If it is a bond, an FD or something else, pick that below."
+        try:
+            close = market_data.suggest(text)
+        except Exception:
+            close = []
+        hint = f" Did you mean {' or '.join(close)}? Type it again." if close else ""
+        t["notice"] = f"Nothing listed on NSE or BSE and no mutual fund matched “{text}”.{hint}{digits} If it is a bond, an FD or something else, pick that below."
     return t
 
 
@@ -1066,8 +991,6 @@ VIEWS = {"scheme": _scheme_view, "listed": _listed_view, "fund": _fund_view, "bo
 def _answer(t: dict, model: str) -> None:
     """Everything below one message. A question turn shows its answer; an investment turn shows the matches (until one is picked), that
     pick's analysis, and, if the message also asked a question, the answer about it once the analysis is ready."""
-    if t.get("route") and (t["kind"] != "question" or t.get("answer") is None):     # an answered question has it in its steps
-        st.caption(t["route"])
     if t["kind"] == "question":
         _question_answer(t, model)
         return
@@ -2312,8 +2235,6 @@ def _history_sidebar(rows: list[dict]) -> None:
                 st.caption(f"{_when(r['ts'])} · {what}")
                 with st.container(key=f"histres_{r['id']}"):          # the result line; hidden on phones to keep the list short
                     st.caption(result)
-        with st.container(key="hist-foot"):
-            st.caption(f"Saved in the query_log table of research.db and in {storage.LOG_FILE.name}.")
 
 
 @st.dialog("Clear all history?")
@@ -2423,7 +2344,7 @@ SIDEBAR_CSS = """<style>
 .st-key-ask-bar { position: sticky; top: 3.5rem; z-index: 50; background: var(--st-background-color, #0B0D12); padding: .35rem 0; }
 /* Phones: the history list is one compact line pair per query (question, then when and what), no result line or footnote */
 @media (max-width: 640px) {
-  [class*="st-key-histres_"], .st-key-hist-foot { display: none; }
+  [class*="st-key-histres_"] { display: none; }
   [class*="st-key-histitem_"] { padding: .35rem .6rem !important; gap: .1rem !important; }
   [class*="st-key-histitem_"] button p { text-align: left; font-size: .9rem; }
 }

@@ -566,9 +566,21 @@ def _extra(subject: dict) -> list[str]:
     return facts_for(kind, subject.get("amount", 100000.0), subject.get("slab", 30.0)) + map_lines()
 
 
+_WESTERN_RUPEES = re.compile(r"₹(\d{1,3}(?:,\d{3}){2,})(\.\d+)?")      # ₹2,617,452 (a lakh or more, grouped in thousands)
+
+
+def _indian(m: re.Match) -> str:
+    """₹2,617,452 -> ₹26,17,452: Indian digit grouping, so the model copies amounts the way they are read in India."""
+    digits = m.group(1).replace(",", "")
+    head, tail = digits[:-3], digits[-3:]
+    head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+    return f"₹{head},{tail}{m.group(2) or ''}"
+
+
 def number_facts(lines: list[str]) -> str:
-    """'[F1] ...' lines: the ids let the model cite each number and let the reader check it."""
-    return "\n".join(f"[F{i}] {line}" for i, line in enumerate(lines, 1))
+    """'[F1] ...' lines: the ids let the model cite each number and let the reader check it. Rupee amounts use Indian grouping
+    (the number check ignores commas, so either grouping still matches)."""
+    return "\n".join(f"[F{i}] {_WESTERN_RUPEES.sub(_indian, line)}" for i, line in enumerate(lines, 1))
 
 
 _NUM = re.compile(r"(?<![\w.])(?:₹\s?)?\d[\d,]*(?:\.\d+)?%?")

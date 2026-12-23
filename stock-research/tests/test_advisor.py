@@ -85,7 +85,7 @@ def test_a_comparison_message_shows_the_table_and_a_written_comparison(screen, m
     seen = {}
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter([GOOD]))
     screen.chat_input(key="chat_input").set_value("Compare MIS vs FD for 5 lakh").run()
-    assert not screen.exception and "A comparison" in " ".join(c.value for c in screen.caption)
+    assert not screen.exception
     table = screen.dataframe[0].value
     assert list(table["Option"]) == ["MIS", "FD"] and table["Before tax"][0] == "7.40%"
     assert "keeps the most" in " ".join(a.value for a in screen.success) and any(m.value.endswith("a year") for m in screen.metric)

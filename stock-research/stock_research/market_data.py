@@ -210,7 +210,7 @@ def classify(info: dict, name: str = "", quote_type: str = "") -> str:
     if qt == "INDEX":
         return "index"
     sector = classify_sector(info) if info else "Unknown"
-    if sector == "REIT":
+    if sector == "REIT" or re.search(r"\breit\b|\binvit\b|investment trust", label):     # Yahoo files Indian REITs/InvITs as plain equity
         return "reit"
     if any(w in label for w in BOND_WORDS):
         return "bond_fund"
@@ -234,6 +234,28 @@ def _has_prices(symbol: str) -> bool:
     import pandas as pd
     pass  # (import merged)
     return not _download(symbol, date.today() - pd.Timedelta(days=10)).empty
+
+
+def suggest(text: str, limit: int = 3) -> list[str]:
+    """Close spellings of a name that found nothing: symbols with stored prices and the names in the Nifty lists the scanner keeps."""
+    import difflib
+    from contextlib import closing as _closing
+    from stock_research import storage
+    with _closing(_connect()) as conn:
+        names = {r[0]: r[0] for r in conn.execute("SELECT DISTINCT symbol FROM prices") if not r[0].startswith("^")}
+    try:
+        with _closing(storage.connect()) as conn:
+            names.update({re.sub(r"\s+(ltd|limited)\.?$", "", n, flags=re.I).lower(): s for s, n in conn.execute("SELECT DISTINCT symbol, name FROM index_members")})
+    except Exception:
+        pass
+    q = text.strip()
+    keys = difflib.get_close_matches(q.upper(), list(names), n=limit * 2, cutoff=0.75)        # symbols: RELLIANCE -> RELIANCE
+    keys += difflib.get_close_matches(q.lower(), list(names), n=limit * 2, cutoff=0.75)       # names: tata motor -> tata motors
+    out = []
+    for k in keys:
+        if names[k] not in out:
+            out.append(names[k])
+    return out[:limit]
 
 
 def search_listed(query: str, search_fn=None, exists=None, limit: int = 8) -> list[dict]:

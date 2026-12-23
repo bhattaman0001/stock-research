@@ -177,20 +177,3 @@ def test_headlines_about_other_companies_are_left_out():
     assert not research.about_company("Biocon Limited BIOCON.BO Seasonal Returns Chart - Yahoo Finance", sym, name)
     assert not research.about_company("Akums Drugs and Pharmaceuticals NSEI:AKUMS Stock Forecast", sym, name)
 
-
-def test_the_two_day_outlook_comes_from_the_shares_own_past_moves():
-    import numpy as np
-    from datetime import date
-    idx = pd.bdate_range("2025-11-01", periods=300)
-    rng = np.random.default_rng(3)
-    close = 100 * np.cumprod(1 + rng.normal(0.001, 0.01, 300))
-    df = pd.DataFrame({"open": close * 0.999, "close": close, "high": close * 1.01, "low": close * 0.99, "volume": 1000.0}, index=idx)
-    heads = [{"tone": "positive", "published": "2026-12-20"}, {"tone": "negative", "published": "2026-12-01"}]
-    o = research.two_day_outlook(df, heads, today=date(2026, 12, 23))
-    moves = (df["close"].shift(-2) / df["close"] - 1).dropna().tail(250)
-    assert o["samples"] == 250 and abs(o["up_share"] - (moves > 0).mean()) < 1e-12
-    lo, hi = o["range50"]
-    assert lo < o["price"] < hi and o["range80"][0] <= lo and o["range80"][1] >= hi       # the 8-in-10 range holds the half range
-    assert o["up_days"] == 10 and abs(o["change_10d"] - (close[-1] / close[-11] - 1)) < 1e-12   # closes above opens every day here
-    assert o["news"] == {"good": 1, "bad": 0, "neutral": 0}                                      # only the last 10 days' headlines
-    assert research.two_day_outlook(df.tail(30)) is None                                       # too little history: no outlook
