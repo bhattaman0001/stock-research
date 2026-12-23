@@ -388,10 +388,10 @@ def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(a
     result = {"issuer": "Navi Finserv", "key": "BOND:NAVI_FINSERV", "docs": [{"url": "https://www.careratings.com/x.pdf", "title": "Navi Finserv - CARE",
               "source": "CARE (rating agency)", "official": True, "pdf": True}], "failed": [], "passages": [], "terms": [], "picked": None, "gsec": 0.0725,
               "facts": {"ratings": {"CARE": {"rating": "A+", "outlook": "Stable", "source": "CARE (rating agency)", "url": "x", "date": "2026-10-09"}},
-                        "worst": None, "warnings": [], "secured": ["secured"]},
+                        "worst": {"rating": "A+", "outlook": "Stable", "source": "CARE (rating agency)", "date": "2026-10-09"}, "warnings": [], "secured": ["secured"]},
               "verdict": {"call": "Buy a small part", "colour": "orange", "reasons": ["Rating: A+ (Stable) from CARE (rating agency)."]}}
     monkeypatch.setattr(bond_research, "research", lambda name, progress=None: progress("search", "“x”: 3 results") or result)
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** Buy a small part.\n\n**Key numbers:**\n\n**Watch out:**"]))
     app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
-    assert not app.exception and "Buy a small part" in md(app) and any(m.label == "CARE" and m.value == "A+" for m in app.metric)
-    assert any("Documents read · 1 (1 official)" in e.label for e in app.expander)
+    assert not app.exception and "Buy a small part" in md(app) and "**A+** stable (CARE, Oct 2026) · secured" in md(app) and not app.metric
+    assert "From 1 document (1 official)" in md(app) and [e.label for e in app.expander][-1].startswith("More")        # details folded away

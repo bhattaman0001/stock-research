@@ -1579,37 +1579,30 @@ def _bond_research_view(t: dict, model: str) -> None:
     r = t.get("result")
     if not r:
         return
-    v, f, tm = r["verdict"], r["facts"], r["picked"]
-    if r.get("blocked"):
-        st.warning("The web search is asking for a bot check right now, so no new documents were searched for; the call uses the "
-                   f"{len(r['docs'])} documents kept from earlier searches. It clears by itself: try again later for fresh documents.",
-                   icon=":material/hourglass_top:")
+    v, f, tm, w = r["verdict"], r["facts"], r["picked"], r["facts"]["worst"]
+    when = lambda d: pd.Timestamp(d).strftime("%b %Y") if d else ""
+    bits = []
+    if w:
+        bits.append(f"**{w['rating']}**" + (f" {w['outlook'].lower()}" if w["outlook"] else "") + f" ({w['source'].replace(' (rating agency)', '')}"
+                    + (f", {when(w['date'])}" if w.get("date") else "") + ")")
+    if tm:
+        mat = tm["maturity"] if not re.match(r"\d{4}-\d{2}-\d{2}$", str(tm["maturity"])) else when(tm["maturity"])
+        bits.append(f"**{tm['ytm']:g}% a year** till {mat}" + (f" ({(tm['ytm'] / 100 - r['gsec']) * 100:+.1f} vs govt bond)" if r.get("gsec") else ""))
+    if f["secured"]:
+        bits.append("secured" if "secured" in f["secured"] else ", ".join(f["secured"]))
+    watch = (f"{f['warnings'][0]['word'].capitalize()} in {f['warnings'][0]['source']}" if f["warnings"] else v["reasons"][-1])
     with st.container(border=True):
         st.markdown(f"### :{v['colour']}[{v['call']}]")
-        st.markdown("\n".join(f"- {x}" for x in v["reasons"]))
-        if tm:
-            st.caption(f"Terms used: {tm['name']} · {tm['coupon']:g}% · matures {tm['maturity']} · yield {tm['ytm']:g}%" + (f" · price ₹{tm['price']:,.2f}" if tm.get('price') else '')
-                       + (f" · :orange[{tm['check']}]" if tm.get("check") else ""))
-            if fixed_income.typed_terms(t["text"]) and fixed_income.bond_match(r["terms"], t["text"]) is None:
-                st.warning("No bond with the maturity or coupon you typed was found; these are the borrower's closest listed bond's terms.",
-                           icon=":material/search_off:")
-        else:
-            st.caption("The bond's own terms (coupon, price, maturity) were not found on the bond platform or NSE.")
-    if f["ratings"]:
-        with st.container(horizontal=True):
-            for a, x in f["ratings"].items():
-                st.metric(a, x["rating"], x["outlook"] or None, delta_color="off", border=True, help=f"From {x['source']}" + (f", dated {x['date']}" if x["date"] else ""))
-    kept = len(r["docs"]) - r.get("new_docs", len(r["docs"]))
-    with st.expander(f"Documents read · {len(r['docs'])} ({sum(d['official'] for d in r['docs'])} official" + (f", {kept} kept from earlier searches" if kept else "")
-                     + ")", icon=":material/folder_open:"):
+        if bits:
+            st.markdown(" · ".join(bits))
+        st.markdown(f":orange[:material/warning:] {watch}")
+        st.caption(f"From {len(r['docs'])} document{'' if len(r['docs']) == 1 else 's'} ({sum(d['official'] for d in r['docs'])} official)"
+                   + (" · search paused by a bot check, so saved documents were used" if r.get("blocked") else "")
+                   + (f" · :orange[{tm['check']}]" if tm and tm.get("check") else ""))
+    with st.expander("More: the documents and a written explanation", icon=":material/expand_more:"):
         for d in r["docs"]:
-            st.markdown(f"{':green-badge[Official]' if d['official'] else ':gray-badge[Unofficial]'} [{d['title'][:90] or d['url']}]({d['url']}) · {d['source']}"
-                        + (" · PDF" if d["pdf"] else ""))
-        for d in r["failed"]:
-            st.caption(f":red[✗] Could not read {d['source']}: {d['error']}")
-    st.caption("The call is made by fixed rules on the ratings, warning events and yield read from these documents; the write-up below "
-               "uses only these facts and the passages found. " + DECISION_NOTE)
-    _question_answer(t, model, bond_research.subject(r, t["text"]))
+            st.markdown(f"{':green-badge[Official]' if d['official'] else ':gray-badge[Unofficial]'} [{d['title'][:90] or d['url']}]({d['url']}) · {d['source']}")
+        _question_answer(t, model, bond_research.subject(r, t["text"]))
 
 
 def _log(kind: str, query: str, response: str, **meta) -> None:
