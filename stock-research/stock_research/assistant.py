@@ -824,6 +824,7 @@ def _classify_with_model(text: str, model: str | None = None) -> dict:
 
 
 COMPARE_RE = re.compile(r"\b(vs\.?|versus|compare|comparison)\b|\bbetter\b.*\bor\b|\bor\b.*\bbetter\b", re.I)
+BOND_WORDS_RE = re.compile(r"\b(bonds?|ncds?|debentures?|g-?secs?|gilts?|debt funds?|government securities)\b", re.I)
 PLAN_RE = re.compile(r"\b(plan|planning|allocate|allocation|split|diversify)\b|\bwhere (should|can|do) i (put|invest|park)\b|"
                      r"\bhow (should|do|can) i invest\b|\binvest(ing)? (my |about |around )?(₹|rs\.?|inr|\d)", re.I)
 
@@ -854,6 +855,9 @@ def detect_intent(text: str, has_subject: bool = False, classify=None) -> dict:
         names = advisor.split_names(t)
         if len(names) >= 2:
             return {"intent": "compare", "name": "", "names": names, "how": "rules"}
+    if PLAN_RE.search(t) and BOND_WORDS_RE.search(t):          # 'invest 20,000 in bonds': compare the bond options, not a general split
+        from stock_research import advisor
+        return {"intent": "compare", "name": "", "names": list(advisor.BOND_CHOICES), "how": "rules"}
     if PLAN_RE.search(t):
         return {"intent": "plan", "name": "", "how": "rules"}
     words = re.findall(r"[\w&'.%-]+", t.lower())

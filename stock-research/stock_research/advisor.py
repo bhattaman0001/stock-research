@@ -96,8 +96,56 @@ def _pct(v: float | None) -> str:
     return "no fixed return" if v is None else f"{v:.2%}"
 
 
+# ---------------------------------------------------------------- "invest X in bonds": the bond options themselves
+# A money question about a type of investment ('I want to put 20,000 in bonds') is answered by comparing the main options of that type
+# for that amount, after tax, instead of the general three-plan split. Each option is built from live or ranked data, not guessed.
+
+BOND_CHOICES = ["Government bond (G-Sec)", "RBI Floating Rate Savings Bond", "Best short duration debt fund", "Best corporate bond fund"]
+FRSB_SPREAD = 0.35            # RBI Floating Rate Savings Bonds pay the NSC rate + 0.35 points, reset every 6 months
+
+
+def _bond_choice(name: str, amount: float, slab: float) -> dict | None:
+    tax = slab / 100 * (1 + assistant.TAX["cess"])
+    row = {"name": name, "matched": name, "category": "bond", "before_tax": None, "after_tax": None, "lines": []}
+    if name == BOND_CHOICES[0]:
+        try:
+            y, as_of = fixed_income.gsec_yield()
+        except Exception:
+            y, as_of = None, None
+        row.update(kind="gsec", before_tax=y, after_tax=y * (1 - tax) if y else None, lines=[
+            f"Government of India 10-year bond yield: {y:.2%} (as of {as_of})." if y else "The government bond yield could not be fetched just now.",
+            "Bought through RBI Retail Direct or a broker; no default risk. Interest is taxed at your slab every year. You can sell before maturity, "
+            "but the price moves with interest rates (rates up, price down)."])
+    elif name == BOND_CHOICES[1]:
+        r = (fixed_income.SCHEMES["nsc"].rate + FRSB_SPREAD) / 100
+        # not traded: it behaves like a government savings scheme (locked, no price swings), not a market bond
+        row.update(kind="scheme", before_tax=r, after_tax=r * (1 - tax), lines=[
+            f"RBI Floating Rate Savings Bond: {r:.2%} a year now (NSC rate + {FRSB_SPREAD} points, reset every 6 months), paid every 6 months.",
+            "Issued by the Government of India: no default risk. Locked for 7 years (earlier exit only for senior citizens). Minimum ₹1,000; "
+            "interest taxed at your slab. Bought from banks such as SBI, HDFC, ICICI or Axis."])
+    else:
+        from stock_research import fund_rank
+        cat = "Short Duration Debt" if "short" in name.lower() else "Corporate Bond"
+        try:
+            f = fund_rank.top(cat, 1)[0]
+        except Exception:
+            row.update(kind="fund_debt", lines=[f"{name}: the fund ranking could not be worked out just now."])
+            return row
+        past = f.get("cagr3")
+        row.update(kind="fund_debt", matched=f"{f['name']} (#1 {cat})", past=past, lines=[
+            f"{f['name']}: #1 of the {cat} funds ranked (score {f['score']:.0f}/100); {past:.1%} a year over the last 3 years after its fees"
+            + (f", worst fall in 5 years {f['max_drawdown']:.1%}" if f.get("max_drawdown") is not None else "") + ".",
+            "A debt fund holds many bonds; any day you can take money out (a small exit charge in the first months for some). Gains are "
+            "taxed at your slab, whatever the holding period. Past returns are not a promise."])
+    return row
+
+
 def option_facts(name: str, amount: float, slab: float, find=None, analyse_listed=None) -> dict:
     """Find and analyse one option the same way a single lookup would, and summarise it for the side-by-side table."""
+    if name in BOND_CHOICES:
+        row = _bond_choice(name, amount, slab)
+        row["type_line"] = assistant.facts_for(row["kind"], amount, slab)[:1]
+        return row
     found = (find or products.find)(name)
     typed = products.hint(name)[:1]                    # "FD", "NCD", "bond": the words say what it is; a fund that has "FD" in its name is not meant
     best = next((m for m in found["matches"] if m["category"] == "scheme"), None)

@@ -211,3 +211,19 @@ def test_questions_naming_no_investment_skip_the_model_router():
     assert a.detect_intent("What is P/E?", classify=boom)["intent"] == "question"
     for q in ("Is ITC a good buy?", "is itc share good?", "What does Infosys do?"):
         assert not a.clearly_general(q)
+
+
+def test_money_questions_about_bonds_compare_the_bond_options(monkeypatch):
+    from stock_research import advisor, assistant, fixed_income, fund_rank
+    for q in ("I am planning to invest 20000 in bonds what is the plan?", "Where should I put 5 lakh in government bonds?"):
+        r = assistant.detect_intent(q)
+        assert r["intent"] == "compare" and r["names"] == advisor.BOND_CHOICES
+    assert assistant.detect_intent("Where should I put 10 lakh for 7 years?")["intent"] == "plan"
+    monkeypatch.setattr(fixed_income, "gsec_yield", lambda: (0.07, "2026-12-23"))
+    monkeypatch.setattr(fund_rank, "top", lambda cat, n=1: [{"name": f"Best {cat} Fund", "score": 90, "cagr3": 0.075, "max_drawdown": -0.01}])
+    rows = {r["name"]: r for r in advisor.compare(list(advisor.BOND_CHOICES), 20000, 30)["rows"]}
+    assert rows["Government bond (G-Sec)"]["before_tax"] == 0.07
+    frsb = rows["RBI Floating Rate Savings Bond"]
+    assert frsb["before_tax"] == pytest.approx((fixed_income.SCHEMES["nsc"].rate + 0.35) / 100) and frsb["after_tax"] < frsb["before_tax"]
+    assert rows["Best short duration debt fund"]["matched"] == "Best Short Duration Debt Fund (#1 Short Duration Debt)"
+    assert rows["Best corporate bond fund"]["past"] == 0.075

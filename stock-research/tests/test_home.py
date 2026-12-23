@@ -59,7 +59,7 @@ def test_a_typed_name_gives_the_full_card_with_two_paths_and_hover_text(app, mon
     bars = [e.label for e in app.expander]
     assert bars[0].startswith("① Price today · ₹") and not any("intraday" in b.lower() for b in bars) and not any("The last year on a chart" in b for b in bars)
     text = md(app)
-    for part in ("Is it a good business?", "Is the price fair?", "Headline 0", "Headline 4", "on the owners' money", "Yes", "Before you decide"):
+    for part in ("Is it a good business?", "Is the price fair?", "Headline 0", "Headline 4", "on the owners' money", "Yes", "Good to know"):
         assert part in text
     assert len(app.progress) >= 1 and "1-year low **₹80.00** · high **₹130.00**" in text_      # health score bar; the year as one plain line
     helped = [m for m in app.markdown if m.help]
@@ -350,15 +350,16 @@ def test_direction_and_strength_map_onto_one_five_step_scale(light, strength, le
     assert home.signal_level(light, strength) == level
 
 
-def test_the_buyer_checklist_is_one_line_per_question_with_a_count(app, monkeypatch):
+def test_good_to_know_shows_the_one_concern_that_needs_care(app, monkeypatch):
     strong = card() | {"buy": [{"q": "Is it a good business?", "light": "pro", "answer": "Health score 85. It grew fast.", "help": "", "strength": 2},
                                 {"q": "Is the price fair?", "light": "con", "answer": "Near its high.", "help": "", "strength": 1}]}
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: strong | {"symbol": sym, "name": name})
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
     app.chat_input(key="chat_input").set_value("abc").run()
     text = md(app)
-    assert not app.exception and "1 of 2 checks look good" in text
-    assert ":orange[!] **Is the price fair?** Near its high." in text   # only what needs care
+    assert not app.exception and "**Good to know**" in text
+    good = next(m.value for m in app.markdown if m.value.startswith("**Good to know**"))
+    assert "Near its high." in good and "It grew fast." not in good       # only what needs care
 
 
 def test_messy_headlines_become_short_clean_links():

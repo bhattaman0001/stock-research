@@ -415,72 +415,68 @@ def next_step(h: dict, setup: dict) -> tuple[str, str, str]:
 
 
 def _horizons(card: dict, setup: dict, key: int | str) -> None:
-    """The decision as one card for the time frame you pick: the next step, the price that would change it, your plan in rupees,
-    two good and two bad reasons, and a compact chart beside it (below it on a phone)."""
+    """The decision for the time frame you pick, kept to what the decision needs: the call and what would change it, how many to
+    buy, the sell price and the target in rupees, the two strongest reasons, and a compact chart beside it. The rest (track record,
+    usual holding time, the main concerns) sits in one short 'good to know' block underneath."""
     pick = st.segmented_control("How long would you hold?", list(HORIZON_PICK), default="medium", format_func=HORIZON_PICK.get,
                                 key=f"hz_{key}", label_visibility="collapsed") or "medium"
     h = setup["horizons"][pick]
+    unit = "share" if card.get("kind") in ("stock", "bank") else "unit"
     left, right = st.columns([1.05, 1], gap="medium")
     with left, _sig_box(h["level"]):
         what, trigger, colour = next_step(h, setup)
-        st.markdown(f"### :{colour}[{what}]")
-        st.caption(trigger)
+        buying = bool(h["qty"])
+        st.markdown(f"### :{colour}[{'Buy now' if buying else what}]")
+        if not buying:
+            st.caption(trigger)                                   # what would turn it into a buy
         shares = h["qty"] or h["planned_qty"]
         if shares:
             gain = max(0.0, (h["target"] - h["entry"]) * shares)
             loss = h["worst_loss"] or 0.0
-            unit = "share" if card.get("kind") in ("stock", "bank") else "unit"
-            st.markdown(f"**{'Buy' if h['qty'] else 'If you buy'}: {shares} {unit}{'s' if shares > 1 else ''} ({_amt(shares * h['entry'])} of your {_amt(setup['capital'])})**  \n"
-                        f":red[If it falls to {_money(h['stop'])}, sell: you would lose about {_amt(loss)}]  \n"
-                        f":green[If it rises to {_money(h['target'])}, you would gain about {_amt(gain)}]")
-            if loss > 0:
-                st.progress(min(1.0, gain / (gain + loss)), text=f"You could gain {gain / loss:.1f} times what you could lose")
+            ratio = f" · {gain / loss:.1f}× more to gain than to lose" if loss > 0 and gain > 0 else ""
+            at = f" · {trigger.lower()}" if buying else " (if you buy)"
+            st.markdown(f"**{shares} {unit}{'s' if shares > 1 else ''} · {_amt(shares * h['entry'])}**{at}  \n"
+                        f":red[Sell at {_money(h['stop'])} (−{_amt(loss)})]  \n"
+                        f":green[Aim for {_money(h['target'])} (+{_amt(gain)})]")
             full = int(setup["capital"] // h["entry"]) if h["entry"] else 0
             if full > shares:
                 pct = portfolio.TOLERANCE[setup["tolerance"]]["risk_per_trade_pct"]
-                full_loss = portfolio.round_trip_loss(full, h["entry"], h["stop"])
-                st.caption(f":material/help: **Why only {shares}, not {full}?** You chose **{RISK_LABEL.get(setup['tolerance'])}** risk: if it goes wrong, "
-                           f"lose at most {_amt(setup['capital'] * pct / 100)} ({pct:g}% of {_amt(setup['capital'])}). All {_amt(setup['capital'])} "
-                           f"would buy {full} {unit}s and lose about {_amt(full_loss)} if it fell to {_money(h['stop'])}. To buy more, press "
-                           "**Change** above and pick a higher risk level.")
+                st.caption(f"Your {_amt(setup['capital'])} buys {full}; {RISK_LABEL.get(setup['tolerance'])} risk keeps the possible loss under "
+                           f"{_amt(setup['capital'] * pct / 100)}{ratio}.")
+            elif ratio:
+                st.caption(ratio.lstrip(" ·").capitalize() + ".")
         if setup["held"]:
-            st.caption(f":material/account_balance_wallet: Your {setup['held']} shares: **{h['hold_decision']}**"
+            st.caption(f":material/account_balance_wallet: Your {setup['held']}: **{h['hold_decision']}**"
                        + (f", sell {h['sell_qty']}" if h["sell_qty"] else ""))
         good, bad = plain_reasons(h["why"])
-        st.markdown("  \n".join([f":green[▲] {g}" for g in good[:2]] + [f":red[▼] {b}" for b in bad[:2]]) or "No strong sign either way.")
-        if (bt := ((card.get("backtest") or {}).get("horizons") or {}).get(pick)) and bt["calls"]["buy"]["n"]:
-            b, a = bt["calls"]["buy"], bt["all"]
-            colour = "green" if bt["edge"] and bt["edge"] >= 0.05 else "orange" if bt["edge"] and bt["edge"] > 0 else "red"
-            st.caption(f":material/fact_check: **Track record on this share:** after a buy call it was higher :{colour}[**{b['up_share']:.0%}**] of the time "
-                       f"({b['n']} calls, average {b['avg_ret']:+.1%}), against {a['up_share']:.0%} on any day.",
-                       help="The same price rules replayed on every 5th trading day of the last 5 years, each time seeing only the prices up to that day. "
-                            "The business-health part of the score cannot be replayed, so it is left out of this check.")
+        reasons = [f":green[▲] {g}" for g in good[:1]] + [f":red[▼] {b}" for b in bad[:1]]
+        if reasons:
+            st.markdown("  \n".join(reasons))
     with right:
         st.plotly_chart(compact_chart(card["symbol"], setup, h), width="stretch", key=f"setup_chart_{key}", config={"displayModeBar": False},
-                        alt=f"{card['name']}: the last 3 months, with the exit price, the target, and the prices it bounced from and turned down at")
-    _before_you_decide(card, setup)
-    st.caption("A plan from fixed rules on this share's own prices.")
+                        alt=f"{card['name']}: the last 3 months, with the sell price, the target, and the prices it bounced from and turned down at")
+    _before_you_decide(card, setup, pick)
 
 
-def _before_you_decide(card: dict, setup: dict) -> None:
-    """The checklist items that matter for the decision, one line each: what needs care before buying, how long holds usually took,
-    and, if you own it, any reason to sell."""
+def _before_you_decide(card: dict, setup: dict, pick: str | None = None) -> None:
+    """'Good to know', three short lines at most: how this rule did on this share before, how long holds usually took, and the one
+    concern that matters most (or, if you own it, the strongest reason to sell)."""
     lines = []
-    if card.get("buy"):
-        ok = sum(x["light"] == "pro" for x in card["buy"])
-        lines += [f":orange[!] **{q['q']}** {_first_sentence(q['answer'])}" for q in card["buy"] if q["light"] == "con"]
-        head = f"**:material/checklist: Before you decide** :gray[· {ok} of {len(card['buy'])} checks look good]"
-    else:
-        head = "**:material/checklist: Before you decide**"
+    bt = ((card.get("backtest") or {}).get("horizons") or {}).get(pick) if pick else None
+    if bt and bt["calls"]["buy"]["n"]:
+        b, a = bt["calls"]["buy"], bt["all"]
+        lines.append(f":material/fact_check: Past buy calls on this share were followed by a rise **{b['up_share']:.0%}** of the time "
+                     f"(any day: {a['up_share']:.0%})")
     if (stats := card.get("stats")) and (holding := card.get("holding")):
         best = max(stats, key=lambda s_: s_["positive"])
-        lines.append(f":material/hourglass_top: Plan to hold for **{holding['range']}**: in the past, holding {best['horizon']} made money "
-                     f"**{best['positive']:.0%}** of the time.")
-    if setup.get("held") and card.get("sell"):
-        lines += [f":red[!] **{q['q']}** {_first_sentence(q['answer'])}" for q in card["sell"] if q["light"] == "pro"]
+        lines.append(f":material/hourglass_top: Holds of {best['horizon']} made money **{best['positive']:.0%}** of the time; plan for {holding['range']}")
+    worry = next((q for q in card.get("sell") or [] if q["light"] == "pro"), None) if setup.get("held") else \
+        next((q for q in card.get("buy") or [] if q["light"] == "con"), None)
+    if worry:
+        lines.append(f":orange[:material/warning:] {_first_sentence(worry['answer'])}")
     if lines:
-        st.markdown(head)
-        st.markdown("  \n".join(lines))
+        with st.container(border=True):
+            st.markdown("**Good to know**  \n" + "  \n".join(lines))
 
 
 def compact_chart(symbol: str, setup: dict, h: dict, bars: int = 60) -> go.Figure:

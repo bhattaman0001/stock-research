@@ -66,7 +66,7 @@ def test_the_screen_shows_the_decision_panel_and_quantities_follow_your_capital(
     text = " ".join(m.value for m in at.markdown)
     assert not at.exception and any("Should you buy, and how many?" in e.label for e in at.expander) and "When not to sell" not in text
     assert any("Planned for" in c.value for c in at.caption) and at.segmented_control(key="hz_0").value == "medium"
-    plan = lambda: [m.value for m in at.markdown if m.value.startswith(("**Buy:", "**If you buy:"))]
+    plan = lambda: [m.value for m in at.markdown if "Sell at ₹" in m.value]
     first = plan()
     assert at.number_input(key="budget_inv_0").value == 50000                                 # ₹50,000 by default
     at.number_input(key="budget_inv_0").set_value(2000000)
