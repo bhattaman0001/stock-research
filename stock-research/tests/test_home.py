@@ -379,7 +379,7 @@ def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monk
     assert any(b.startswith(("④ What would famous investors say?", "③ What would famous investors say?")) for b in bars)
     assert any("Is the price fair?" in b for b in bars)
     text = md(at)
-    assert ("Return on equity the price assumes" in " ".join(m.label for m in at.metric)) == (value.get("method") == "pb")
+    assert ("return on equity" in " ".join(str(m.value) for m in at.metric)) == (value.get("method") == "pb")
     assert "Benjamin Graham" in text and ("embedded value" in " ".join(i.value for i in at.info)) == (not value["ok"])
 
 

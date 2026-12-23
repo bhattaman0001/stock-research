@@ -351,7 +351,10 @@ def next_step(h: dict, setup: dict) -> tuple[str, str, str]:
     up = f"Buy if it closes above {_money(r1['level'])}, a price it turned down from before" if r1 else ""
     dip = f"or if it dips to about {_money(z['buy_high'])}, near a price it bounced up from" if z.get("buy_high") else ""
     if h["level"] >= 1 and h["qty"]:
-        best = f"Best below {_money(z['buy_high'])}" if z.get("buy_high") and h["entry"] > z["buy_high"] else f"At about {_money(h['entry'])} a share"
+        best = f"At about {_money(h['entry'])} a share"
+        if z.get("buy_high") and h["entry"] > z["buy_high"]:      # a cheaper price it bounced up from before: say what it is and how far
+            best += (f" now; a cheaper entry would be {_money(z['buy_high'])} or less ({1 - z['buy_high'] / h['entry']:.0%} lower), "
+                     "where it bounced up before")
         return f"Buy {h['qty']} share{'s' if h['qty'] > 1 else ''} now", best, "green"
     if h["level"] >= 1:
         why0 = next((w for w in h.get("warnings", []) if w.startswith(("1 share costs", "If the price falls", "With "))), "")
@@ -549,26 +552,24 @@ def _value_block(card: dict) -> None:
     c, x, price = val["cases"], val["inputs"], val["price"]
     pb = val.get("method") == "pb"
     with st.container(horizontal=True):
-        st.metric("Fair value (base case)", _money(c["base"]), f"{val['margin']:+.0%} from the price", delta_color="normal", border=True,
-                  help=("A lender is worth more than its book value only if its return on equity beats the 13% a year an investor wants: "
-                        "fair price to book = (ROE - growth) / (13% - growth)." if pb else
-                        "What the cash it makes is worth per share today, at a 12% yearly return for you."))
-        st.metric("Range", f"{_money(c['bear'])} – {_money(c['bull'])}", "bear to bull case", delta_color="off", border=True)
+        st.metric("Worth about", _money(c["base"]), f"price is {_money(price)}", delta_color="off", border=True,
+                  help=("Worked out from its book value and the return it earns on it, for a 13% yearly return to you." if pb else
+                        "What the cash it makes is worth per share today, if you want a 12% yearly return."))
+        st.metric("Could be worth", f"{_money(c['bear'])} to {_money(c['bull'])}", "if things go worse or better", delta_color="off", border=True)
         if pb:
-            st.metric("Return on equity the price assumes", f"{val['implied_roe']:.1%}", f"it earns {x['roe']:.1%}", delta_color="off", border=True,
-                      help=f"Today's price is {x['pb']:.2f} times book value; that is fair only if it keeps earning this much on its equity for years.")
+            st.metric("For today's price to be right", f"{val['implied_roe']:.1%} return on equity", f"it earns {x['roe']:.1%}", delta_color="off", border=True,
+                      help="The yearly return on its own money it must keep earning for today's price to make sense.")
         elif val["implied_growth"] is not None:
-            seen = f"has shown {x['growth_seen']:.1%}" if x["growth_seen"] is not None else "no clear history"
-            st.metric("Growth the price assumes", f"{val['implied_growth']:.1%} a year", seen, delta_color="off", border=True,
-                      help="Reverse DCF: the steady yearly growth for 10 years (then 5%) that makes today's price fair.")
-    if pb:
-        st.caption(f"A bank, NBFC or other lender: valued on book value (₹{x['book']:,.0f} a share) and return on equity ({x['roe']:.1%}), long-run "
-                   f"growth {x['growth']:.1%} a year, 13% cost of equity. A cash-flow value would mislead: its borrowing is its business. "
-                   "Read it as 'what return on equity must it keep earning for this price to make sense'.")
-    else:
-        st.caption(f"Starts from {x['basis']} averaged over 3 years, growth {x['growth']:.1%} a year fading to 5%, 12% discount rate, "
-                   f"cash minus debt added. Only {x['years_of_data']} years of statements: a rough guide, best read as 'what must go right "
-                   "for this price to make sense'.")
+            g = val["implied_growth"]
+            st.metric("For today's price to be right", f"cash must {'fall' if g < 0 else 'grow'} {abs(g):.1%} a year",
+                      f"it has grown {x['growth_seen']:.1%}" if x["growth_seen"] is not None else None, delta_color="off", border=True,
+                      help="Over the next 10 years. If it can do better than this, the price is cheap; if not, it is dear.")
+    if val["margin"] > 1.0:
+        st.warning(f"Worth {c['base'] / price:.1f} times its price looks too good to be true. The usual reason is the data, not a bargain: "
+                   "one unusual year of cash, or money held for customers counted as its own. Check before relying on it.", icon=":material/warning:")
+    st.caption((f"A lender, so valued on its book value (₹{x['book']:,.0f} a share) and the return it earns on it." if pb else
+                f"Worked out from the cash it made over the last 3 years.")
+               + (f" Only {x['years_of_data']} years of data, so a rough guide." if x.get("years_of_data") and x["years_of_data"] < 6 else ""))
 
 
 def _news_and_filings(card: dict, key: int | str) -> None:
@@ -611,13 +612,9 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         from stock_research import valuation
         pb = val.get("method") == "pb"
         word = ("not worked out" if not val.get("ok") else
-                "price looks low against " + ("its return on equity" if pb else "its cash flows") if val["margin"] >= 0.20 else
-                "around fair value" if val["margin"] > -0.15 else
-                (f"price assumes {val['implied_roe']:.0%} return on equity, close to the {val['inputs']['roe']:.0%} it earns" if pb else
-                 f"price assumes {val['implied_growth']:.0%} growth, close to the {val['inputs']['growth_seen']:.0%} it has shown")
-                if valuation.is_fair(val) else
-                ("price asks for more return on equity than it earns" if pb else "price is above its cash-flow value"))
-        bars.append((f"Is the price fair? · {word}" + (f" (base ₹{val['cases']['base']:,.0f})" if val.get("ok") else ""), ":material/balance:",
+                "looks cheap" if val["margin"] >= 0.20 else "about fair" if val["margin"] > -0.15 or valuation.is_fair(val) else "looks expensive")
+        bars.append((f"Is the price fair? · {word}" + (f": worth about ₹{val['cases']['base']:,.0f}, price ₹{val['price']:,.0f}" if val.get("ok") else ""),
+                     ":material/balance:",
                      lambda: _value_block(card)))
     docs = card.get("official") or []
     bars.append((f"News and filings · {_news_mood(card)[0]}" + (f" · {len(docs)} official filing{'s' if len(docs) != 1 else ''}" if docs else ""),
