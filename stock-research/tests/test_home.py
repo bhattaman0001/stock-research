@@ -61,7 +61,7 @@ def test_a_typed_name_gives_the_full_card_with_two_paths_and_hover_text(app, mon
     text = md(app)
     for part in ("Is it a good business?", "Is the price fair?", "Headline 0", "Headline 4", "on the owners' money", "Yes", "Before you decide"):
         assert part in text
-    assert len(app.progress) >= 2                                               # 1-year range, health score
+    assert len(app.progress) >= 1 and "1-year low **₹80.00** · high **₹130.00**" in text_      # health score bar; the year as one plain line
     helped = [m for m in app.markdown if m.help]
     assert any("Profit on owners" in (m.help or "") for m in helped)
     assert "Some data could not be fetched" in " ".join(w.value for w in app.warning)           # the failed news step is shown, not hidden

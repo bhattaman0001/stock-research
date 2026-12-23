@@ -396,6 +396,15 @@ def headlines(symbol: str, limit: int = NEWS_ONE_LINERS, name: str = "") -> list
 
 # ---------------------------------------------------------------- the next 2 market days
 
+def _kind_note(kind: str, name: str) -> str:
+    """The card's one-line 'what is this'. A gold or silver ETF holds the metal, not a basket of companies."""
+    metal = next((m for m in ("gold", "silver") if m in (name or "").lower()), None)
+    if kind == "etf" and metal:
+        return (f"This is a fund that trades on the exchange like a share. One unit holds {metal} (physical {metal} kept in a vault), so its "
+                f"price follows the {metal} price in rupees. It has no profit or debt of its own, so company health numbers are not shown.")
+    return KIND_NOTES.get(kind, "")
+
+
 def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, progress=None) -> dict:
     """Fetch (in parallel), then build the card. Never raises for a failed source: that step is listed in card['steps'] instead."""
     steps = fetch(symbol, name, kind, progress)
@@ -421,7 +430,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         "headlines": heads, "buy": buy_view(facts, snap, kind, quality, flags, metrics, heads),
         "sell": sell_view(facts, snap, kind, quality, flags, metrics, heads, stats),
         "stats": stats, "holding": choose_holding(stats, quality.get("score"), len(flags), snap.get("trend")),
-        "note": KIND_NOTES.get(kind, ""), "steps": steps, "made": date.today().isoformat(),
+        "note": _kind_note(kind, name), "steps": steps, "made": date.today().isoformat(),
     }
     if kind in FUNDAMENTAL_KINDS:                       # fair value from cash flows (valuation.py), before the decision panel uses it
         from stock_research import valuation

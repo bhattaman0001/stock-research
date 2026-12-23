@@ -206,19 +206,37 @@ def _quote(symbol: str) -> dict | None:
         return None
 
 
+def _price_head(price: float, prev: float | None, pct: float | None, badge: str, sub: str, tiles: list[tuple[str, str]], help_: str = "") -> None:
+    """The price section's layout: the price; under it its change (rupees and percent), which price this is and the market's state;
+    then the day's figures as small boxes (they stay side by side on a narrow screen)."""
+    st.markdown(f"## {_money(price)}", help=help_ or None)
+    change = ""
+    if pct is not None:
+        up = pct >= 0
+        rupees = f"₹{abs(price - prev):,.2f} " if prev else ""
+        change = f":{'green' if up else 'red'}[**{'▲' if up else '▼'} {rupees}({abs(pct):.2f}%)**] · "
+    st.markdown(f"{change}{sub} {badge}")
+    cols = st.columns(len(tiles), gap="small")
+    for col, (label, value) in zip(cols, tiles):
+        with col.container(border=True):
+            st.markdown(f":gray[{label}]  \n**{value}**")
+
+
 def _price_block(card: dict) -> None:
     f = card["facts"]
     q = _quote(card["symbol"])
     if q:
         _live_prices(card["symbol"], q["session"] == "live")
     else:
-        st.markdown(f":gray-badge[:material/schedule: Last stored close · {f['as_of']}]")
-        st.markdown(f"## {_money(f['close'])} :{'green' if f['change_pct'] >= 0 else 'red'}[{'▲ up' if f['change_pct'] >= 0 else '▼ down'} {abs(f['change_pct']):.2f}%]",
-                    help="Live prices could not be fetched, so this is the last stored daily close.")
-        st.caption(f"Opened at {_money(f['open'])} · the day before closed at {_money(f['prev_close'])}")
-    if f.get("pos52") is not None:
-        cheap = "near its cheapest of the year" if f["pos52"] < 0.25 else "near its dearest of the year" if f["pos52"] > 0.75 else "in the middle of its year's range"
-        st.progress(min(1.0, max(0.0, f["pos52"])), text=f"Over the last year: {_money(f['low52'])} lowest ← it is {cheap} → {_money(f['high52'])} highest")
+        _price_head(f["close"], f.get("prev_close"), f.get("change_pct"), f":gray-badge[:material/schedule: Last stored close · {f['as_of']}]",
+                    "the last daily close stored on this computer", [("Opened at", _money(f["open"])), ("Previous close", _money(f["prev_close"]))],
+                    help_="Live prices could not be fetched, so this is the last stored daily close.")
+    if f.get("low52") and f.get("high52"):
+        where = ("near its cheapest in a year" if f["pos52"] < 0.25 else "near its dearest in a year" if f["pos52"] > 0.75 else
+                 "in the middle of its 1-year range") if f.get("pos52") is not None else ""
+        below = 1 - (q["price"] if q else f["close"]) / f["high52"]
+        st.markdown(f"1-year low **{_money(f['low52'])}** · high **{_money(f['high52'])}**" + (f": {where}" if where else "")
+                    + (f", {below:.0%} below its high." if below >= 0.05 else "."))
 
 
 def _live_prices(symbol: str, live: bool) -> None:
@@ -228,20 +246,16 @@ def _live_prices(symbol: str, live: bool) -> None:
         q = _quote(symbol)
         if not q:
             return
-        up = (q["change_pct"] or 0) >= 0
-        since = "since yesterday's close" if q["session"] == "live" else "that day"
-        change = (f":{'green' if up else 'red'}[{'▲ up' if up else '▼ down'} {abs(q['change_pct']):.2f}% {since}]"
-                  if q["change_pct"] is not None else "")
+        tiles = [("Opened at", _money(q["open"])), ("Today's range" if q["session"] == "live" else "Day's range", f"{_money(q['low'])}–{q['high']:,.2f}")]
+        if q["prev_close"]:
+            tiles.append(("Previous close", _money(q["prev_close"])))
         if q["session"] == "live":
-            st.markdown(f":green-badge[:material/radio_button_checked: Live · {q['time']} IST] updates every minute")
-            st.markdown(f"## {_money(q['price'])} {change}", help="Yahoo's latest 1-minute price for NSE; it can be up to about a minute behind the exchange.")
-            st.caption(f"Opened at {_money(q['open'])} · today's range {_money(q['low'])} – {_money(q['high'])}"
-                       + (f" · yesterday closed at {_money(q['prev_close'])}" if q["prev_close"] else ""))
+            _price_head(q["price"], q["prev_close"], q["change_pct"], f":green-badge[:material/radio_button_checked: Live · {q['time']} IST]",
+                        "price now, updates every minute", tiles,
+                        help_="Yahoo's latest 1-minute price for NSE; it can be up to about a minute behind the exchange.")
         else:
-            st.markdown(f":gray-badge[:material/schedule: Market closed · last session {q['date']:%a %d %b}]")
-            st.markdown(f"## {_money(q['price'])} {change}")
-            st.caption(f"Closing price that day · opened at {_money(q['open'])} · range {_money(q['low'])} – {_money(q['high'])}"
-                       + (f" · the day before closed at {_money(q['prev_close'])}" if q["prev_close"] else ""))
+            _price_head(q["price"], q["prev_close"], q["change_pct"], f":gray-badge[:material/schedule: Market closed · last session {q['date']:%a %d %b}]",
+                        "closing price", tiles)
     _show()
 
 
@@ -329,9 +343,9 @@ def _first_sentence(text: str, n: int = 160) -> str:
 
 
 RISK_LABEL = {"conservative": "Low", "moderate": "Medium", "aggressive": "High"}
-RISK_HINT = {"conservative": "if the price falls to the stop-loss, you lose at most 5% of this money (fewer shares, safest)",
-             "moderate": "if it falls to the stop-loss, you lose at most 10% of this money (balanced)",
-             "aggressive": "if it falls to the stop-loss, you lose up to 20% of this money (more shares, bigger swings)"}
+RISK_HINT = {"conservative": "if it falls to the sell price, you lose at most 5% of this money (fewer shares, safest)",
+             "moderate": "if it falls to the sell price, you lose at most 10% of this money (balanced)",
+             "aggressive": "if it falls to the sell price, you lose up to 20% of this money (more shares, bigger swings)"}
 
 
 def _sizing_form(card: dict, key: str, label: str, with_held: bool) -> dict:
@@ -346,8 +360,8 @@ def _sizing_form(card: dict, key: str, label: str, with_held: bool) -> dict:
                                       help="How much you are ready to lose. " + " ".join(f"{RISK_LABEL[k]}: {RISK_HINT[k]}." for k in RISK_LABEL))
         held = c[2].number_input("Shares you already hold", min_value=0, step=1, value=int(setup["held"]), key=f"held_{key}") if with_held else 0
         st.caption(f"**{RISK_LABEL.get(risk or setup['tolerance'])} risk:** {RISK_HINT[risk or setup['tolerance']]}.")
-        st.caption(f"{_amt(money)} buys up to {int(money // price):,} shares at {_money(price)}. The risk level decides how many of them, "
-                   "so that a fall to the stop-loss costs only the part of this money you chose.")
+        st.caption(f"{_amt(money)} buys up to {int(money // price):,} at {_money(price)}. The risk level decides how many of them, so that if "
+                   "it falls to the sell price you lose only the part of this money you chose.")
         go_ = st.form_submit_button("Analyse", icon=":material/analytics:", type="primary")
     if go_:
         return portfolio.share_setup(card, money, risk or setup["tolerance"], int(held), quote=_quote(card["symbol"]))
@@ -415,11 +429,20 @@ def _horizons(card: dict, setup: dict, key: int | str) -> None:
         if shares:
             gain = max(0.0, (h["target"] - h["entry"]) * shares)
             loss = h["worst_loss"] or 0.0
-            st.markdown(f"**{'Your plan' if h['qty'] else 'If you buy'}: {shares} share{'s' if shares > 1 else ''} ≈ {_amt(shares * h['entry'])}**  \n"
-                        f":red[Exit at {_money(h['stop'])} · lose ≈ {_amt(loss)}]  \n"
-                        f":green[Target {_money(h['target'])} · gain ≈ {_amt(gain)}]")
+            unit = "share" if card.get("kind") in ("stock", "bank") else "unit"
+            st.markdown(f"**{'Buy' if h['qty'] else 'If you buy'}: {shares} {unit}{'s' if shares > 1 else ''} ({_amt(shares * h['entry'])} of your {_amt(setup['capital'])})**  \n"
+                        f":red[If it falls to {_money(h['stop'])}, sell: you would lose about {_amt(loss)}]  \n"
+                        f":green[If it rises to {_money(h['target'])}, you would gain about {_amt(gain)}]")
             if loss > 0:
-                st.progress(min(1.0, gain / (gain + loss)), text=f"Possible gain is {gain / loss:.1f}× the possible loss")
+                st.progress(min(1.0, gain / (gain + loss)), text=f"You could gain {gain / loss:.1f} times what you could lose")
+            full = int(setup["capital"] // h["entry"]) if h["entry"] else 0
+            if full > shares:
+                pct = portfolio.TOLERANCE[setup["tolerance"]]["risk_per_trade_pct"]
+                full_loss = portfolio.round_trip_loss(full, h["entry"], h["stop"])
+                st.caption(f":material/help: **Why only {shares}, not {full}?** You chose **{RISK_LABEL.get(setup['tolerance'])}** risk: if it goes wrong, "
+                           f"lose at most {_amt(setup['capital'] * pct / 100)} ({pct:g}% of {_amt(setup['capital'])}). All {_amt(setup['capital'])} "
+                           f"would buy {full} {unit}s and lose about {_amt(full_loss)} if it fell to {_money(h['stop'])}. To buy more, press "
+                           "**Change** above and pick a higher risk level.")
         if setup["held"]:
             st.caption(f":material/account_balance_wallet: Your {setup['held']} shares: **{h['hold_decision']}**"
                        + (f", sell {h['sell_qty']}" if h["sell_qty"] else ""))
