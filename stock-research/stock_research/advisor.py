@@ -6,7 +6,7 @@ writes it up (with the self-checking loop in the app).
                                    risk, getting money out, lock-in, and each option's own facts.
   plan(profile)                 -> a rule-based split of the amount across government schemes, deposits and an equity index fund,
                                    chosen from the horizon, goal and risk level; every fixed part is worked out to the rupee. The rules
-                                   are written below in plain sight; they are a starting point to discuss, not advice.
+                                   are written below in plain sight; they are a starting point, to be checked against past results.
 
 Parsing helpers read amounts ("5 lakh", "₹10,00,000", "50k", "1.5 cr"), years ("3 years", "18 months"), the tax slab, goal and risk.
 """
@@ -247,7 +247,7 @@ def plan(p: Profile) -> dict:
                       "lines": assistant.facts_for("fund_equity", eq, p.slab)[:2]})
     lines = [f"Profile: ₹{p.amount:,.0f} for {p.years:g} years, goal {GOALS[p.goal]}, risk {RISKS[p.risk]}, tax slab {p.slab:g}%"
              + (", aged 60 or over" if p.senior else "") + ".",
-             f"Rules used (Python, fixed, a starting point to discuss, not advice): equity share for {RISKS[p.risk]} risk is "
+             f"Rules used (Python, fixed): equity share for {RISKS[p.risk]} risk is "
              f"{EQUITY_BY_RISK[p.risk]:.0%}; none under 3 years, half for 3-5 years, at most 20% for income and 10% for safety goals. "
              f"Here that gives {equity_share(p):.0%} in equity. Fixed parts go to government options in this order, each up to its limit: "
              + ", ".join(fixed_income.SCHEMES[k].name for k in choices) + "."]

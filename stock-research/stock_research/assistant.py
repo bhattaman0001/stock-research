@@ -425,7 +425,7 @@ def kind_of_fund(category: str) -> str:
 #
 # The model explains; it does not calculate. Every answer is grounded in a CONTEXT block that Python builds from the stored data
 # (prices, indicators, fundamentals scores, the latest report, matching news) plus the dashboard's own definitions. The rules in SYSTEM
-# tell it to use only those numbers, to say so when a figure is missing, and never to give buy/sell/quantity advice or price forecasts.
+# tell it to use only those numbers and to say so when a figure is missing; it states the rules' decisions plainly.
 # ====================================================================================================
 
 last_context = ""                                    # the context of the latest question, for the number check
@@ -451,11 +451,11 @@ Today is {today}. Prices are daily closes, not live."""
 
 ANSWER_FORMAT = """ANSWER FORMAT: short and clear, plain words, Indian number style, jargon explained in brackets. Exactly these headings:
 **Bottom line:** one or two sentences that answer the question. If the fact sheet has decisions for this investment (lines starting
-  "Intraday", "A few days to 1 month", "About 3 months" or "1 year or more"), write one bullet per time frame instead, each ONE short
+  "A few days to 1 month", "About 3 months" or "1 year or more"), write one bullet per time frame instead, each ONE short
   sentence (at most 20 words): the time frame and decision in bold, then the share count, then the fact id. No reasons, stop-losses,
   targets or worst cases here (those go in Key numbers and Watch out). Example:
   - **About 3 months: Better not to buy yet.** Buy nothing now; about 37 shares if it turns good [F34].
-  If the question names a time frame, give only that one; otherwise intraday first, then the longer ones in order.
+  If the question names a time frame, give only that one; otherwise all three, shortest first.
 **Key numbers:** 3 to 5 bullets, the facts that matter most for the decision (for a share: buy zone, how many shares, stop-loss, target;
   otherwise: return, after-tax return, costs, who it suits). Each with fact ids. Bold the single most important number.
 **Watch out:** 1 to 3 bullets: when not to act, the biggest risk, limits or lock-ins. Each with fact ids.
@@ -465,13 +465,12 @@ ANSWER_FORMAT = """ANSWER FORMAT: short and clear, plain words, Indian number st
 GENERAL_FORMAT = """ANSWER FORMAT (a general question): answer it directly, the way a friend who knows finance would. Plain words, no headings.
 At most {limit} words in all. Start with 2 to 4 short sentences that answer the question itself. Then, only if it helps, up to 4 short bullets with the points that matter
 most (costs, tax, risk, who it suits). You may explain in general words what a term or practice means and how it works; but every NUMBER
-(rate, tax, cost, time) must come from the FACT SHEET with its id, and never say buy or sell. If something important is not in the fact
+(rate, tax, cost, time) must come from the FACT SHEET with its id. When the fact sheet holds a decision, say it plainly. If something important is not in the fact
 sheet, end with one short line saying so.
 If the question is about an investment or a type of investment, always end with one line in this form, built from the fact sheet's
 "suits" and "does not suit" lines: **Who it suits:** <who it suits most> · **Not for:** <who should avoid it>."""
-PROMPT_VERSION = 8          # raise when the instructions or answer formats change: older saved answers are then written again
+PROMPT_VERSION = 9          # raise when the instructions or answer formats change: older saved answers are then written again
 REQUIRED = ["**Bottom line:**", "**Key numbers:**", "**Watch out:**"]
-ADVICE = re.compile(r"\byou should (buy|sell|invest|hold)\b|\bi (would )?recommend\b|\b(buy|sell) (it|this) now\b|\btarget price\b", re.I)
 
 FORMULAS = {
     "share": "Price change % = (close - previous close) / previous close. Health score 0-100 = weighted points from return on equity, debt, margins, "
@@ -514,14 +513,11 @@ def official_passages(question: str, symbol: str, k: int = 4, min_score: float =
 
 
 LEARNED = "LEARNED"            # the 'symbol' under which approved answers to general questions are stored for retrieval
-APPROVED_FILE = config.DATA_DIR / "finetune" / "approved.jsonl"
 
 
 def learn(question: str, answer: str, context: str, embed=None) -> bool:
-    """You approved this answer to a general question (thumbs up). Two things happen:
-    1. it is stored as a 'learned' note in the research database and the vector store, so the next similar question gets it in its fact
-       sheet (retrieval: the model sees it right away, no training needed);
-    2. it is added to data/finetune/approved.jsonl in the fine-tuning format, to train the model on later (finetune_data.py).
+    """You approved this answer to a general question (thumbs up). It is stored as a 'learned' note in the research database and the
+    vector store, so the next similar question gets it in its fact sheet (retrieval: the model sees it right away, no training needed).
     Only answers whose numbers all checked out against their fact sheet are kept."""
     if unsupported_numbers(answer, context):
         return False
@@ -531,12 +527,6 @@ def learn(question: str, answer: str, context: str, embed=None) -> bool:
         llm.embed_pending(embed=embed) if embed else llm.embed_pending()
     except Exception:
         pass                                                   # stored anyway; it is embedded the next time Ollama is up
-    APPROVED_FILE.parent.mkdir(parents=True, exist_ok=True)
-    system = SYSTEM.format(today=date.today().isoformat(), answer_format=GENERAL_FORMAT.replace("{limit}", str(target_words(question)))) \
-        + "\n\nCONTEXT\n" + context
-    with APPROVED_FILE.open("a") as f:
-        f.write(json.dumps({"messages": [{"role": "system", "content": system}, {"role": "user", "content": question},
-                                         {"role": "assistant", "content": answer}]}, ensure_ascii=False) + "\n")
     return True
 
 
@@ -692,7 +682,7 @@ def _topic_lines(question: str) -> list[str]:
     q = question.lower().replace("-", " ")
     out = []
     if "intraday" in q or "intra day" in q or "day trad" in q:
-        from stock_research import portfolio, technicals
+        from stock_research import technicals
         out += [
             "Intraday trading: buying and selling the same share on the same day; every position is closed (squared off) before the market shuts, so nothing is held overnight.",
             "Market hours: pre-open 09:00 to 09:15, trading 09:15 to 15:30 IST, Monday to Friday except exchange holidays.",
@@ -700,8 +690,7 @@ def _topic_lines(question: str) -> list[str]:
             f"Intraday charges: securities transaction tax {technicals.STT_INTRADAY_SELL * 100:g}% on the sell side only, stamp duty {technicals.STAMP_DUTY_INTRADAY * 100:g}% on the buy side; "
             f"delivery trades pay {technicals.STT * 100:g}% tax on both sides.",
             "Intraday profit is taxed as speculative business income, at your income-tax slab rate.",
-            f"This app's intraday rules: wait for the first 15 minutes (the opening range, 09:15 to 09:30); no new trade after {portfolio.INTRADAY_LAST_ENTRY}; "
-            f"aim for a target at least {portfolio.INTRADAY_REWARD_RISK:g} times the distance to the stop-loss; read the price against VWAP (the day's average price weighted by volume).",
+            "This app does not plan intraday trades: it plans investments held for a month or longer.",
             "Risk: most of the move can happen in minutes, so a stop-loss is needed on every trade; charges are paid on every trade, win or lose.",
         ]
     return out
@@ -758,14 +747,12 @@ def reply(history: list[dict], question: str, symbol: str | None = None, model: 
 
 
 def check_answer(answer: str, context: str, required: list[str] | None = None, limit: int | None = None) -> str:
-    """'' when the answer is sound, otherwise what is wrong: numbers not in the fact sheet, missing sections, buy/sell wording,
-    or bullets with numbers but no fact id. Used by the self-checking loop and by finetune_data."""
+    """'' when the answer is sound, otherwise what is wrong: numbers not in the fact sheet, missing sections,
+    or bullets with numbers but no fact id. Used by the self-checking loop."""
     if bad := unsupported_numbers(answer, context):
         return "numbers not in the fact sheet: " + ", ".join(bad[:5])
     if missing := [h for h in (REQUIRED if required is None else required) if h.lower() not in answer.lower()]:
         return "missing sections: " + ", ".join(missing)
-    if ADVICE.search(answer):
-        return "buy/sell wording"
     bottom = "" if "**Bottom line:**" not in answer else re.split(r"\*\*(?:Key numbers|Watch out|Not covered):\*\*", answer.split("**Bottom line:**", 1)[-1])[0]
     if long := [b for b in re.split(r"\n\s*[-•]\s+|(?<=\.)\s+(?=\*\*)", bottom.strip()) if len(re.sub(r"\[F\d+\]", "", b).split()) > 35]:
         return f"the Bottom line has {len(long)} part(s) longer than one short sentence: keep it to one sentence per time frame"

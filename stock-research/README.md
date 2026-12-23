@@ -1,8 +1,7 @@
 # stock-research
 
 A zero-cost research tool for Indian stocks (NSE/BSE). **Python computes every number; a small local model only chooses
-which facts to show.** Personal use only: it is research and arithmetic on your own inputs, not investment advice, and
-publicly sharing buy/sell calls needs SEBI registration.
+which facts to show.** For my own decisions: it says plainly what its rules decide (buy, wait or avoid; how much; for how long).
 
 ## Setup
 ```
@@ -16,7 +15,7 @@ ollama pull qwen2.5:7b-instruct && ollama pull nomic-embed-text      # local mod
 |---|---|
 | `stock_research/run_dashboard.sh` | The app at http://localhost:8501 (local only) |
 
-**The one screen** (`app.py`): live IST clock, market hours and holidays (green while the market is open), a picker for every local Ollama
+**The one screen** (`app.py`): a one-line market status (IST time, open or closed, next holiday; green while open), a picker for every local Ollama
 model, the saved history, and **one chat box for everything**. Each message goes through the intent router (`assistant.py`):
 
 | You type | Intent | Handled by |
@@ -31,19 +30,17 @@ model, the saved history, and **one chat box for everything**. Each message goes
 **Live prices:** while the market is open the card shows the price now (Yahoo 1-minute bars, refreshed every minute, up to about a
 minute behind), today's open, high and low; when it is closed it says "Last session: <date>" and shows that day's prices.
 
-**Every share gets a decision panel** (`portfolio.share_setup`), intraday first: is today good for buying and selling the same day
-(today's average price VWAP, the first 15 minutes' range, how much of a normal day's move is done, volume pace; never before 09:30 or
-after 14:45), then a few days to 1 month, about 3 months and 1 year+, a rule-based signal (Strong buy zone /
+**Every share gets a decision panel** (`portfolio.share_setup`) for a few days to 1 month, about 3 months and 1 year+: a rule-based signal (Strong buy zone /
 Leans buy / Wait / Leans avoid / Avoid buying now) with its reasons; the buy zone, "don't chase above" level, stop-loss and target; how
 many shares fit your money and risk level (sized so a stop-loss hit costs 0.5-2% of it, charges included); for shares you hold, how many
-the rules would sell (half on a sell signal, a quarter when it leans); "when not to buy" and "when not to sell" lists; and a candle chart
-with the zones, levels and every candle pattern of the last 3 months marked and explained. A rule-based reading, not advice.
+the rules would sell (half on a sell signal, a quarter when it leans); "when not to buy" and "when not to sell" lists; and a 3-month chart
+with the zones and levels marked.
 
 Answers are short: **Bottom line** (the decision, highlighted), **Key numbers**, **Watch out**, and a line on what is not covered.
 Python works out every number; the model only writes the answer up in a fixed format, citing fact ids. **Self-checking loop:** Python checks
-every draft (numbers not in the fact sheet, missing sections, numbers without a fact id, buy/sell wording); if anything is wrong the model
+every draft (numbers not in the fact sheet, missing sections, numbers without a fact id); if anything is wrong the model
 gets its draft and the list of problems for one rewrite, the better of the two is kept, and the screen says what was fixed.
-It never says buy or sell. Every query and answer is saved to `data/logs/queries.log` and the `query_log` table of `data/research.db`.
+Every query and answer is saved to `data/logs/queries.log` and the `query_log` table of `data/research.db`.
 
 ## Official sources and retrieval (RAG)
 | Source | What | How often |
@@ -59,8 +56,6 @@ retrieved (meaning plus a keyword bonus) and go into the fact sheet with their s
 
 ## Other commands
 ```
-python -m stock_research.news                          # compare two local models on headlines (then --score after labelling)
-python -m stock_research.finetune_data --n 400         # build a fine-tuning set: Python fact sheets, gemma4 answers, only checked ones kept
 pytest
 ```
 
@@ -70,18 +65,17 @@ pytest
 | `config.py` | Paths, model names, constants. Change settings here only |
 | `storage.py` | Research database (documents, chunks, embeddings, model call log, failure ledger), the query log, per-stock log files |
 | `llm.py` | Ollama client and the task registry (fixed prompt, JSON schema, validator, cache, log); embeddings and retrieval (RAG) |
-| `news.py` | Google News, your PDF filings, official NSE/AMFI/SEBI sources; comparing two local models on headlines |
+| `news.py` | Google News, your PDF filings, official NSE/AMFI/SEBI sources; a keyword news-tone label |
 | `market_data.py` | Market hours and holidays, price storage and Yahoo download with quality checks, finding anything listed on NSE/BSE |
 | `fundamentals.py` | Statements, ratios and growth, bank and REIT metrics; the quality score and red flags |
-| `technicals.py` | Indicators, candlestick patterns, support/resistance, snapshot; Groww transaction costs |
+| `technicals.py` | Indicators, support/resistance, snapshot; Groww transaction costs |
 | `fixed_income.py` | Bond maths and questions, fixed deposits, government small-savings schemes (update the rates each quarter), bond terms from a bond platform, online bond lookup |
 | `advisor.py` | The comparison and planner agents: parsing amounts, years, goals and risk; side-by-side facts; the rule-based plan |
 | `products.py` | Mutual funds (AMFI NAVs via mfapi.in) and the finder that lists everything a typed name could be |
-| `portfolio.py` | Position sizing; the decision panel (intraday first, then 1 month, 3 months, 1 year+; quantities; candle patterns) |
+| `portfolio.py` | Position sizing; the decision panel (1 month, 3 months, 1 year+; quantities) |
 | `research.py` | The share card (prices, health, news, two paths, holding history, decision panel, official filings) and views of the stored data |
 | `assistant.py` | Glossary and plain words, investment knowledge (types, tax rules, costs: update `TAX` after each Budget), the fact-sheet chat, the intent router and agents |
 | `app.py` | The Streamlit screen and its charts |
-| `finetune_data.py` | Builds the fine-tuning dataset |
 
 ## Files
 - **One tool for everyone:** nothing personal is stored. The decision panel starts from defaults in `config.py` (`MODEL_CAPITAL`
@@ -94,4 +88,3 @@ pytest
 - Promoter holding is a proxy (insider holding); there is no FII/DII split or pledge data unless you add it.
 - Scoring thresholds and the decision panel's rules are starting guesses, not calibrated. Earlier backtests found no simple technical rule that beat Nifty after costs, so treat chart-based signals with care.
 - Sizing ignores your other holdings; it sizes each share on its own.
-- The local model's sentiment accuracy is unmeasured until you label `data/model_comparison.csv`.

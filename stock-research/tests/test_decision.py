@@ -44,17 +44,6 @@ def test_the_long_term_leans_on_the_business_more_than_the_chart():
     assert weak_business["horizons"]["long"]["score"] < weak_business["horizons"]["short"]["score"]
 
 
-def test_candle_patterns_are_found_explained_and_fed_to_the_model():
-    df = prices()
-    df.iloc[-3, df.columns.get_loc("open")], df.iloc[-3, df.columns.get_loc("close")] = 101.0, 99.0      # a falling day...
-    df.iloc[-2, df.columns.get_loc("open")], df.iloc[-2, df.columns.get_loc("close")] = 98.5, 101.5      # ...swallowed by a rising one
-    s = portfolio.share_setup(card(), held=10, df=df)
-    assert any(p["name"] == "bullish engulfing" and p["dir"] == 1 for p in s["patterns"])
-    lines = portfolio.setup_lines(s)
-    assert lines[0].startswith("Decision rules (Python, fixed") and any(l.startswith("About 3 months:") for l in lines)
-    assert any("for your 10 shares" in l for l in lines) and any(l.startswith("Candle pattern on") for l in lines)
-
-
 def test_no_snapshot_means_no_panel():
     assert portfolio.share_setup({"symbol": "X", "snap": {}}) is None
 
@@ -88,7 +77,7 @@ def test_the_screen_shows_the_decision_panel_and_quantities_follow_your_capital(
     assert not at.exception and plan()                                                # another time frame, its own plan
 
 
-def test_a_new_listing_gets_an_intraday_reading_and_an_explanation_instead_of_a_blank_panel():
+def test_a_new_listing_gets_an_explanation_instead_of_a_blank_panel():
     import numpy as np
     from stock_research import portfolio
     idx = pd.date_range("2026-12-22 09:15", periods=40, freq="5min")
@@ -99,30 +88,14 @@ def test_a_new_listing_gets_an_intraday_reading_and_an_explanation_instead_of_a_
     daily = pd.DataFrame({"open": [178.6, 171.0], "high": [185.0, 184.3], "low": [168.4, 166.5], "close": [171.3, 168.4], "volume": [4e7, 5e7]},
                          index=pd.to_datetime(["2026-12-21", "2026-12-22"]))
     setup = portfolio.share_setup({"symbol": "NEW", "snap": {}, "facts": {}}, df=daily, quote=quote)
-    assert setup and setup["intraday"] and setup["horizons"] == {} and "Only 2 trading days" in setup["young"]
-    assert any("New listing" in n for n in setup["intraday"]["notes"]) and any("Only 2 trading days" in l for l in portfolio.setup_lines(setup))
-
-
-def test_a_candle_pattern_line_can_be_shown_up_close(monkeypatch):
-    from stock_research import app, market_data
-    df = prices()
-    monkeypatch.setattr(market_data, "load_prices", lambda symbol, *a, **k: df)
-    day = str(df.index[-3].date())
-    setup = {"as_of": str(df.index[-1].date()), "patterns": [
-        {"date": str(df.index[-40].date()), "name": "bearish engulfing", "dir": -1, "meaning": "old", "high": 1.0, "low": 1.0},
-        {"date": day, "name": "bearish engulfing", "dir": -1, "meaning": "sellers took control", "high": float(df.high.iloc[-3]), "low": float(df.low.iloc[-3])},
-        {"date": day, "name": "hammer", "dir": 1, "meaning": "rising", "high": 1.0, "low": 1.0}]}
-    recent = app._recent_patterns(setup, -1)
-    assert [p["date"] for p in recent] == [day]                                   # only the falling one from the last two weeks
-    fig = app.pattern_chart("ABC", recent[0])
-    assert len(fig.data) == 1 and len(fig.layout.shapes) == 1 and "2 candles" in fig.layout.annotations[0].text
-    assert "bigger red one" in app.PATTERN_LOOK["bearish engulfing"]
+    assert setup and setup["price"] == 178.5 and setup["horizons"] == {} and "Only 2 trading days" in setup["young"]
+    assert any("Only 2 trading days" in l for l in portfolio.setup_lines(setup))
 
 
 def test_the_rules_reasons_read_as_plain_good_and_bad_points():
     from stock_research import app
-    good, bad = app.plain_reasons(["uptrend", "falling candle pattern", "under resistance ₹1,109", "healthy business (98/100)",
+    good, bad = app.plain_reasons(["uptrend", "under resistance ₹1,109", "healthy business (98/100)",
                                    "little room to the next ceiling (reward/risk 1.3)"])
     assert good == ["the price has been going up for months", "the company itself is strong (98 out of 100)"]
-    assert bad == ["the last few days' candles hint at sellers taking over", "it is just under ₹1,109, a price it turned down from before",
+    assert bad == ["it is just under ₹1,109, a price it turned down from before",
                    "not much room to rise before the price usually turns down"]

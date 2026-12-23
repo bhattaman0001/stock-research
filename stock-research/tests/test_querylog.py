@@ -100,13 +100,6 @@ def test_clear_history_empties_the_database_and_the_log_file():
     assert storage.clear_history() == 1 and storage.recent(10) == [] and storage.LOG_FILE.read_text() == ""
 
 
-def test_the_clock_is_a_round_svg_dial():
-    import datetime as dt
-    from stock_research import app
-    svg = app._dial(dt.datetime(2026, 12, 22, 10, 30, 0), "open")
-    assert svg.startswith("<svg") and "<circle" in svg and svg.count("<line") == 63 and "10:30 IST" in svg     # 60 ticks + 3 hands
-
-
 def test_an_emptied_history_tab_offers_a_rerun_not_a_second_welcome_page(monkeypatch):
     _offline(monkeypatch, "[F1] x")
     row = storage.record("ask", "Is MIS good?", "**Bottom line:** old.", model="gemma4:12b", seconds=1.0, fact_sheet="[F1] x")

@@ -1,4 +1,4 @@
-"""Technicals: indicators, candlestick patterns, support/resistance zones, the per-stock snapshot, and Groww transaction costs."""
+"""Technicals: indicators, support/resistance zones, the per-stock snapshot, and Groww transaction costs."""
 
 import numpy as np
 import pandas as pd
@@ -6,7 +6,7 @@ import pandas as pd
 
 # ====================================================================================================
 # technicals
-# Indicators, candlestick patterns, support/resistance zones and the per-stock technical snapshot.
+# Indicators, support/resistance zones and the per-stock technical snapshot.
 #
 # python -m stock_research.technicals RELIANCE
 # ====================================================================================================
@@ -71,56 +71,6 @@ def add_all(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-# ---------------------------------------------------------------- candlestick patterns
-
-def _body(df): return (df["close"] - df["open"]).abs()
-def _range(df): return (df["high"] - df["low"]).replace(0, float("nan"))
-def _bull(df): return df["close"] > df["open"]
-def _bear(df): return df["close"] < df["open"]
-
-
-def doji(df: pd.DataFrame, ratio: float = 0.1) -> pd.Series:
-    return _body(df) <= ratio * _range(df)
-
-
-def hammer(df: pd.DataFrame) -> pd.Series:
-    """Small body at top, long lower shadow (>=2x body), after a down-move."""
-    lower = df[["open", "close"]].min(axis=1) - df["low"]
-    upper = df["high"] - df[["open", "close"]].max(axis=1)
-    return (lower >= 2 * _body(df)) & (upper <= _body(df)) & (df["close"].shift(3) > df["close"])
-
-
-def bullish_engulfing(df: pd.DataFrame) -> pd.Series:
-    return _bear(df.shift()) & _bull(df) & (df["open"] <= df["close"].shift()) & (df["close"] >= df["open"].shift())
-
-
-def bearish_engulfing(df: pd.DataFrame) -> pd.Series:
-    return _bull(df.shift()) & _bear(df) & (df["open"] >= df["close"].shift()) & (df["close"] <= df["open"].shift())
-
-
-def morning_star(df: pd.DataFrame) -> pd.Series:
-    big_bear = _bear(df.shift(2)) & (_body(df.shift(2)) > 0.6 * _range(df.shift(2)))
-    small = _body(df.shift()) < 0.3 * _body(df.shift(2))
-    mid = (df["open"].shift(2) + df["close"].shift(2)) / 2
-    return big_bear & small & _bull(df) & (df["close"] > mid)
-
-
-def evening_star(df: pd.DataFrame) -> pd.Series:
-    big_bull = _bull(df.shift(2)) & (_body(df.shift(2)) > 0.6 * _range(df.shift(2)))
-    small = _body(df.shift()) < 0.3 * _body(df.shift(2))
-    mid = (df["open"].shift(2) + df["close"].shift(2)) / 2
-    return big_bull & small & _bear(df) & (df["close"] < mid)
-
-
-ALL = {"doji": doji, "hammer": hammer, "bullish_engulfing": bullish_engulfing,
-       "bearish_engulfing": bearish_engulfing, "morning_star": morning_star, "evening_star": evening_star}
-
-
-def detect_all(df: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame({name: pd.Series(fn(df), index=df.index).fillna(False).astype(bool)
-                         for name, fn in ALL.items()})
-
-
 # ---------------------------------------------------------------- support and resistance
 
 def swing_points(df: pd.DataFrame, window: int = 5) -> tuple[pd.Series, pd.Series]:
@@ -157,8 +107,6 @@ def support_resistance(df: pd.DataFrame, window: int = 5, lookback: int = 500) -
 
 # ---------------------------------------------------------------- per-stock snapshot
 
-RECENT_BARS = 5
-
 
 def _f(x, nd=2):
     return None if pd.isna(x) else round(float(x), nd)
@@ -182,8 +130,6 @@ def snapshot(df: pd.DataFrame) -> dict:
     pts += 1 if close > last["sma20"] else -1
     strength = "strong" if abs(pts) == 3 else "moderate" if abs(pts) == 1 else "weak"
 
-    recent = detect_all(df).tail(RECENT_BARS)
-    days = pd.DatetimeIndex(recent.index).strftime("%Y-%m-%d")
     return {
         "as_of": str(pd.Timestamp(d.index[-1]).date()),
         "close": _f(close),
@@ -197,7 +143,6 @@ def snapshot(df: pd.DataFrame) -> dict:
         "volatility_pct": _f(last["atr14"] / close * 100),
         "bollinger_pctB": _f((close - last["bb_lower"]) / (last["bb_upper"] - last["bb_lower"]), 2),
         "volume_spike": _f(last["vol_spike"]),
-        "recent_patterns": [f"{c} ({days[k]})" for k in range(len(recent)) for c in recent.columns if recent.iloc[k][c]],
         "levels": support_resistance(df),
     }
 
@@ -225,16 +170,13 @@ STAMP_DUTY_INTRADAY = 0.00003   # intraday: 0.003%, buy side only
 DP_SELL = 20.0                  # delivery sell: depository Rs 3.5 + Groww Rs 16.5, before GST
 
 
-def side_costs(side: str, order_value: float = ORDER_VALUE, intraday: bool = False) -> float:
-    """Fraction of trade value lost on one 'buy' or 'sell' (0.001 = 0.1%). Intraday: lower STT and stamp duty, no DP charge."""
+def side_costs(side: str, order_value: float = ORDER_VALUE) -> float:
+    """Fraction of trade value lost on one delivery 'buy' or 'sell' (0.001 = 0.1%)."""
     if side not in ("buy", "sell"):
         raise ValueError(f"side must be 'buy' or 'sell', got {side!r}")
     brokerage = min(max(order_value * BROKERAGE_PCT, BROKERAGE_MIN), BROKERAGE_MAX)
     exchange_fees = order_value * (EXCHANGE_TXN + SEBI_FEE + IPFT)
-    dp = DP_SELL if side == "sell" and not intraday else 0.0
+    dp = DP_SELL if side == "sell" else 0.0
     gst = GST * (brokerage + exchange_fees + dp)
-    if intraday:
-        taxes = order_value * (STT_INTRADAY_SELL if side == "sell" else STAMP_DUTY_INTRADAY)
-    else:
-        taxes = order_value * STT + (order_value * STAMP_DUTY_BUY if side == "buy" else 0.0)
+    taxes = order_value * STT + (order_value * STAMP_DUTY_BUY if side == "buy" else 0.0)
     return (brokerage + exchange_fees + dp + gst + taxes) / order_value + SLIPPAGE

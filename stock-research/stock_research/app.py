@@ -14,7 +14,7 @@ import plotly.graph_objects as go
 import pandas as pd
 import streamlit as st
 
-from stock_research import advisor, assistant, config, fixed_income, llm, market_data, news, portfolio, products, research, storage, technicals
+from stock_research import advisor, assistant, config, fixed_income, llm, market_data, news, portfolio, products, research, storage
 
 
 # ====================================================================================================
@@ -69,50 +69,6 @@ def _hover(key: str, value: str) -> str:
     return f"<b>{name}</b>: {value}<br><i>{'<br>'.join(_wrap(text, 48))}</i><extra></extra>"
 
 
-CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮"
-
-
-def intraday_chart(symbol: str, intra: dict) -> tuple[go.Figure, list[dict]] | None:
-    """Today's 5-minute candles, kept to what matters for a same-day trade: the day's average price (purple line), the first 15 minutes
-    (shaded at the start), the last-entry time and the square-off time (shaded at the end), and numbered circles for buy, exit and target
-    with dashed lines across the day. Returns the figure and the cards that explain it."""
-    q = _quote(symbol)
-    if not q or q.get("bars") is None or q["bars"].empty:
-        return None
-    b = q["bars"]
-    day = b.index[0].normalize()
-    at = lambda hm: day + pd.Timedelta(hours=int(hm[:2]), minutes=int(hm[3:]))
-    fig = go.Figure(go.Candlestick(x=b.index, open=b.open, high=b.high, low=b.low, close=b.close, increasing_line_color="#16A34A",
-                                   decreasing_line_color="#DC2626", showlegend=False, name="5-minute candles"))
-    tp = (b.high + b.low + b.close) / 3
-    fig.add_trace(go.Scatter(x=b.index, y=(tp * b.volume).cumsum() / b.volume.cumsum(), mode="lines", line=dict(color="#7C3AED", width=2),
-                             hovertemplate="Average price ₹%{y:,.2f}<extra></extra>", showlegend=False))
-    fig.add_vrect(x0=at("09:15"), x1=at("09:30"), fillcolor="#0EA5E9", opacity=0.12, line_width=0)       # first 15 minutes
-    fig.add_hrect(y0=intra["or_low"], y1=intra["or_high"], fillcolor="#0EA5E9", opacity=0.07, line_width=0)
-    fig.add_vrect(x0=at("14:45"), x1=at("15:30"), fillcolor="gray", opacity=0.10, line_width=0)          # no new trades, then square off
-    fig.add_vline(x=at("15:15"), line=dict(color="#9CA3AF", dash="dot", width=1))
-    key = [{"#": "━", "tone": "violet", "What": "Today's average price", "Price": f"₹{intra['vwap']:,.2f}",
-            "Meaning": "The purple line. Price above it: buyers are winning today. Below it: sellers are."},
-           {"#": "▒", "tone": "blue", "What": "First 15 minutes", "Price": f"₹{intra['or_low']:,.2f} – ₹{intra['or_high']:,.2f}",
-            "Meaning": "Blue shading. A move out of this range often sets the day's direction. Don't trade before 09:30."},
-           {"#": "▒", "tone": "gray", "What": "Too late for a new trade", "Price": "after 14:45",
-            "Meaning": "Grey shading at the end. Every intraday trade is closed by 15:15 (dotted line)."}]
-    if intra["stop"]:
-        end = max(b.index[-1], at("15:30"))
-        n = 0
-        for name, y, colour, tone, text in (("Buy near", intra["entry"], "#0F766E", "green", "Only while the signal holds."),
-                                            ("Exit if it trades below", intra["stop"], "#B91C1C", "red", "Sell at once: the day's idea was wrong."),
-                                            ("Take profit at", intra["target"], "#047857", "green", "Or close by 15:15, whichever comes first.")):
-            n += 1
-            fig.add_trace(go.Scatter(x=[b.index[-1], end], y=[y, y], mode="lines", line=dict(color=colour, dash="dash", width=1.5),
-                                     hoverinfo="skip", showlegend=False))
-            fig.add_annotation(x=end, y=y, text=f"{('Buy', 'Exit', 'Target')[n - 1]} {y:,.2f}",
-                               showarrow=False, xanchor="right", yanchor="bottom", font=dict(color=colour, size=11))
-            key.append({"#": CIRCLED[n - 1], "tone": tone, "What": name, "Price": f"₹{y:,.2f}", "Meaning": text})
-    fig.update_layout(height=260, xaxis_rangeslider_visible=False, margin=dict(t=6, b=6, l=6, r=6), showlegend=False, dragmode=False,
-                      yaxis=dict(side="right", tickfont=dict(size=10)), xaxis=dict(tickfont=dict(size=10)))
-    fig.update_xaxes(range=[at("09:10"), at("15:35")], tickformat="%H:%M", dtick=30 * 60 * 1000)
-    return fig, key
 
 
 # ====================================================================================================
@@ -128,22 +84,21 @@ def intraday_chart(symbol: str, intra: dict) -> tuple[go.Figure, list[dict]] | N
 #                              other   -> handed to the question section
 #   Ask a question         : chat with the local model about anything in investing, or about a name looked up above
 #
-# The screen never tells you to buy or sell: it lays out the evidence on both sides so you decide. Run: stock_research/run_dashboard.sh
+# The screen says plainly what the rules decide (buy, wait or avoid; how much; for how long). Run: stock_research/run_dashboard.sh
 # ====================================================================================================
 
 CATEGORY_ICON = {"scheme": ":material/account_balance:", "listed": ":material/show_chart:", "fund": ":material/pie_chart:", "bond": ":material/receipt_long:", "fd": ":material/savings:", "other": ":material/help:"}
-DECISION_NOTE = ("This is evidence, not advice. Nothing here says whether you should buy or sell: weigh the two sides against your own goals, "
-                 "money and time frame. Figures come from free public sources (Yahoo Finance, Google News) and can be wrong or late; check them before acting.")
+DECISION_NOTE = ("Figures come from free public sources (Yahoo Finance, Google News, AMFI, NSE) and can be wrong or late: check the date on each "
+                 "before acting.")
 BUY_LABEL = {"pro": ("Looks good", "green"), "con": ("Be careful", "orange"), "neutral": ("Good to know", "gray")}
 SELL_LABEL = {"pro": ("A reason to sell", "red"), "con": ("A reason to stay", "green"), "neutral": ("Good to know", "gray")}
 
 ABOUT_APP = """- **Look up any investment:** shares, mutual funds, bonds, FDs and government schemes, with a clear "buy, wait or avoid" for each time frame and how many to buy for your money.
-- **Trade it today:** for shares, whether today looks good for a same-day trade, with exit and profit prices.
 - **Compare options:** two or more side by side, after tax, to see which leaves you the most.
 - **Plan a sum:** split an amount across safe and growth options for your goal and time.
 - **Explain money terms:** what P/E, PPF, NAV and the like mean, in a sentence or two.
 
-:gray[Python works out every number from free public data; the local AI only writes it up. It's information to help you decide, not advice.]"""
+:gray[Python works out every number from free public data; the local AI only writes it up.]"""
 USER_AVATAR, BOT_AVATAR = ":material/person:", ":material/insights:"
 
 # One five-step signal scale for the whole screen: the stronger the evidence, the darker the shade; leaning evidence is pale; information
@@ -189,99 +144,24 @@ def _market_tint(state: str) -> str:
     return (f"<style>.stApp{{background-image:linear-gradient(180deg,rgba({colour},.18) 0,rgba({colour},0) 420px);}}</style>")
 
 
-def _dial(now, state: str) -> str:
-    """A round analogue clock as SVG: hour, minute and second hands, with the trading hours (09:15 to 15:30) marked as an arc."""
-    import math
-    colour = {"open": "#2EA043", "pre-open": "#F5A623"}.get(state, "#5B8DEF")
-
-    def pt(angle_deg: float, r: float) -> tuple[float, float]:
-        a = math.radians(angle_deg - 90)
-        return 60 + r * math.cos(a), 60 + r * math.sin(a)
-
-    def hand(angle: float, length: float, width: float, col: str) -> str:
-        x, y = pt(angle, length)
-        return f'<line x1="60" y1="60" x2="{x:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="{width}" stroke-linecap="round"/>'
-    ticks = "".join(
-        f'<line x1="{pt(i * 6, 50 if i % 5 else 45)[0]:.1f}" y1="{pt(i * 6, 50 if i % 5 else 45)[1]:.1f}" x2="{pt(i * 6, 54)[0]:.1f}" '
-        f'y2="{pt(i * 6, 54)[1]:.1f}" stroke="currentColor" stroke-opacity="{.25 if i % 5 else .7}" stroke-width="{1 if i % 5 else 2}"/>' for i in range(60))
-    nums = "".join(f'<text x="{pt(h * 30, 37)[0]:.1f}" y="{pt(h * 30, 37)[1] + 4:.1f}" font-size="10" text-anchor="middle" '
-                   f'fill="currentColor" fill-opacity=".8">{h}</text>' for h in (12, 3, 6, 9))
-    a0, a1 = (9 + 15 / 60) * 30, (15.5 % 12) * 30 + 360         # 09:15 and 15:30 on a 12-hour dial (the arc passes 12)
-    (x0, y0), (x1, y1) = pt(a0, 57), pt(a1, 57)
-    arc = f'<path d="M{x0:.1f},{y0:.1f} A57,57 0 1,1 {x1:.1f},{y1:.1f}" fill="none" stroke="{colour}" stroke-width="4" stroke-opacity=".8"/>'
-    h, m, sec = now.hour % 12, now.minute, now.second
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="132" height="132" role="img" aria-label="Clock showing {now:%H:%M} IST" '
-            f'style="color:var(--st-text-color, #e6e6e6)"><circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" stroke-opacity=".2" '
-            f'stroke-width="2"/>{arc}{ticks}{nums}{hand((h + m / 60) * 30, 26, 4, "currentColor")}{hand((m + sec / 60) * 6, 40, 3, "currentColor")}'
-            f'{hand(sec * 6, 46, 1.5, colour)}<circle cx="60" cy="60" r="3.5" fill="{colour}"/></svg>')
-
-
-@st.fragment(run_every=1)
-def market_clock() -> None:
-    """A live round clock in Indian time, with the trading hours drawn as an arc. The page takes a green tint while the market
-    is open, amber in pre-open, plain when closed."""
+@st.fragment(run_every=30)
+def market_status() -> None:
+    """One line: the time in India, whether the market is open, and the next trading holiday. The page takes a green tint while the
+    market is open, amber in pre-open, plain when closed."""
     m = market_data.status()
     if tint := _market_tint(m["state"]):
         st.html(tint)
-    _svg(_dial(m["now"], m["state"]), 124, f"Clock showing {m['now']:%H:%M} IST, with trading hours marked",
-         tip=m["text"] + " The arc marks trading hours, 09:15 to 15:30.")
     word = {"open": ":green[Market open]", "pre-open": ":orange[Pre-open]"}.get(m["state"], ":blue[Market closed]")
-    st.caption(f"**{m['now']:%H:%M:%S}** · {word}")             # one short line, no help icon: hover the clock for details
-
-
-def _ink() -> str:
-    return "#1F2328" if getattr(st.context.theme, "type", "dark") == "light" else "#E6EDF3"
-
-
-def _svg(svg: str, width: int, alt: str, tip: str = "") -> None:
-    """Show an SVG drawing as a plain <img>: always rendered, and without the full-screen button st.image adds."""
-    import base64
-    data = base64.b64encode(svg.replace("currentColor", _ink()).encode()).decode()
-    st.markdown(f'<img src="data:image/svg+xml;base64,{data}" width="{width}" alt="{alt}" title="{tip or alt}" style="display:block">', unsafe_allow_html=True)
-
-
-def _month_calendar(today) -> str:
-    """This month as a small SVG calendar: weekends dimmed, market holidays in red, weekend holidays with a dashed red ring, today ringed."""
-    import calendar as cal
-    cells, holiday = cal.Calendar(firstweekday=0).monthdatescalendar(today.year, today.month), "#E5534B"
-    w, top, cw, ch = 7 * 24, 34, 24, 19
-    out = [f'<text x="{w / 2}" y="13" font-size="11" font-weight="700" text-anchor="middle" fill="currentColor">{today:%B %Y}</text>']
-    out += [f'<text x="{i * cw + cw / 2}" y="28" font-size="8" text-anchor="middle" fill="currentColor" fill-opacity=".55">{d}</text>'
-            for i, d in enumerate("MTWTFSS")]
-    for r, week in enumerate(cells):
-        for c, d in enumerate(week):
-            if d.month != today.month:
-                continue
-            x, y = c * cw + cw / 2, top + r * ch + 10
-            hol = d.isoformat() in config.MARKET_HOLIDAYS
-            if hol:
-                out.append(f'<circle cx="{x}" cy="{y - 3.5}" r="8.5" fill="{holiday}" fill-opacity=".85"/>')
-            elif d.isoformat() in config.WEEKEND_HOLIDAYS:            # a holiday on a weekend: red ring, no trading day lost
-                out.append(f'<circle cx="{x}" cy="{y - 3.5}" r="8" fill="none" stroke="{holiday}" stroke-width="1.5" stroke-dasharray="2.5 1.8"/>')
-            if d == today:
-                out.append(f'<circle cx="{x}" cy="{y - 3.5}" r="9" fill="none" stroke="#5B8DEF" stroke-width="1.8"/>')
-            dim = ".35" if c >= 5 else "1"
-            out.append(f'<text x="{x}" y="{y}" font-size="9" text-anchor="middle" fill="{"#fff" if hol else "currentColor"}" '
-                       f'fill-opacity="{1 if hol else dim}">{d.day}</text>')
-    h = top + len(cells) * ch + 2
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">{"".join(out)}</svg>'
-
-
-def market_calendar() -> None:
-    """The month at a glance next to the clock: closed days (weekends and holidays) and the next holiday."""
-    today = market_data.status()["now"].date()
-    _svg(_month_calendar(today), 168, f"Calendar for {today:%B %Y}: weekends dimmed, market holidays in red, today ringed",
-         tip="Market hours, Mon to Fri (IST): pre-open 09:00 to 09:15, trading 09:15 to 15:30. Red: trading holiday. Dashed red ring: a holiday "
-             "on a weekend (no trading day lost). Dimmed: Saturday and Sunday. Blue ring: today.")
-    nxt = market_data.upcoming_holidays(today, limit=1)
-    st.caption(f":red[●] Next: **{nxt[0][0][:10]}** · {nxt[0][1]}" if nxt else ":red[●] No more holidays listed")
+    nxt = market_data.upcoming_holidays(m["now"].date(), limit=1)
+    st.caption(f"**{m['now']:%H:%M} IST** · {word}" + (f" · next holiday {nxt[0][0][:10]} ({nxt[0][1]})" if nxt else ""),
+               help=m["text"] + " Trading hours: 09:15 to 15:30, Monday to Friday.")
 
 
 # ---------------------------------------------------------------- small building blocks
 
 def _question(q: dict, labels: dict) -> None:
     """One question with a plain answer and a tag saying which way it points, shaded by how strongly the facts point (darker = stronger).
-    The tag is a reading of the data, not advice."""
+    The tag is a reading of the data."""
     text, colour = labels[q["light"]]
     level = signal_level(q["light"], q.get("strength", 1))
     code, word, _, icon = SIGNAL[level]
@@ -495,165 +375,6 @@ def _invest_block(card: dict, key: int | str) -> None:
     _panel()
 
 
-def _intraday_block(card: dict, key: int | str) -> None:
-    """Intraday tab: bought and sold the same day, sized from its own money and stop-loss, separate from the buy-and-hold plan."""
-    if not card.get("setup"):
-        st.info("No intraday reading: there are no 5-minute prices for this one from the free source (Yahoo Finance), and not enough "
-                "daily prices to work one out.", icon=":material/schedule:")
-        return
-
-    @st.fragment
-    def _panel() -> None:
-        intra = card.get("intraday", card["setup"].get("intraday"))
-        setup = card["setup"]
-        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-            st.caption(f"Planned for **{_amt(setup['capital'])}** at **{RISK_LABEL.get(setup['tolerance'], setup['tolerance'])}** risk",
-                       width="content")
-            with st.popover("Change", icon=":material/tune:", type="tertiary"):
-                if new := _sizing_form(card, f"day_{key}", "Money for today's trade (₹)", with_held=False):
-                    card["intraday"] = new.get("intraday")
-                    st.rerun(scope="fragment")
-        if not intra:
-            st.info("No minute-by-minute prices for this one, so there is no intraday reading.", icon=":material/schedule:")
-            return
-        _intraday_view(card, intra, key)
-    _panel()
-
-
-def _time_left() -> tuple[str, str | None]:
-    """How long is left for a new intraday trade (until 14:45), as a short value and a note."""
-    m = market_data.status()
-    if m["state"] != "open":
-        return "Market closed", m["text"].split(". ", 1)[-1] if ". " in m["text"] else None
-    now = m["now"]
-    last = now.replace(hour=14, minute=45, second=0, microsecond=0)
-    if now < now.replace(hour=9, minute=30, second=0, microsecond=0):
-        return "Wait till 09:30", "first 15 minutes still forming"
-    if now >= last:
-        return "Too late today", "no new trade after 14:45"
-    mins = int((last - now).total_seconds() // 60)
-    return f"{mins // 60}h {mins % 60:02d}m", "until the last entry at 14:45"
-
-
-PLAIN_INTRADAY = [   # (pattern in the rule's reason, good or bad for buying, plain words)
-    (r"^above today's average price \(VWAP (₹[\d,.]+)\)", 1, "it trades above the day's average price ({0}): buyers are winning"),
-    (r"^below today's average price \(VWAP (₹[\d,.]+)\)", -1, "it trades below the day's average price ({0}): sellers are winning"),
-    (r"^broke above the first 15 minutes' high \((₹[\d,.]+)\)", 1, "it climbed past the morning's high ({0})"),
-    (r"^broke below the first 15 minutes' low \((₹[\d,.]+)\)", -1, "it fell below the morning's low ({0})"),
-    (r"^still inside the first 15 minutes' range", -1, "it is still stuck in the morning's range: no clear direction yet"),
-    (r"^the daily trend is up", 1, "it has been rising over the past months too"),
-    (r"^the daily trend is down", -1, "it has been falling over the past months too"),
-]
-
-
-def intraday_call(intra: dict) -> tuple[str, str, str]:
-    """One verdict for the day that never contradicts itself: (headline, one line under it, badge text). The rules' signal says
-    whether the day looks good; the market being closed or the money being too small can still mean no trade now, and the
-    headline says which."""
-    good = intra["level"] >= 1
-    if intra["session"] != "live":
-        return ("Market closed: no trade now",
-                "The last session " + ("looked good for a same-day trade" if good else "did not look good for a same-day trade")
-                + ". Check again after 09:30 on the next trading day.", "Last session: " + intra["decision"].lower())
-    if good and intra["qty"]:
-        return (f"Buy {intra['qty']} share{'s' if intra['qty'] > 1 else ''} now",
-                f"≈ {_money(intra['qty'] * intra['entry'])}. Sell them before 15:15 today, whatever happens.", intra["decision"])
-    if good:
-        need = re.search(r"need about (₹[\d,.]+(?: lakh| crore)?)", " ".join(intra["notes"]))
-        return ("Good day, but not enough money",
-                f"Needs about {need.group(1)} for even 1 share at this risk level." if need else "Your money is too small for even 1 share.",
-                intra["decision"])
-    return ("Skip intraday today" if intra["level"] < 0 else "Wait: no clear direction yet",
-            "The rules see no good same-day trade right now.", intra["decision"])
-
-
-def _intraday_view(card: dict, intra: dict, key: int | str) -> None:
-    """Today's trade as one card (what to do, your plan in rupees, two reasons for and against, the time left) and a compact chart
-    beside it (below it on a phone)."""
-    head, line, _ = intraday_call(intra)
-    live = intra["session"] == "live"
-    colour = ("green" if intra["level"] >= 1 else "red" if intra["level"] <= -1 else "gray") if live else "gray"
-    left, right = st.columns([1.05, 1], gap="medium")
-    with left, _sig_box(intra["level"] if live else 0):
-        st.markdown(f"### :{colour}[{head}]")
-        st.caption(line)
-        if intra["stop"] and (shares := intra["qty"] or intra["planned_qty"]):
-            loss = intra.get("worst_loss") or 0.0
-            gain = max(0.0, (intra["target"] - intra["entry"]) * shares)
-            st.markdown(f"**{'Your plan' if intra['qty'] else 'If it turns good'}: {shares} share{'s' if shares > 1 else ''} near {_money(intra['entry'])}**  \n"
-                        f":red[Exit at {_money(intra['stop'])} · lose ≈ {_amt(loss)}]  \n"
-                        f":green[Target {_money(intra['target'])} · gain ≈ {_amt(gain)}]  \n"
-                        "Sell by 15:15 whatever happens.")
-        good, bad = [], []
-        for w in intra["why"]:
-            for pat, sign, text in PLAIN_INTRADAY:
-                if m := re.match(pat, w):
-                    (good if sign > 0 else bad).append(text.format(*m.groups()))
-                    break
-        st.markdown("  \n".join([f":green[▲] {g}" for g in good[:2]] + [f":red[▼] {b}" for b in bad[:2]]) or "No clear sign either way.")
-        left_time, note = _time_left()
-        st.caption(f":material/schedule: {left_time}" + (f" · {note}" if note and live else ""))
-    with right:
-        if made := intraday_chart(card["symbol"], intra):
-            st.plotly_chart(made[0], width="stretch", key=f"intra_chart_{key}", config={"displayModeBar": False},
-                            alt=f"Today's 5-minute candles for {card['name']}, with the day's average price, the exit and the target")
-            st.caption(":violet[━] day's average price · :blue[▒] first 15 minutes · :gray[▒] too late for a new trade")
-    notes = [n_ for n_ in intra["notes"] if not n_.startswith(("The market is closed", "Not even 1 share fits", "It is after 14:45"))]
-    if notes:
-        st.caption(":material/warning: " + notes[0])
-    st.caption("Same-day rules: no trade before 09:30 or after 14:45; close everything by 15:15. Charges are paid on every trade, win or lose. Not advice.")
-
-
-PATTERN_CANDLES = {"morning star": 3, "evening star": 3, "bullish engulfing": 2, "bearish engulfing": 2}     # others are one candle
-PATTERN_LOOK = {   # how to spot it on the chart, in plain words
-    "hammer": "One candle with a small body near the top and a long thin wick below it, at least twice the body: the price fell a lot in the day, then came back up.",
-    "bullish engulfing": "Two candles: a red one, then a bigger green one whose body starts below the red body and ends above it, covering it completely.",
-    "bearish engulfing": "Two candles: a green one, then a bigger red one whose body starts above the green body and ends below it, covering it completely.",
-    "morning star": "Three candles: a long red one, a small one that opens lower (a pause), then a long green one that climbs back into the first candle's body.",
-    "evening star": "Three candles: a long green one, a small one that opens higher (a pause), then a long red one that falls back into the first candle's body.",
-    "doji": "One candle with almost no body, just a thin line (a cross): it opened and closed at nearly the same price.",
-}
-
-
-def _recent_patterns(setup: dict, direction: int, days: int = 14) -> list[dict]:
-    """The patterns of one direction from the last two weeks, newest first: the ones a 'when not to' line refers to."""
-    since = str((pd.Timestamp(setup["as_of"]) - pd.Timedelta(days=days)).date())
-    return [p for p in reversed(setup.get("patterns", [])) if p["dir"] == direction and p["date"] >= since]
-
-
-def pattern_chart(symbol: str, p: dict, around: int = 8) -> go.Figure:
-    """A close-up of a few weeks of candles around one pattern, with the pattern's candles shaded and pointed at."""
-    d = market_data.load_prices(symbol)
-    end = pd.Timestamp(p["date"])
-    pos = d.index.get_indexer([end], method="nearest")[0]
-    n = PATTERN_CANDLES.get(p["name"], 1)
-    win = d.iloc[max(0, pos - around): pos + around // 2 + 1]
-    first = d.index[max(0, pos - n + 1)]
-    colour = {1: "#16A34A", -1: "#DC2626", 0: "#6B7280"}[p["dir"]]
-    fig = go.Figure(go.Candlestick(x=win.index, open=win.open, high=win.high, low=win.low, close=win.close, increasing_line_color="#16A34A",
-                                   decreasing_line_color="#DC2626", showlegend=False))
-    pad = pd.Timedelta(hours=14)
-    fig.add_vrect(x0=first - pad, x1=end + pad, fillcolor=colour, opacity=0.15, line=dict(color=colour, width=1.5))
-    fig.add_annotation(x=end, y=p["high"], text=f"{p['name']} ({n} candle{'s' if n > 1 else ''})", showarrow=True, arrowhead=2, ay=-40,
-                       font=dict(color=colour, size=13), arrowcolor=colour)
-    fig.update_layout(height=340, xaxis_rangeslider_visible=False, margin=dict(t=30, b=10, l=10, r=10), yaxis_title="Price (₹)",
-                      showlegend=False, dragmode=False)
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
-    return fig
-
-
-@st.dialog("The candle pattern, up close", width="large")
-def _pattern_dialog(symbol: str, pats: list[dict]) -> None:
-    for j, p in enumerate(pats[:3]):
-        word = {1: ":green[rising]", -1: ":red[falling]", 0: ":gray[indecision]"}[p["dir"]]
-        st.markdown(f"#### {p['name'].capitalize()} · {pd.Timestamp(p['date']):%a %d %b}  \nA {word} pattern: {p['meaning']}")
-        st.plotly_chart(pattern_chart(symbol, p), width="stretch", key=f"pattern_{symbol}_{j}", config={"displayModeBar": False},
-                        alt=f"Close-up of the {p['name']} pattern on {p['date']}, its candles shaded")
-        st.info(PATTERN_LOOK.get(p["name"], "See the shaded candles."), icon=":material/visibility:", title="How to spot it")
-    st.caption("Patterns are hints about who was in control on those days, not promises. A green candle closed higher than it opened, a red one lower; "
-               "the thin lines are the day's high and low.")
-
-
 PLAIN_REASON, plain_reasons = portfolio.PLAIN_REASON, portfolio.plain_reasons
 
 
@@ -704,17 +425,9 @@ def _horizons(card: dict, setup: dict, key: int | str) -> None:
     with right:
         st.plotly_chart(compact_chart(card["symbol"], setup, h), width="stretch", key=f"setup_chart_{key}", config={"displayModeBar": False},
                         alt=f"{card['name']}: the last 3 months, with the exit price, the target, and the prices it bounced from and turned down at")
-        pats = _recent_patterns(setup, -1) + _recent_patterns(setup, 1)
-        if pats:
-            p0 = pats[0]
-            word = {1: ":green[rising]", -1: ":red[falling]", 0: "undecided"}[p0["dir"]]
-            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-                st.caption(f"Candle sign {pd.Timestamp(p0['date']):%d %b}: {word}", width="content")
-                if st.button("See it", key=f"pat_{key}_{pick}", icon=":material/zoom_in:", type="tertiary"):
-                    _pattern_dialog(card["symbol"], pats)
     _outlook_block(card)
     _before_you_decide(card, setup)
-    st.caption("A plan from fixed rules on this share's own prices, to weigh against your own plans. Not advice.")
+    st.caption("A plan from fixed rules on this share's own prices.")
 
 
 def _outlook_block(card: dict) -> None:
@@ -869,7 +582,7 @@ def _at_a_glance(card: dict) -> None:
         kind, icon, head = VERDICT[mid["decision"]]
         getattr(st, kind)("For the next few months, by fixed rules. Details in ② below.", icon=icon, title=head)
     elif setup.get("young"):
-        st.info("Listed too recently for a buy-and-hold reading. The Intraday tab still works.", icon=":material/new_releases:", title="Too new to judge")
+        st.info("Listed too recently for a buy-and-hold reading: it needs at least a month of prices.", icon=":material/new_releases:", title="Too new to judge")
     tags = []
     if q is not None:
         tags.append(f":{'green' if q >= 65 else 'orange' if q >= 45 else 'red'}-badge[:material/domain: "
@@ -941,8 +654,6 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         bars.append((f"Should you buy, and how many? · {verdict}", ":material/shopping_cart:", lambda: _invest_block(card, key)))
     elif card.get("buy"):                                         # no decision panel (too little price history): the checklist still helps
         bars.append(("Before you decide", ":material/checklist:", lambda: _before_you_decide(card, {})))
-    intra = (card.get("intraday") or setup.get("intraday")) if setup else None    # the intraday bar is always there: it explains itself
-    bars.append((f"Trade it today (intraday) · {intraday_call(intra)[0] if intra else 'no reading'}", ":material/bolt:", lambda: _intraday_block(card, key)))
     if card["gauges"]:
         qs = (card.get("quality") or {}).get("score")
         bars.append(("Is it a good business?" + (f" · {'Strong' if qs >= 65 else 'Average' if qs >= 45 else 'Weak'}, {qs:.0f}/100" if qs is not None else ""),
@@ -1369,7 +1080,7 @@ def _show_steps(t: dict) -> None:
 
 
 MORE_ELSEWHERE = ("For a longer explanation, ask a general AI assistant (ChatGPT, Gemini, Claude), search Google, or read SEBI's investor "
-                  "site (investor.sebi.gov.in) and AMFI (amfiindia.com); for advice on your own money, a SEBI-registered investment adviser.")
+                  "site (investor.sebi.gov.in) and AMFI (amfiindia.com).")
 
 
 def _answer_footer(t: dict, subject: dict | None) -> None:
@@ -1408,7 +1119,7 @@ def _rate(t: dict) -> None:
 
 def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
     """Show the stored answer, or write it now the first time. The question agent: Python's fact sheet, the model writes it up, and the
-    self-checking loop: Python checks the draft (numbers, sections, fact ids, buy/sell wording) and, if anything is wrong, sends the model
+    self-checking loop: Python checks the draft (numbers, sections, fact ids) and, if anything is wrong, sends the model
     its own draft plus the list of problems for one rewrite. The better of the two is kept."""
     subject = subject if subject is not None else t.get("subject")
     if subject is None and model and config.GENERAL_MODEL != config.ASK_MODEL and _installed(config.GENERAL_MODEL):
@@ -1844,7 +1555,7 @@ def _bond_result(o: dict) -> None:
         st.progress(min(1.0, max(0.0, (o["spread"] + 0.02) / 0.06)), text=f"Compared with a bank FD: {o['spread'] * 100:+.2f} points a year (the bar runs from 2 points below to 4 above)")
     buy, sell = st.tabs([":green[:material/trending_up:] Path 1: if you are thinking of buying", ":red[:material/trending_down:] Path 2: if you are thinking of selling"])
     with buy:
-        st.caption("Questions a buyer asks before getting in. Each tag shows which way the facts point; it is not a recommendation.")
+        st.caption("Questions a buyer asks before getting in. Each tag shows which way the facts point.")
         for q in o["buy"]:
             _question(q, BUY_LABEL)
         with st.container(border=True):
@@ -2108,14 +1819,8 @@ def _models() -> list[str] | None:
 SIDEBAR_CSS = """<style>
 /* Streamlit's "Press Enter to submit form" hint overlaps the number in narrow boxes; every form here has its own button */
 [data-testid="InputInstructions"] { display: none; }
-/* The ticking time uses equal-width digits, so "19:31:11" and "19:31:48" take the same space */
-.st-key-hdr-time [data-testid="stCaptionContainer"] { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.st-key-hdr-time img { max-width: 100%; height: auto; }
-.st-key-hdr-time { overflow: visible !important; min-width: 0; }
-.st-key-hdr-clock, .st-key-hdr-cal { flex-shrink: 1; min-width: 0; }
-/* "Show me this pattern": a sky-blue link-style button, so it reads as an action next to the sentence */
-[class*="st-key-pat_"] button { color: #38BDF8 !important; font-weight: 600; padding: 0 .3rem; }
-[class*="st-key-pat_"] button:hover { color: #7DD3FC !important; text-decoration: underline; }
+/* The time uses equal-width digits, so it does not shift as it changes */
+.st-key-hdr-time [data-testid="stCaptionContainer"] { font-variant-numeric: tabular-nums; }
 /* Result bars: a teal-tinted header you click, and a calmer panel inside once open, so the bar and its contents look different */
 [class*="st-key-bar_"] details, [class*="st-key-fund_bar"] details, [class*="st-key-fd_bar"] details {
   border: 1px solid rgba(15,118,110,.40) !important; border-left: 4px solid #0F766E !important; border-radius: .75rem; overflow: hidden; }
@@ -2128,21 +1833,6 @@ SIDEBAR_CSS = """<style>
 [class*="st-key-fd_bar"] [data-testid="stExpanderDetails"] { background: rgba(128,128,128,.06); padding-top: .9rem; }
 /* The chat box sits at the top and stays in view while you scroll the answers below it */
 .st-key-ask-bar { position: sticky; top: 3.5rem; z-index: 50; background: var(--st-background-color, #0B0D12); padding: .35rem 0; }
-/* Phones: the clock and calendar shrink away as you scroll down (CSS scroll-driven animation, no JavaScript) */
-@keyframes hdr-shrink {   /* shrink the whole block evenly (never crop it): its size and its height go down together */
-  from { max-height: 240px; transform: scale(1); opacity: 1; }
-  to   { max-height: 0; transform: scale(0.15); opacity: 0; margin: 0; } }
-@media (max-width: 640px) {
-  .st-key-hdr-time { max-height: 240px; overflow: visible; transform-origin: top left;
-    animation: hdr-shrink linear both; animation-timeline: scroll(nearest block); animation-range: 0 180px; }
-  /* each half fills its share of the phone's width (no empty space), up to a comfortable size */
-  .st-key-hdr-clock, .st-key-hdr-cal { flex: 1 1 0 !important; max-width: none; min-width: 0; width: auto !important; }
-  .st-key-hdr-clock img { width: 100% !important; max-width: 170px; height: auto; margin: 0 auto; }
-  .st-key-hdr-cal img { width: 100% !important; max-width: 210px; height: auto; margin: 0 auto; }
-  .st-key-hdr-time { gap: 1.25rem !important; justify-content: center; }
-  .st-key-hdr-time [data-testid="stCaptionContainer"] { white-space: nowrap; text-align: center; font-size: .7rem; }
-  .st-key-hdr-time [data-testid="stCaptionContainer"] { font-size: .72rem; }
-}
 /* Phones: the history list is one compact line pair per query (question, then when and what), no result line or footnote */
 @media (max-width: 640px) {
   [class*="st-key-histres_"], .st-key-hist-foot { display: none; }
@@ -2162,16 +1852,13 @@ def page_home() -> None:
     st.session_state["_sig_n"] = 0
     st.html(SIGNAL_CSS)
     st.html(SIDEBAR_CSS)
-    head = st.columns([3, 3.2, 1.5], vertical_alignment="top")            # top-aligned: the clock and calendar never jump
+    head = st.columns([3, 3.2, 1.5], vertical_alignment="top")
     with head[0]:
         st.title("Stock helper", icon=":material/candlestick_chart:")
-        st.caption("Research for Indian investments · Python does the numbers, a local model writes them up · evidence, not advice")
+        st.caption("Research for Indian investments · Python does the numbers, a local model writes them up")
     model = ""
-    with head[1], st.container(horizontal=True, wrap=False, gap="large", horizontal_alignment="center", vertical_alignment="top", key="hdr-time"):     # side by side, also on a phone
-        with st.container(width="content", horizontal_alignment="center", key="hdr-clock"):   # steady width: the time uses equal-width digits
-            market_clock()
-        with st.container(width="content", horizontal_alignment="center", key="hdr-cal"):
-            market_calendar()
+    with head[1], st.container(key="hdr-time"):
+        market_status()
     with head[2]:
         models = _models()
         if models:

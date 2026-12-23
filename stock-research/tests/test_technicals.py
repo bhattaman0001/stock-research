@@ -28,15 +28,6 @@ def test_add_all_columns_and_atr_positive():
     assert (d["atr14"].dropna() > 0).all()
 
 
-def test_doji_and_bullish_engulfing():
-    df = pd.DataFrame({"open": [10, 10.0], "high": [10.5, 11.0], "low": [9.5, 9.0],
-                       "close": [10.02, 10.0]}, index=pd.bdate_range("2024-01-01", periods=2))
-    assert technicals.doji(df).all()
-    eng = pd.DataFrame({"open": [10.0, 9.0], "high": [10.2, 11.2], "low": [8.8, 8.9],
-                        "close": [9.2, 11.0]}, index=pd.bdate_range("2024-01-01", periods=2))
-    assert technicals.bullish_engulfing(eng).iloc[-1]
-
-
 def test_levels_cluster_and_split():
     z = technicals.cluster(pd.Series([100, 101, 150]))
     assert len(z) == 2 and z[0]["touches"] == 2

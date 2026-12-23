@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "stock-helper-check",
+      "runtimeExecutable": "/Users/aman/Documents/stockHelper/stock-research/.venv/bin/streamlit",
+      "runtimeArgs": ["run", "/Users/aman/Documents/stockHelper/stock-research/stock_research/app.py", "--server.address", "127.0.0.1", "--server.port", "8510", "--server.headless", "true", "--browser.gatherUsageStats", "false"],
+      "port": 8510
+    }
+  ]
+}

@@ -19,15 +19,3 @@ def test_a_wrong_side_is_refused():
     with pytest.raises(ValueError):
         technicals.side_costs("hold")
 
-
-def test_intraday_costs_are_lower_than_delivery_and_have_no_dp_charge():
-    from stock_research import technicals
-    for side in ("buy", "sell"):
-        assert technicals.side_costs(side, 50_000, intraday=True) < technicals.side_costs(side, 50_000)
-
-
-def test_intraday_quantity_keeps_charges_inside_the_loss_allowance():
-    from stock_research import portfolio
-    loss = portfolio.round_trip_loss(100, 500.0, 499.0, intraday=True)
-    assert loss > 100                                  # ₹1 a share times 100, plus charges
-    assert portfolio.round_trip_loss(100, 500.0, 499.0, intraday=True) < portfolio.round_trip_loss(100, 500.0, 499.0)

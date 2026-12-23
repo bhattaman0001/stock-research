@@ -57,7 +57,7 @@ def test_the_plan_follows_its_written_rules(profile, equity, first):
     out = advisor.plan(profile)
     assert out["equity_share"] == pytest.approx(equity) and out["parts"][0]["part"] == first
     assert sum(p["amount"] for p in out["parts"]) == pytest.approx(profile.amount)
-    assert "Rules used (Python, fixed, a starting point to discuss, not advice)" in out["subject"]["notes"][1]
+    assert "Rules used (Python, fixed)" in out["subject"]["notes"][1]
 
 
 def test_scheme_limits_spill_into_the_next_option():
@@ -141,7 +141,7 @@ def test_a_general_question_gets_the_plain_format_and_intraday_facts():
     from stock_research import assistant as a
     msgs = a.build_messages([], "explain me about intra day trading")
     assert "a general question" in msgs[0]["content"] and "Exactly these headings" not in msgs[0]["content"]
-    assert "0.025% on the sell side" in a.last_context and "14:45" in a.last_context
+    assert "0.025% on the sell side" in a.last_context and "does not plan intraday trades" in a.last_context
     assert a.check_answer("Intraday means buying and selling the same day. " * 10, a.last_context, []) == ""   # no headings needed
 
 
@@ -158,16 +158,12 @@ def test_a_question_naming_a_measure_by_its_short_form_gets_its_definition():
     assert a._metric_help("is MIS good for retirees?") == []
 
 
-def test_an_approved_general_answer_is_kept_for_retrieval_and_fine_tuning(tmp_path, monkeypatch):
-    import json
+def test_an_approved_general_answer_is_kept_for_retrieval(tmp_path, monkeypatch):
     from stock_research import assistant as a, llm
-    monkeypatch.setattr(a, "APPROVED_FILE", tmp_path / "approved.jsonl")
     fake = lambda model, texts: [[1.0, 0.0, 0.5] for _ in texts]
     ctx = "[F1] P/E: price compared with a year's profit."
     assert not a.learn("What is P/E?", "It is 99 times [F1].", ctx, embed=fake)          # a number not in its facts: not kept
     assert a.learn("What is P/E?", "It compares the price with a year's profit [F1].", ctx, embed=fake)
-    row = json.loads((tmp_path / "approved.jsonl").read_text().splitlines()[0])
-    assert [m["role"] for m in row["messages"]] == ["system", "user", "assistant"] and "CONTEXT" in row["messages"][0]["content"]
     monkeypatch.setattr(llm, "embed", fake)
     lines = a.learned_passages("What is P/E?", min_score=0.0)
     assert lines and "earlier answer you approved" in lines[0] and "[F1]" not in lines[0]
@@ -180,18 +176,6 @@ def test_a_general_question_gets_only_the_map_rows_it_is_about_and_a_word_limit(
     assert a.map_lines_for("What is inflation?") == []
     assert "longer than" in a.check_answer("word " * (config.GENERAL_MAX_WORDS + 5), "", [])
     assert a.check_answer("word " * 100, "", []) == ""
-
-
-def test_finetune_prepare_splits_approved_answers_into_mlx_files(tmp_path, monkeypatch):
-    import json
-    from stock_research import finetune
-    monkeypatch.setattr(finetune, "DIR", tmp_path)
-    monkeypatch.setattr(finetune, "MLX_DATA", tmp_path / "mlx")
-    row = {"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
-    (tmp_path / "approved.jsonl").write_text((json.dumps(row) + "\n") * 12 + "not json\n")
-    stats = finetune.prepare(log=lambda *_: None)
-    assert stats == {"approved": 12, "train": 11, "valid": 1}
-    assert len((tmp_path / "mlx" / "train.jsonl").read_text().splitlines()) == 11
 
 
 def test_only_questions_asking_for_detail_get_the_short_answers_note():

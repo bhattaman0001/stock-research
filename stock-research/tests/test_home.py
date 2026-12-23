@@ -57,7 +57,7 @@ def test_a_typed_name_gives_the_full_card_with_two_paths_and_hover_text(app, mon
     text_ = " ".join(m.value for m in app.markdown)
     assert "Last stored close · 11 Dec 2026" in text_ and "## ₹102.50" in text_ and "company · " in text_ and "news" in text_.lower()
     bars = [e.label for e in app.expander]
-    assert bars[0].startswith("① Price today · ₹") and any("Trade it today (intraday)" in b for b in bars) and not any("The last year on a chart" in b for b in bars)
+    assert bars[0].startswith("① Price today · ₹") and not any("intraday" in b.lower() for b in bars) and not any("The last year on a chart" in b for b in bars)
     text = md(app)
     for part in ("Is it a good business?", "Is the price fair?", "Headline 0", "Headline 4", "on the owners' money", "Yes", "Before you decide"):
         assert part in text
@@ -241,9 +241,10 @@ def test_the_page_turns_green_while_the_market_is_open(app, monkeypatch, hour, s
     assert any(word in c.value for c in app.caption)                                         # the status word under the round clock
 
 
-def test_the_calendar_shows_the_next_holiday_instead_of_a_holiday_list(app):
+def test_the_status_line_shows_the_time_market_state_and_next_holiday(app):
     assert "Market holidays and hours" not in [e.label for e in app.expander]
-    assert any("Next:" in c.value or "No more holidays" in c.value for c in app.caption)
+    line = next(c.value for c in app.caption if " IST** · " in c.value)
+    assert "Market" in line or "Pre-open" in line
 
 
 def test_a_mutual_fund_is_listed_and_picking_it_shows_its_returns(app, monkeypatch):
