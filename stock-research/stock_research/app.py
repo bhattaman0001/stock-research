@@ -1392,6 +1392,7 @@ def _plan_view(t: dict, model: str) -> None:
         if years < 3:
             st.info("Under 3 years: prefer the short duration fund or a G-Sec maturing by then. The RBI bond locks money for 7 years.", icon=":material/schedule:")
         _compare_view(t, model)
+        _plan_ask_box(t)
         return
     if go or ("result" not in t and ready):
         t["used"] = {"amount": amount, "years": years, "goal": goal, "risk": risk, "slab": slab, "senior": senior}
@@ -1466,6 +1467,20 @@ def _plan_view(t: dict, model: str) -> None:
     st.caption(f"A rule-based starting point, worked out by Python: {t['result']['equity_share']:.0%} in equity, the rest in government options. "
                "The rules are listed in the facts below. " + DECISION_NOTE)
     _question_answer(t, model, _plan_subject(t))
+    _plan_ask_box(t)
+
+
+def _plan_ask_box(t: dict) -> None:
+    """A box right under the plan, so a follow-up needs no scrolling back up; it goes to this plan's chat like the box at the top."""
+    if not t.get("used"):
+        return
+    with st.form(f"plan_ask_{t['id']}", clear_on_submit=True, border=False):
+        c = st.columns([6, 1], vertical_alignment="bottom")
+        q = c[0].text_input("Ask about this plan", placeholder="What if I keep it 10 years? · I am in the 20% slab · Why so much in NSC?",
+                            key=f"plan_ask_text_{t['id']}", help="A change (years, slab, amount, risk) makes a new plan; anything else is answered from this one.")
+        if c[1].form_submit_button("Ask", icon=":material/send:", width="stretch") and q.strip():
+            st.session_state["pending_question"], st.session_state["plan_target"] = q.strip(), t["id"]
+            st.rerun()
 
 
 def _plan_subject(t: dict) -> dict:
@@ -1587,6 +1602,8 @@ def _conversation_body(model: str, prompt: str | None) -> None:
 
 def _open_plan(turns: list[dict]) -> dict | None:
     """The plan the chat is on: the latest turn if it is a plan that has run, or the plan the latest follow-up was about."""
+    if (target := st.session_state.pop("plan_target", None)) is not None:          # asked from the box under one plan
+        return next((x for x in turns if x["id"] == target and x.get("used")), None)
     if not turns:
         return None
     last = turns[-1]
@@ -1602,10 +1619,12 @@ def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
         with st.spinner("Working out what you are asking..."):
             subject = _latest_subject()
             r = assistant.route(prompt, has_subject=subject is not None)
+        targeted = st.session_state.get("plan_target") is not None   # typed in the box under a plan: it is about that plan
         last_plan = _open_plan(turns)                         # the plan chat carries on while the talk stays on the plan
+        changed = advisor.plan_change(last_plan["used"], prompt) if last_plan else {}
         if r["agent"] in ("compare", "plan", "investment") or r["intent"] == "followup":
             _warm_now(model)                                  # load the answer model while the investment's data is fetched
-        if r["agent"] == "compare":
+        if r["agent"] == "compare" and not (last_plan and (changed or targeted)):
             t = {"id": _new_id(), "kind": "compare", "text": prompt, "names": r["names"], "amount": advisor.parse_amount(prompt) or 100000.0,
                  "slab": advisor.parse_slab(prompt) or 30.0}
             turns.append(t)
@@ -1613,8 +1632,7 @@ def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
             t = {"id": _new_id(), "kind": "plan", "text": prompt,
                  "profile": {**advisor.profile_from_text(prompt), "focus": "bonds" if assistant.BOND_WORDS_RE.search(prompt) else None}}
             turns.append(t)
-        elif last_plan and r["agent"] not in ("investment", "compare"):
-            changed = advisor.plan_change(last_plan["used"], prompt)          # {field: new value}, empty when nothing should change
+        elif last_plan and (changed or targeted or r["agent"] not in ("investment", "compare")):     # {field: new value} changes it
             if changed:
                 t = {"id": _new_id(), "kind": "plan", "text": prompt, "profile": {**last_plan["used"], **changed, "focus": last_plan["profile"].get("focus")},
                      "changed": [f"{k} {last_plan['used'][k]} → {v}" for k, v in changed.items()]}

@@ -207,7 +207,8 @@ def compare(names: list[str], amount: float = 100000.0, slab: float = 30.0, find
             rows.append({"name": n, "matched": n, "category": "error", "kind": "other", "before_tax": None, "after_tax": None,
                          "lines": [f"{n}: could not be analysed ({type(exc).__name__})."], "type_line": []})
     lines = [f"Comparing {len(rows)} options for ₹{amount:,.0f} at a {slab:g}% tax slab plus 4% cess (worked out by Python; after-tax returns "
-             "use the same tax for every option, so they compare fairly)."]
+             "use the same tax for every option, so they compare fairly).",
+             f"The investor's own income-tax slab is {slab:g}% (they chose it); every after-tax figure here already uses it, so the slab is worked out."]
     for i, r in enumerate(rows, 1):
         risk = assistant.INVESTMENT_TYPES.get(assistant.KIND_ROW.get(r["kind"], r["kind"]), (None, "not known", None, "not known"))
         ret = (f"return {_pct(r['before_tax'])} a year before tax, {_pct(r['after_tax'])} after tax" if r["before_tax"] is not None

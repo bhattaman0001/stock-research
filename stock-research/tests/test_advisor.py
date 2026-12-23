@@ -241,3 +241,11 @@ def test_a_follow_up_changes_the_plan_only_when_it_changes_an_input(screen, monk
     from stock_research import advisor
     assert advisor.plan_change({"amount": 1e6, "years": 4.0, "goal": "growth", "risk": "medium", "slab": 30.0, "senior": False},
                                "why is so much in the post office deposit?") == {}
+
+
+def test_the_box_under_a_plan_asks_about_that_plan(screen, monkeypatch):
+    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
+    screen.chat_input(key="chat_input").set_value("Where should I put 10 lakh for 15 years for growth at 30% slab?").run()
+    screen.text_input(key="plan_ask_text_0").set_value("I am in the 20% slab")
+    next(b for b in screen.get("form_submit_button") if b.label == "Ask").click().run()
+    assert not screen.exception and any("slab 30.0 → 20.0" in c.value for c in screen.caption)
