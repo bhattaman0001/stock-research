@@ -35,7 +35,8 @@ def test_the_newest_rationale_s_first_rating_counts_not_old_or_short_term_ones()
 @pytest.mark.parametrize("rating, ytm, call", [("AAA", 7.9, "Buy"), ("AA", 7.3, "Do not buy"), ("A+", 10.5, "Buy a small part"),
                                                ("A", 8.5, "Do not buy"), ("BBB+", 12.0, "Do not buy")])
 def test_the_call_follows_the_rating_and_the_extra_pay_over_the_government(rating, ytm, call):
-    facts = {"ratings": {"CARE": {}}, "worst": {"rating": rating, "outlook": "Stable", "source": "CARE", "date": date.today().isoformat()},
+    w = {"rating": rating, "outlook": "Stable", "source": "CARE", "date": date.today().isoformat()}
+    facts = {"ratings": {"CARE": w}, "worst": w,
              "warnings": [], "secured": ["secured"]}
     assert br.verdict(facts, {"ytm": ytm}, 0.0725)["call"] == call
     assert br.verdict({**facts, "worst": None}, {"ytm": ytm}, 0.0725)["call"] == "Not enough to judge"
@@ -50,6 +51,7 @@ def test_research_reads_the_documents_into_the_store_and_writes_a_subject(monkey
     monkeypatch.setattr(br.storage, "add_document", lambda *a: added.append(a[0]) or True)
     from stock_research import llm
     monkeypatch.setattr(llm, "embed_pending", lambda embed=None: 3)
+    monkeypatch.setattr(br, "stored_docs", lambda key: [])
     terms = [{"name": "Navi Finserv", "coupon": 10.3, "maturity": "May 2028", "ytm": 10.5, "price": 10035.1, "face": 10000.0, "rating": "A+", "isin": "X"}]
     steps = []
     r = br.research("Navi Finserv NCD May 2028", progress=lambda s, d="": steps.append(s), get=get,
@@ -59,3 +61,26 @@ def test_research_reads_the_documents_into_the_store_and_writes_a_subject(monkey
     assert steps[-1] == "decide" and {"search", "read", "index", "retrieve"} <= set(steps)
     notes = br.subject(r, "Navi Finserv NCD May 2028")["notes"]
     assert "Buy a small part" in notes[0] and any("10.3% coupon" in n for n in notes) and any(n.startswith("From the document") for n in notes)
+
+
+def test_the_lowest_current_rating_counts_and_an_old_one_is_named():
+    docs = [{"text": "Press Release Keertana Finserv Limited August 12, 2026\nNCD 300.00 ACUITE A- | Stable | Assigned", "source": "Acuité (rating agency)", "url": "a"},
+            {"text": "Keertana Finserv Limited: Rating downgraded November 30, 2026\nNCDs [ICRA]BBB+ (Stable) reaffirmed", "source": "ICRA (rating agency)", "url": "b"}]
+    f = br.read_facts(docs)
+    assert f["worst"]["rating"] == "BBB+" and br.verdict(f, {"ytm": 11.4}, 0.0725)["call"] == "Do not buy"     # the stricter agency is not hidden
+    old = br.read_facts([{"text": "Press Release Muthoot Finance Limited March 28, 2019\nNCDs [ICRA]AA+ (Stable)", "source": "ICRA (rating agency)", "url": "c"}])
+    v = br.verdict(old, {"ytm": 8.8}, 0.0725)
+    assert v["call"] == "Not enough to judge" and "AA+" in v["reasons"][0] and "2019-03-28" in v["reasons"][0]
+
+
+def test_ncd_terms_are_read_from_a_rating_report_but_not_commercial_paper():
+    text = ("Annexure I: Instrument details\nINE0NES07113 Non-convertible debentures Jun-13-24 11.40% Jun-13-27 50.00 [ICRA]BBB+ (Stable)\n"
+            "INE342T14HA6 Commercial paper Jul-07-26 10.80% Jul-06-27 25.00 [ICRA]A1+\n"
+            "INE0NES07105 Non-convertible debentures Jan-10-23 12.00% Jan-10-25 40.00 [ICRA]BBB (Stable)")
+    got = br.doc_terms([{"text": text, "source": "ICRA (rating agency)", "url": "x"}], today=date(2026, 12, 23))
+    assert [(t["isin"], t["coupon"], t["maturity"]) for t in got] == [("INE0NES07113", 11.4, "2027-06-13")]   # CP and matured NCD left out
+
+
+def test_a_bot_check_stops_the_search_and_says_so():
+    with pytest.raises(br.SearchBlocked):
+        br.web_search("x", get=lambda url: (b"<form action='//duckduckgo.com/anomaly.js'>", "text/html"))

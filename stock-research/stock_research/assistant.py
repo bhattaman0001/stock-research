@@ -731,7 +731,7 @@ def build_context(question: str, symbol: str | None = None, subject: dict | None
         if news:
             parts.append("RECENT NEWS (headlines only, not verified facts):\n" + "\n".join(f"- {n['published']} {n['title']} ({n['source']})" for n in news))
     elif subject:                                          # a mutual fund or deposit: no ticker, only the facts worked out on screen
-        parts.append(f"FACT SHEET: {subject['name']} ({subject.get('sector', '')}, computed by Python)\n" + number_facts(list(subject.get("notes", [])) + _extra(subject)))
+        parts.append(f"FACT SHEET: {subject['name']} ({subject.get('sector', '')}, computed by Python)\n" + number_facts(list(subject.get("notes", [])) + ([] if subject.get("own_facts_only") else _extra(subject))))
     else:
         parts.append("FACT SHEET: general (nothing particular is selected)\n" + number_facts(map_lines() + _topic_lines(question) + learned_passages(question)
                                                                                       + official_passages(question, "SEBI", k=2, min_score=0.6)))
