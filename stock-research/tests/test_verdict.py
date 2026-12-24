@@ -75,4 +75,36 @@ def test_card_lines_start_with_the_verdict():
 
 def test_a_fair_price_by_growth_says_why_it_is_fair():
     v = verdict.decide(card(score=85, margin=-0.24, growth=0.05, implied=0.06))
-    assert v["call"] == "Invest" and any("only assumes 6% growth a year, close to the 5% it has shown" in r for r in v["reasons"])
+    assert v["call"] == "Invest" and any("only assumes about 6% growth a year, close to the 5% it has shown" in r for r in v["reasons"])
+
+
+def bank(margin, implied_roe, roe):
+    c = card(score=80, kind="bank")
+    base = 100 * (1 + margin)
+    c["value"] = {"ok": True, "method": "pb", "margin": margin, "price": 100.0, "cases": {"bear": base * 0.7, "base": base, "bull": base * 1.4},
+                  "implied_roe": implied_roe, "implied_growth": None, "inputs": {"roe": roe, "growth_seen": None}}
+    return c
+
+
+def test_a_bank_fair_on_return_on_equity_says_so_not_close_to_its_worth():
+    r = " ".join(verdict.decide(bank(-0.25, 0.16, 0.15))["reasons"])
+    assert "close to its worth" not in r and "assumes about 16% return on equity, close to the 15% it earns" in r
+
+
+def test_an_expensive_bank_states_the_gap_correctly():
+    r = " ".join(verdict.decide(bank(-0.30, 0.25, 0.12))["reasons"])
+    assert "43% above its worth of about ₹70" in r and "assumes 25% return on equity; it earns 12%" in r
+
+
+def test_a_missing_margin_is_judged_on_the_business_alone():
+    c = card(score=80); c["value"]["margin"] = None
+    v = verdict.decide(c)
+    assert v["call"] == "Invest" and any("could not be worked out" in x for x in v["reasons"])
+
+
+def test_the_model_gets_the_verdict_not_the_old_time_frame_call(monkeypatch):
+    from stock_research import portfolio, research
+    monkeypatch.setattr(portfolio, "setup_lines", lambda s: ["A few days to 1 month: Avoid buying now."])
+    c = {"verdict": {"call": "Invest", "hold": "5+ years", "timing": "Buy now", "reasons": ["Business health 80/100 (strong)."]}, "setup": {"x": 1},
+         "buy": [], "sell": [], "holding": {"range": "x", "why": []}, "stats": [], "headlines": [], "backtest": None}
+    assert not any("Avoid buying now" in l for l in research.card_lines(c))

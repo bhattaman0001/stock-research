@@ -500,7 +500,7 @@ def card_lines(card: dict) -> list[str]:
     if card.get("setup"):
         from stock_research import portfolio
         from stock_research import ledger
-        out = portfolio.setup_lines(card["setup"]) + ledger.backtest_lines(card.get("backtest")) + out   # the decision first, then how far to trust it
+        out = (portfolio.setup_lines(card["setup"]) + ledger.backtest_lines(card.get("backtest")) if not card.get("verdict") else []) + out   # the decision first, then how far to trust it
     if card.get("value"):
         from stock_research import valuation
         out = valuation.value_lines(card["value"]) + out

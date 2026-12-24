@@ -26,24 +26,30 @@ def _rs(x: float) -> str:
 
 
 def _price(v: dict | None) -> tuple[str | None, list[str]]:
-    """('cheap' | 'fair' | 'expensive' | None, reasons)."""
-    if not v or not v.get("ok"):
+    """('cheap' | 'fair' | 'expensive' | None, reasons). Banks and lenders are valued on book value and return on equity (method 'pb')."""
+    if not v or not v.get("ok") or v.get("margin") is None or not v.get("price"):
         return None, ["The fair price could not be worked out for it, so this is judged on the business alone."]
     base, price, m = v["cases"]["base"], v["price"], v["margin"]
+    pb = v.get("method") == "pb"
+    if pb:
+        implied, actual, what = v.get("implied_roe"), (v.get("inputs") or {}).get("roe"), "return on equity"
+    else:
+        implied, actual, what = v.get("implied_growth"), (v.get("inputs") or {}).get("growth_seen"), "growth a year"
+    known = implied is not None and actual is not None
     if m > TOO_GOOD:
         return "fair", [f"Worth about {_rs(base)}, {base / price:.1f} times the price of {_rs(price)}: too good to be true (usually the data), "
                         "so it is treated as only fairly priced."]
     if m >= CHEAP:
         return "cheap", [f"Worth about {_rs(base)} against a price of {_rs(price)}: {m:.0%} above it."]
-    seen = v.get("inputs", {}).get("growth_seen")
     if valuation.is_fair(v):
-        if m >= valuation.DEAR or v.get("implied_growth") is None or seen is None:
+        if m >= valuation.DEAR or not known:
             return "fair", [f"Price {_rs(price)} is close to its worth of about {_rs(base)} ({m:+.0%})."]
-        return "fair", [f"Price {_rs(price)} is above its cash-flow worth of about {_rs(base)}, but only assumes {v['implied_growth']:.0%} "
-                        f"growth a year, close to the {seen:.0%} it has shown: a fair price for this business."]
-    assumes = (f"assumes {v['implied_growth']:.0%} growth a year" + (f", it has shown {seen:.0%}" if seen is not None else "")
-               if v.get("implied_growth") is not None else f"is {-m:.0%} above its worth of about {_rs(base)}")
-    return "expensive", [f"Price {_rs(price)} {assumes}: it becomes fair below {_rs(base)}."]
+        return "fair", [f"Price {_rs(price)} is above its {'book-based' if pb else 'cash-flow'} worth of about {_rs(base)}, but only assumes about "
+                        f"{implied:.0%} {what}, close to the {actual:.0%} it {'earns' if pb else 'has shown'}: a fair price for this business."]
+    gap = f"Price {_rs(price)} is {price / base - 1:.0%} above its worth of about {_rs(base)}"
+    if known:
+        gap += f" and assumes {implied:.0%} {what}; it {'earns' if pb else 'has shown'} {actual:.0%}"
+    return "expensive", [gap + f": it becomes fair below {_rs(base)}."]
 
 
 def decide(card: dict) -> dict | None:
