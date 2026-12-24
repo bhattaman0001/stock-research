@@ -137,11 +137,18 @@ def run_scan(key: str, progress=None, workers: int = 6, refresh: bool = True, me
             if progress:
                 progress(len(done), len(ms), row["symbol"])
     rows = _order([done[m["symbol"]] for m in ms if m["symbol"] in done])
-    universe = [r["return_6m"] for r in rows if not r["error"] and r.get("return_6m") is not None]
-    for r in rows:                                          # the 6-month call ranks each share against the others in this index
+    universe, asof = verdict.universe_returns(), verdict.ASOF.get("nifty200")     # ranked against Nifty 200, the same as the share card
+    if len(universe) < verdict.MIN_RANKED:                  # stored prices too old: rank within this scan instead
+        universe, asof = [r["return_6m"] for r in rows if not r["error"] and r.get("return_6m") is not None], day
+    try:
+        top200 = {m["symbol"] for m in members("nifty200")}
+    except Exception:
+        top200 = None
+    for r in rows:
         if not r["error"]:
             sv = verdict.short_decide({"kind": "stock", "return_6m": r.get("return_6m"), "quality": {"score": r.get("score")},
-                                       "flags": [""] * (r.get("flags") or 0), "value": None, "metrics": {}}, universe)
+                                       "flags": [""] * (r.get("flags") or 0), "value": None, "metrics": {},
+                                       "in_universe": None if top200 is None else r["symbol"] in top200}, universe, asof)
             r["short_call"] = sv["call"] if sv else None
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?)", (key, day, json.dumps(rows)))

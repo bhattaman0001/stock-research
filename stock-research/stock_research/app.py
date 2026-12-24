@@ -1531,7 +1531,7 @@ def _scanner_dialog() -> None:
                + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test. Strong business: health 60/100+, at most one warning. "
                "Fair price: within 15% of fair value, or the price assumes little more than the business shows (growth for companies, return on "
                "equity for banks and NBFCs; skipped for insurers). "
-               "Rising: above its 50- and 200-day averages. **6 months:** Invest when its last 6 months beat 80% of this index (and the "
+               "Rising: above its 50- and 200-day averages. **6 months:** Invest when its last 6 months beat 80% of Nifty 200 shares, the same as the share card (and the "
                "business is not weak); **Long run:** from business health and price against worth. — means scan again to see them.")
     mark = {True: "✅", False: "—", None: "n/a"}
     st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "6 months": r.get("short_call") or "—",

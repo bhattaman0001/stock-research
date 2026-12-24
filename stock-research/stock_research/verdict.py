@@ -102,7 +102,7 @@ MIN_RANKED = 50
 SHORT_COLOUR = {"Invest": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
 
 
-def short_decide(card: dict, universe: list[float]) -> dict | None:
+def short_decide(card: dict, universe: list[float], asof: str | None = None) -> dict | None:
     """{'call', 'colour', 'hold', 'exit', 'reasons', 'rank'} for holding at most 6 months, None for funds and trusts."""
     if card.get("kind") not in KINDS:
         return None
@@ -112,11 +112,16 @@ def short_decide(card: dict, universe: list[float]) -> dict | None:
         return {"call": "Not enough data", "colour": SHORT_COLOUR["Not enough data"], "hold": "", "exit": "", "reasons": [why], "rank": None}
     rank = sum(r < ret for r in universe) / len(universe)
     long_run = decide(card) or {}
-    reasons = [f"Up {ret:+.0%} in the last 6 months: better than {rank:.0%} of {len(universe)} large Indian shares."]
+    reasons = [f"Up {ret:+.0%} in the last 6 months: better than {rank:.0%} of {len(universe)} Nifty 200 shares"
+               + (f" (prices to {asof})" if asof else "") + "."]
     hold = exit_ = ""
     if long_run.get("business") == "weak":
         call = "Don't invest"
         reasons.append(long_run["reasons"][0] + " A weak business can fall hard, whatever its recent run.")
+    elif rank >= TOP and card.get("in_universe") is False:
+        call = "Wait"
+        reasons.append("In the top fifth, but this share is not in Nifty 200: the 10-year test only covered Nifty 200 shares, so the edge is "
+                       "not proven for it.")
     elif rank >= TOP:
         call, hold = "Invest", "6 months"
         exit_ = ("Hold the full 6 months, then check it again in 6 months. An early exit on a dip did not help: since 2017, top-fifth shares "
@@ -133,10 +138,12 @@ def short_decide(card: dict, universe: list[float]) -> dict | None:
 
 
 _universe: dict = {}
+ASOF: dict = {}                 # index -> the newest price date its returns were worked out to
 
 
 def universe_returns(key: str = "nifty200", today: str | None = None) -> list[float]:
-    """The last-6-month return of every share in the index with fresh stored prices, worked out once a day."""
+    """The last-6-month return of every share in the index with fresh stored prices. Kept for the day only when there are enough to
+    rank against; [] when the stored prices are older than 10 days or the member list cannot be read (the call is then Not enough data)."""
     import sqlite3
     from contextlib import closing
     from datetime import date
@@ -144,15 +151,22 @@ def universe_returns(key: str = "nifty200", today: str | None = None) -> list[fl
     today = today or date.today().isoformat()
     if (key, today) in _universe:
         return _universe[(key, today)]
-    syms = [m["symbol"] for m in scanner.members(key)]
-    out = []
-    with closing(sqlite3.connect(config.DB_PATH)) as conn:
-        newest = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0] or ""
-        for s in syms:
-            rows = conn.execute("SELECT date, close FROM prices WHERE symbol=? ORDER BY date DESC LIMIT ?", (s, DAYS_6M + 1)).fetchall()
-            if len(rows) == DAYS_6M + 1 and rows[0][0][:10] >= _days_before(newest, 10) and rows[-1][1]:
-                out.append(rows[0][1] / rows[-1][1] - 1)
-    _universe[(key, today)] = out
+    try:
+        syms = [m["symbol"] for m in scanner.members(key)]
+        out = []
+        with closing(sqlite3.connect(config.DB_PATH)) as conn:
+            newest = (conn.execute("SELECT MAX(date) FROM prices").fetchone()[0] or "")[:10]
+            if not newest or newest < _days_before(today, 10):
+                return []
+            for s in syms:
+                rows = conn.execute("SELECT date, close FROM prices WHERE symbol=? ORDER BY date DESC LIMIT ?", (s, DAYS_6M + 1)).fetchall()
+                if len(rows) == DAYS_6M + 1 and rows[0][0][:10] >= _days_before(newest, 10) and rows[-1][1]:
+                    out.append(rows[0][1] / rows[-1][1] - 1)
+    except Exception:
+        return []
+    if len(out) >= MIN_RANKED:
+        _universe[(key, today)] = out
+        ASOF[key] = newest
     return out
 
 

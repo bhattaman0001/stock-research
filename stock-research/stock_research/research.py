@@ -454,7 +454,14 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     close = df["close"]
     card["return_6m"] = float(close.iloc[-1] / close.iloc[-verdict.DAYS_6M - 1] - 1) if len(close) > verdict.DAYS_6M else None
     try:
-        card["short"] = verdict.short_decide(card, verdict.universe_returns())
+        card["short"] = None
+        if kind in verdict.KINDS:                       # funds and trusts get no 6-month call
+            from stock_research import scanner
+            try:
+                card["in_universe"] = symbol in {m["symbol"] for m in scanner.members("nifty200")}
+            except Exception:
+                card["in_universe"] = None
+            card["short"] = verdict.short_decide(card, verdict.universe_returns(), verdict.ASOF.get("nifty200"))
     except Exception as exc:
         card["short"] = None
         steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})

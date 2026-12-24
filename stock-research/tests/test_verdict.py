@@ -140,9 +140,38 @@ def test_too_little_to_rank_against_or_no_return_is_not_enough_data():
 
 def test_card_lines_give_the_6_month_verdict_first():
     from stock_research import research
-    c = {"short": {"call": "Invest", "hold": "6 months", "exit": "Sell sooner if it closes below its 50-day average (about ₹95 now)",
+    c = {"short": {"call": "Invest", "hold": "6 months", "exit": "Hold the full 6 months, then check it again in 6 months.",
                    "reasons": ["Up +45% in the last 6 months: better than 95% of 100 large Indian shares."]},
          "verdict": {"call": "Wait", "hold": "", "timing": None, "reasons": ["Business health 70/100 (strong)."]},
          "buy": [], "sell": [], "holding": {"range": "x", "why": []}, "stats": [], "headlines": []}
     lines = research.card_lines(c)
     assert lines[0].startswith("6-month verdict (Python rules): Invest, hold 6 months") and any(l.startswith("Verdict (Python rules): Wait") for l in lines)
+
+
+def test_the_reason_names_the_comparison_group_and_its_date():
+    v = verdict.short_decide(short_card(0.45) | {"in_universe": True}, UNIVERSE, asof="2026-12-24")
+    assert "better than 95% of 100 Nifty 200 shares (prices to 2026-12-24)" in v["reasons"][0]
+
+
+def test_a_share_outside_nifty_200_is_not_called_invest_on_untested_evidence():
+    v = verdict.short_decide(short_card(0.45) | {"in_universe": False}, UNIVERSE, asof="2026-12-24")
+    assert v["call"] == "Wait" and any("not in Nifty 200" in r for r in v["reasons"])
+
+
+def test_stale_or_short_universes_are_not_used_or_kept(monkeypatch, tmp_path):
+    import sqlite3
+    from stock_research import config, scanner
+    db = tmp_path / "p.db"
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE prices (symbol TEXT, date TEXT, close REAL)")
+        for i in range(60):
+            c.executemany("INSERT INTO prices VALUES (?,?,?)", [(f"S{i}", f"2026-{1 + d // 28:02d}-{1 + d % 28:02d}", 100 + d) for d in range(127)])
+    monkeypatch.setattr(config, "DB_PATH", db)
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": f"S{i}"} for i in range(60)])
+    verdict._universe.clear()
+    assert verdict.universe_returns("nifty200", today="2026-12-24") == []          # newest prices are from May: too old to compare
+    assert ("nifty200", "2026-12-24") not in verdict._universe                      # an empty answer is not kept for the day
+    assert len(verdict.universe_returns("nifty200", today="2026-05-10")) == 60
+    monkeypatch.setattr(scanner, "members", lambda key: 1 / 0)
+    verdict._universe.clear()
+    assert verdict.universe_returns("nifty200", today="2026-05-10") == []          # a failed member list gives Not enough data, no crash

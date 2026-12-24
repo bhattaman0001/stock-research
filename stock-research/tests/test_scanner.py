@@ -85,8 +85,11 @@ def test_a_background_scan_reports_progress_and_the_latest_scan_is_shown(monkeyp
     assert sorted(r["symbol"] for r in scanner.latest("nifty500")["rows"]) == ["X", "Y"]
 
 
-def test_a_scan_ranks_6_month_calls_within_the_index(monkeypatch):
+def test_with_old_stored_prices_a_scan_ranks_6_month_calls_within_the_index(monkeypatch):
+    from stock_research import verdict
     rets = {f"S{i}": (i - 30) / 100 for i in range(60)}                 # -30% .. +29%
+    monkeypatch.setattr(verdict, "universe_returns", lambda key="nifty200", today=None: [])           # stored prices too old
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": s} for s in rets])
     def fake(m, refresh=True):
         weak = m["symbol"] == "S59"
         return {"symbol": m["symbol"], "error": None, "passed": 1, "out_of": 3, "score": 30 if weak else 80, "flags": 0,
@@ -108,3 +111,16 @@ def test_find_shares_shows_both_calls_and_old_scans_still_open(monkeypatch):
     assert not at.exception
     df = at.dataframe[0].value
     assert list(df["6 months"]) == ["Invest", "—"] and list(df["Long run"]) == ["Invest · 5+ years", "—"]
+
+
+def test_find_shares_ranks_against_nifty_200_like_the_card(monkeypatch):
+    from stock_research import verdict
+    monkeypatch.setattr(verdict, "universe_returns", lambda key="nifty200", today=None: [i / 100 for i in range(-50, 50)])
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": "TOP"}, {"symbol": "OUT"}] if key == "nifty200" else [])
+    def fake(m, refresh=True):
+        return {"symbol": m["symbol"], "error": None, "passed": 1, "out_of": 3, "score": 80, "flags": 0, "return_6m": 0.45,
+                "long_call": "Invest", "long_hold": "3-5 years"}
+    monkeypatch.setattr(scanner, "check", fake)
+    ms = lambda k: [{"symbol": s, "name": s, "industry": ""} for s in ("TOP", "OUT2")]
+    calls = {r["symbol"]: r["short_call"] for r in scanner.run_scan("nifty500", members_fn=ms, workers=1, day="2026-12-02")["rows"]}
+    assert calls == {"TOP": "Invest", "OUT2": "Wait"}             # same ranking as the card; outside Nifty 200 is not an untested Invest
