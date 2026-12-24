@@ -249,7 +249,7 @@ def test_fact_ids_become_small_footnote_numbers():
     assert home._cite("slab rate [F16, F17]") == "slab rate :gray[¹⁶˒¹⁷]"
 
 
-def test_official_documents_are_grouped_with_their_age_and_ready_questions(app, monkeypatch):
+def test_official_documents_are_grouped_with_their_age(app, monkeypatch):
     from streamlit.testing.v1 import AppTest
     script = ("import streamlit as st\nfrom stock_research import app\n"
               "app._official_block({'symbol': 'ABC', 'name': 'Abc Ltd', 'official': ["
@@ -259,7 +259,7 @@ def test_official_documents_are_grouped_with_their_age_and_ready_questions(app, 
     assert not at.exception and home._official_summary([{"kind": "results"}, {"kind": "annual_report"}]) == "1 quarterly results · 1 annual report"
     text = " ".join(m.value for m in at.markdown)
     assert "[open ↗](<https://nse/x.pdf>)" in text and "saved file" in text and "undated" in text
-    assert [b.label for b in at.button] == ["What did the latest quarterly results say?", "What does the annual report say about risks?"]
+    assert not at.button                                                                  # no "ask about them": questions were removed
 
 
 def test_step_times_show_milliseconds_instead_of_zero_seconds():
@@ -356,7 +356,7 @@ def test_a_share_opens_with_one_verdict_and_no_time_frames(monkeypatch):
     at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
     text = md(at)
     assert not at.exception and "### :green[Invest]" in text and "5+ years" in text and "Buy now" in text and "30% above it" in text
-    assert "18% a year" in text and "52%" in text and "no dividend in the last year" in text            # business, profits, payouts, owners
+    assert "52%" in text and "no dividend in the last year" in text and " ".join(m.value for m in at.markdown).count("80/100") == 1   # said once on the card
     assert not any((s.key or "").startswith("hz_") for s in at.get("segmented_control"))
     labels = [e.label for e in at.expander]
     assert any("Is it a good business?" in l for l in labels) and not any("Should you buy" in l for l in labels)

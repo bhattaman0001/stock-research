@@ -227,8 +227,10 @@ def _health_block(card: dict, key: int | str = 0) -> None:
         word = "strong" if q >= 65 else "average" if q >= 45 else "weak"
         st.progress(q / 100, text=f"Health score **{q:.0f} out of 100**: a {word} business")
     groups: dict[str, list[dict]] = {}
+    shown_elsewhere = {"Who owns it?", "Is the price fair?"} if card.get("verdict") else set()    # owners line, and bar ④
     for g in card["gauges"]:
-        groups.setdefault(g["group"], []).append(g)
+        if g["group"] not in shown_elsewhere:
+            groups.setdefault(g["group"], []).append(g)
     for name, items in groups.items():
         strong, weak = sum(g["word"] == "Strong" for g in items), sum(g["word"] == "Weak" for g in items)
         answer, colour = GROUP_WORD.get(name) or (("Yes", "green") if strong > weak else ("Weak", "red") if weak > strong
@@ -411,9 +413,6 @@ def _before_you_decide(card: dict, setup: dict, pick: str | None = None) -> None
 OFFICIAL_ICON = {"results": ":material/receipt_long:", "presentation": ":material/slideshow:", "transcript": ":material/record_voice_over:",
                  "rating": ":material/star_half:", "announcement": ":material/campaign:", "annual_report": ":material/menu_book:",
                  "filing": ":material/description:", "regulator": ":material/gavel:"}
-OFFICIAL_ASK = {"results": "What did the latest quarterly results say?", "annual_report": "What does the annual report say about risks?",
-                "transcript": "What did management say on the latest earnings call?", "presentation": "What does the latest investor presentation say?",
-                "rating": "What is the latest credit rating and why?", "announcement": "What has the company announced recently?"}
 
 
 def _ago(date: str | None) -> str:
@@ -452,13 +451,6 @@ def _official_block(card: dict, key: int | str = 0) -> None:
         title = clean_headline(d["title"], 100)
         link = f" · [open ↗](<{d['url']}>)" if str(d["url"]).startswith("http") else " · saved file"
         st.markdown(f"{OFFICIAL_ICON.get(d['kind'], ':material/description:')} **{name}** · {_ago(d['date'])}{link}  \n:gray[{title}]")
-    asks = [OFFICIAL_ASK[k] for k in counts if k in OFFICIAL_ASK][:3]
-    if asks:
-        st.markdown("**Ask about them:**")
-        with st.container(horizontal=True):
-            for j, q in enumerate(asks):
-                st.button(q, key=f"official_ask_{key}_{j}", icon=":material/arrow_outward:", type="tertiary",
-                          on_click=_ask_instead_text, args=(f"{q} ({card['name']})",))
 
 
 
@@ -503,10 +495,8 @@ def _verdict_box(card: dict) -> None:
         if when := "  \n".join(x for x in (f"**Hold:** {v['hold']}" if v.get("hold") else "", f"**When:** {v['timing']}" if v.get("timing") else "") if x):
             st.markdown(when)
         st.markdown("\n".join(f"- {r}" for r in v["reasons"]))
-    q = (card.get("quality") or {}).get("score")
     st.markdown("\n".join([
-        f"- **Business:** {card.get('sector') or 'sector not known'}" + (f" · health {q:.0f}/100" if q is not None else ""),
-        f"- **Profits:** growing {pct(m.get('profit_cagr_all'))} a year · return on equity {pct(m.get('roe'))}",
+        f"- **Business:** {card.get('sector') or 'sector not known'}",
         f"- **Giving back:** {_giving_back(card)}",
         f"- **Owners:** founders and insiders {pct(m.get('promoter_holding'))} · institutions {pct(m.get('institutional_holding'))}"]))
 
@@ -884,8 +874,6 @@ def _scheme_view(t: dict) -> None:
     st.caption(DECISION_NOTE)
 
 
-def _ask_instead_text(text: str) -> None:
-    st.session_state["pending_question"] = text
 
 
 def _ask_instead(text: str) -> None:

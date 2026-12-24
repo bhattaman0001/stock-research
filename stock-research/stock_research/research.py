@@ -383,11 +383,11 @@ def headlines(symbol: str, limit: int = NEWS_ONE_LINERS, name: str = "") -> list
     df = news_view(symbol, 40)
     seen, out = set(), []
     for r in df.itertuples():
-        key = r.title.strip().lower()
+        title = r.title.rsplit(" - ", 1)[0]                          # Google appends " - Publisher" to the title
+        key = " ".join(title.lower().split())                        # the same story from two publishers counts once
         if key in seen or (name and not about_company(r.title, symbol, name)):
             continue
         seen.add(key)
-        title = r.title.rsplit(" - ", 1)[0]                          # Google appends " - Publisher" to the title
         out.append({"title": title, "source": r.source, "published": r.published, "tone": news.baseline_sentiment(title), "url": r.url})
         if len(out) == limit:
             break

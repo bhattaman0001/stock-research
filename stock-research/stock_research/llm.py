@@ -132,16 +132,31 @@ def embed_pending(batch: int = 32, embed=None) -> int:
         rows = conn.execute("SELECT c.chunk_id, c.text, d.doc_id, d.symbol, d.doc_type, d.title, d.source, d.published, d.url "
                             "FROM chunks c JOIN documents d ON d.doc_id = c.doc_id").fetchall()
     todo = [r for r in rows if r[0] not in done]
-    for i in range(0, len(todo), batch):
+    data = []
+    for i in range(0, len(todo), batch):                  # embed in batches, but save once: each save is a new file on disk
         part = todo[i:i + batch]
         vecs = embed_fn(config.EMBED_MODEL, [config.EMBED_DOC_PREFIX + r[1] for r in part])
-        data = [{"id": r[0], "vector": [float(x) for x in v], "text": r[1], "doc_id": r[2], "symbol": r[3] or "", "doc_type": r[4] or "",
-                 "title": r[5] or "", "source": r[6] or "", "published": r[7] or "", "url": r[8] or ""} for r, v in zip(part, vecs)]
+        data += [{"id": r[0], "vector": [float(x) for x in v], "text": r[1], "doc_id": r[2], "symbol": r[3] or "", "doc_type": r[4] or "",
+                  "title": r[5] or "", "source": r[6] or "", "published": r[7] or "", "url": r[8] or ""} for r, v in zip(part, vecs)]
+    if data:
         if table is None:
             table = db.create_table(VECTOR_TABLE, data=data)
         else:
             table.add(data)
+            _compact(table)
     return len(todo)
+
+
+MAX_FRAGMENTS = 20         # beyond this many small files LanceDB searches slow down (and it prints a warning): merge them
+
+
+def _compact(table) -> None:
+    """Merge the store's small files into a few large ones. Old versions over 7 days are cleaned up (LanceDB's default)."""
+    try:
+        if table.stats()["fragment_stats"]["num_fragments"] > MAX_FRAGMENTS:
+            table.optimize()
+    except Exception:
+        pass                                               # compaction is housekeeping: never let it break a lookup
 
 
 # ---------------------------------------------------------------- retrieval

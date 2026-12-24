@@ -69,3 +69,22 @@ def model_chat(answers):
     return chat
 
 
+
+
+def test_new_passages_are_saved_in_one_go_and_the_store_is_compacted(monkeypatch):
+    from contextlib import closing
+    calls = {"add": 0, "optimize": 0}
+    class Table:
+        def add(self, data): calls["add"] += 1
+        def stats(self): return {"fragment_stats": {"num_fragments": 25}}
+        def optimize(self): calls["optimize"] += 1
+    monkeypatch.setattr(llm, "_vector_db", lambda: None)
+    monkeypatch.setattr(llm, "_vector_table", lambda db=None: Table())
+    monkeypatch.setattr(llm, "_indexed_ids", lambda t: set())
+    rows = [(f"c{i}", "text", "d", "S", "bond_doc", "t", "s", "2026-12-24", "u") for i in range(70)]
+    class Conn:
+        def execute(self, *a): return type("R", (), {"fetchall": lambda self: rows})()
+        def close(self): pass
+    monkeypatch.setattr(llm.storage, "connect", lambda: Conn())
+    assert llm.embed_pending(embed=lambda m, texts: [[0.1, 0.2]] * len(texts)) == 70
+    assert calls == {"add": 1, "optimize": 1}                       # 70 passages, 3 embedding batches, 1 save, then compacted
