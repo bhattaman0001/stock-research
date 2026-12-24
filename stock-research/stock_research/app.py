@@ -695,12 +695,6 @@ def _lookup(text: str, found: dict | None = None, question: str = "", only: tupl
                 hint = f" Did you mean {' or '.join(close)}? Type it again." if close else ""
             what = {"listed": "listed on NSE or BSE", "fund": "among mutual funds", "scheme": "among government schemes"}.get(only[0], "")
             t["notice"] = f"Nothing {what} matched “{text}”.{hint}{digits} Check the spelling, or pick another type above."
-        elif matches and matches[0]["category"] == "fd":
-            only = None
-            t["choices"] = matches
-            _log("lookup", text, matches[0]["label"], notice="", errors=t["errors"], matches=1)
-            _choose(t["id"], matches[0])                     # an FD or a bond has no list to pick from: straight to its form
-            return t
     online = [m for m in matches if m["category"] in ("scheme", "listed", "fund")]
     t["choices"] = matches
     _log("lookup", text, "\n".join(f"{m['label']} · {m['detail']}" for m in matches), notice=t["notice"], errors=t["errors"], matches=len(matches))
@@ -845,41 +839,6 @@ def _rank_block(rk: dict, code: int, key) -> None:
         st.caption(f"{rk['count']} Direct-Growth funds with 3+ years of NAVs in {rk['category']}, from AMFI's list; NAVs refreshed weekly.")
 
 
-def _fd_view(t: dict) -> None:
-    i = t["id"]
-    _section("①", f"Your deposit{': ' + t['typed'] if t.get('typed') else ''}", "Type the terms from the bank's rate page, then press the button.")
-    with st.form(f"fd_form_{i}", border=True):
-        c = st.columns(3)
-        amount = c[0].number_input("Amount (₹)", min_value=1.0, value=100000.0, step=10000.0, format="%.0f", key=f"fd_amount_{i}")
-        rate = c[1].number_input("Interest rate (% a year)", min_value=0.0, max_value=20.0, value=7.0, step=0.05, key=f"fd_rate_{i}")
-        years = c[2].number_input("Years", min_value=0.1, value=1.0, step=0.5, key=f"fd_years_{i}")
-        c = st.columns(3)
-        comp = c[0].selectbox("Interest added", list(fixed_income.COMPOUNDING), help="How often interest is added to the deposit. Most banks: every 3 months.", key=f"fd_comp_{i}")
-        tax = _slab(c[1], "FD interest is taxed at your slab.", key=f"fd_tax_{i}")
-        infl = c[2].number_input("Expected price rise (% a year)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key=f"fd_infl_{i}",
-                                 help="Inflation: how fast prices rise. Used to show what the money can buy.")
-        if st.form_submit_button("Work it out", icon=":material/calculate:", type="primary"):
-            try:
-                t["fd_result"] = fixed_income.analyse_deposit(fixed_income.Deposit(amount, rate, years, fixed_income.COMPOUNDING[comp], tax, infl))
-                _log("analysis", t["text"], "\n".join(t["fd_result"]["notes"]), picked="Fixed deposit", category="fd",
-                     inputs={"amount": amount, "rate": rate, "years": years, "compounding": comp, "slab": tax, "inflation": infl})
-            except ValueError as exc:
-                st.error(str(exc))
-    if o := t.get("fd_result"):
-        put_in = o["deposit"].amount
-        st.success(f"Put in **{_amt(put_in)}** → **{_amt(o['maturity'])}** at the end. After tax you keep **{_amt(o['after_tax'])}**: "
-                   f"**{_amt(o['after_tax'] - put_in)}** more than you put in.", icon=":material/savings:")
-        with st.expander(f"② The details · {_amt(o['maturity'] - o['after_tax'])} tax, {o['real']:+.2%} a year after inflation",
-                         icon=":material/calculate:", key=f"fd_bar_{i}"), st.container(horizontal=True):
-            st.metric("You get at maturity", _amt(o["maturity"]), "before tax", delta_color="off", border=True)
-            st.metric("After tax", _amt(o["after_tax"]), f"tax about {_amt(o['maturity'] - o['after_tax'])}", delta_color="off", border=True)
-            st.metric("Yearly growth after tax", f"{o['yearly_after_tax']:.2%}", border=True)
-            st.metric("After inflation", f"{o['real']:+.2%} a year", "buys more at the end" if o["real"] > 0 else "buys less at the end",
-                      delta_color="normal" if o["real"] > 0 else "inverse", border=True,
-                      help="Above zero: your money buys more at the end. Below zero: less, even though the number grew.")
-        st.caption(" ".join(o["notes"][2:]) + " " + DECISION_NOTE)
-
-
 def _scheme_view(t: dict) -> None:
     i, s = t["id"], fixed_income.SCHEMES[t["scheme"]]
     st.subheader(s.name)
@@ -926,7 +885,7 @@ def _other_view(t: dict) -> None:
     st.button("Ask the model about it", icon=":material/forum:", on_click=_ask_instead, args=(t.get("typed", ""),), type="primary", key=f"ask_other_{t['id']}")
 
 
-VIEWS = {"scheme": _scheme_view, "listed": _listed_view, "fund": _fund_view, "fd": _fd_view, "other": _other_view}
+VIEWS = {"scheme": _scheme_view, "listed": _listed_view, "fund": _fund_view, "other": _other_view}
 
 
 def _answer(t: dict, model: str) -> None:
@@ -966,8 +925,6 @@ def _answer(t: dict, model: str) -> None:
         if subject:
             st.markdown(f"##### :material/forum: Your question: “{t['question']}”")
             _question_answer(t, model, subject)
-        elif t["view"] == "fd":
-            st.caption(f"Fill in the form above and press the button: then your question “{t['question']}” is answered from the result.")
 
 
 def _subject_of(t: dict) -> dict | None:
@@ -987,9 +944,6 @@ def _subject_of(t: dict) -> dict | None:
         sr = t.get("scheme_result") or fixed_income.analyse_scheme(s.key, min(fixed_income.DEFAULT_AMOUNT[s.how], s.max_amount or 1e12), 30.0)
         return {"symbol": None, "name": s.name, "sector": "Government small-savings scheme", "kind": "scheme", "amount": sr["amount"],
                 "slab": sr.get("slab", 30.0), "notes": sr["notes"]}
-    if fd := t.get("fd_result"):
-        return {"symbol": None, "name": "Fixed deposit", "sector": "Bank deposit", "kind": "fd", "amount": fd["deposit"].amount,
-                "slab": fd["deposit"].tax_pct, "notes": fd["notes"]}
     return None
 
 
@@ -1437,12 +1391,11 @@ def _clear_turns(store: str = "turns") -> None:
 INVEST_TYPES = {"share": ("Share, ETF or REIT", "ITC, Nifty BeES, Embassy Office Parks REIT"),
                 "fund": ("Mutual fund", "Parag Parikh Flexi Cap"),
                 "bond": ("Bond, NCD or G-Sec", "Navi Finserv NCD May 2028"),
-                "fd": ("Fixed deposit", "SBI FD 7% for 3 years"),
                 "scheme": ("Government scheme (PPF, NSC, MIS, SCSS…)", "Post Office Monthly Income Scheme"),
                 "plan": ("Plan my money", "Where should I put 5 lakh for 7 years?"),
                 "compare": ("Compare options", "MIS vs FD vs NSC for 5 lakh"),
                 "question": ("Ask a question", "Is MIS good for retirees?")}
-TYPE_CATEGORY = {"share": ("listed",), "fund": ("fund",), "fd": ("fd",), "scheme": ("scheme",)}
+TYPE_CATEGORY = {"share": ("listed",), "fund": ("fund",), "scheme": ("scheme",)}
 
 
 def _queue_prompt() -> None:
@@ -2146,7 +2099,7 @@ def _history_view(r: dict, model: str) -> None:
     try:
         st.session_state.setdefault(store, [])
         if first:                                             # run it as the type it was asked as (older entries: from what was saved)
-            cat = {"listed": "share", "compare": "compare", "plan": "plan", "bond": "bond", "fd": "fd", "scheme": "scheme", "fund": "fund"}
+            cat = {"listed": "share", "compare": "compare", "plan": "plan", "bond": "bond", "scheme": "scheme", "fund": "fund"}
             st.session_state["type_override"] = (r["meta"].get("type") or ("question" if r["kind"] == "ask" else cat.get(r["meta"].get("category"), "share")))
         _conversation(model, r["query"] if first else None)
     finally:
@@ -2204,15 +2157,14 @@ SIDEBAR_CSS = """<style>
 /* The time uses equal-width digits, so it does not shift as it changes */
 .st-key-hdr-time [data-testid="stCaptionContainer"] { font-variant-numeric: tabular-nums; }
 /* Result bars: a teal-tinted header you click, and a calmer panel inside once open, so the bar and its contents look different */
-[class*="st-key-bar_"] details, [class*="st-key-fund_bar"] details, [class*="st-key-fd_bar"] details {
+[class*="st-key-bar_"] details, [class*="st-key-fund_bar"] details {
   border: 1px solid rgba(15,118,110,.40) !important; border-left: 4px solid #0F766E !important; border-radius: .75rem; overflow: hidden; }
-[class*="st-key-bar_"] summary, [class*="st-key-fund_bar"] summary, [class*="st-key-fd_bar"] summary {
+[class*="st-key-bar_"] summary, [class*="st-key-fund_bar"] summary {
   background: rgba(15,118,110,.16); font-weight: 600; }
-[class*="st-key-bar_"] summary:hover, [class*="st-key-fund_bar"] summary:hover, [class*="st-key-fd_bar"] summary:hover { background: rgba(15,118,110,.26); }
-[class*="st-key-bar_"] details[open] > summary, [class*="st-key-fund_bar"] details[open] > summary, [class*="st-key-fd_bar"] details[open] > summary {
+[class*="st-key-bar_"] summary:hover, [class*="st-key-fund_bar"] summary:hover { background: rgba(15,118,110,.26); }
+[class*="st-key-bar_"] details[open] > summary, [class*="st-key-fund_bar"] details[open] > summary {
   border-bottom: 1px solid rgba(15,118,110,.35); }
-[class*="st-key-bar_"] [data-testid="stExpanderDetails"], [class*="st-key-fund_bar"] [data-testid="stExpanderDetails"],
-[class*="st-key-fd_bar"] [data-testid="stExpanderDetails"] { background: rgba(128,128,128,.06); padding-top: .9rem; }
+[class*="st-key-bar_"] [data-testid="stExpanderDetails"], [class*="st-key-fund_bar"] [data-testid="stExpanderDetails"] { background: rgba(128,128,128,.06); padding-top: .9rem; }
 /* The chat box sits at the top and stays in view while you scroll the answers below it */
 .st-key-ask-bar { position: sticky; top: 3.5rem; z-index: 50; background: var(--st-background-color, #0B0D12); padding: .35rem 0; }
 /* Phones: the history list is one compact line pair per query (question, then when and what), no result line or footnote */

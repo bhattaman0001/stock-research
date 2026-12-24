@@ -118,11 +118,12 @@ def test_every_query_and_its_answer_stay_on_the_page_like_a_chat(app, monkeypatc
 
 def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.selectbox(key="inv_type").set_value("fd"); app.chat_input(key="chat_input").set_value("SBI FD").run()                    # an FD has no list: straight to its form
+    app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
+    app.button(key="choice_0_0").click().run()
     app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("PPF").run()
     app.button(key="choice_1_0").click().run()
-    app.get("form_submit_button")[-1].click().run()                        # the FD form from the first query (newest is on top)
-    assert not app.exception and "You get at maturity" in [m.label for m in app.metric] and "PPF" in md(app)
+    app.get("form_submit_button")[-1].click().run()                        # the MIS form from the first query (newest is on top)
+    assert not app.exception and "Paid to you every month" in [m.label for m in app.metric] and "PPF" in md(app)
 
 
 
@@ -209,16 +210,6 @@ def test_a_mutual_fund_is_listed_and_picking_it_shows_its_returns(app, monkeypat
     assert seen["subject"]["name"].startswith("Abc Flexi Cap Fund") and seen["subject"]["kind"] == "fund_equity"
 
 
-def test_a_fixed_deposit_is_worked_out_after_tax_and_inflation(app, monkeypatch):
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    app.selectbox(key="inv_type").set_value("fd"); app.chat_input(key="chat_input").set_value("SBI FD").run()
-    slab = next(sb for sb in app.selectbox if sb.label == "Your income-tax slab")
-    assert slab.options[0].startswith("0%") and slab.value == 30                            # a fixed list, not a typed number
-    slab.set_value(10)
-    app.get("form_submit_button")[0].click().run()
-    assert not app.exception and [m.label for m in app.metric][-4:] == ["You get at maturity", "After tax", "Yearly growth after tax", "After inflation"]
-    assert app.metric[-4].value == "₹1,07,186"                                       # ₹1 lakh at 7% added quarterly for a year
-    assert app.metric[-3].value == "₹1,06,467"                                       # 10% slab: tax ₹718.59 on ₹7,185.90 interest
 
 
 def test_something_else_is_handed_to_the_question_section(app, monkeypatch):
