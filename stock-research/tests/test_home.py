@@ -340,3 +340,41 @@ def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(a
     app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
     assert not app.exception and "Buy a small part" in md(app) and "**A+** stable (CARE, Oct 2026) · secured" in md(app) and not app.metric
     assert "From 1 document (1 official)" in md(app) and [e.label for e in app.expander][-1].startswith("More")        # details folded away
+
+
+VERDICT_CARD = {"verdict": {"call": "Invest", "colour": "green", "hold": "5+ years", "timing": "Buy now", "business": "strong", "price": "cheap",
+                            "reasons": ["Business health 80/100 (strong).", "Worth about ₹130 against a price of ₹100: 30% above it."]},
+                "metrics": {"profit_cagr_all": 0.18, "roe": 0.20, "promoter_holding": 0.52, "institutional_holding": 0.31}}
+
+
+def test_a_share_opens_with_one_verdict_and_no_time_frames(monkeypatch):
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(products, "search_funds", lambda q: [])
+    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
+    monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | VERDICT_CARD | {"symbol": sym, "name": name})
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    text = md(at)
+    assert not at.exception and "### :green[Invest]" in text and "5+ years" in text and "Buy now" in text and "30% above it" in text
+    assert "18% a year" in text and "52%" in text and "no dividend in the last year" in text            # business, profits, payouts, owners
+    assert not any((s.key or "").startswith("hz_") for s in at.get("segmented_control"))
+    labels = [e.label for e in at.expander]
+    assert any("Is it a good business?" in l for l in labels) and not any("Should you buy" in l for l in labels)
+
+
+def test_an_etf_has_no_verdict_box(app, monkeypatch):
+    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "NIFTYBEES", "name": "Nifty BeES", "kind": "etf", "exchange": "NSE", "quote_type": "ETF"}])
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("niftybees").run()
+    assert not app.exception and "### :green[Invest]" not in md(app)
+
+
+def test_a_verdict_card_has_no_old_checklist_bar(monkeypatch):
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(products, "search_funds", lambda q: [])
+    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
+    wait = {"verdict": {**VERDICT_CARD["verdict"], "call": "Wait", "colour": "gray", "hold": "", "timing": None}, "metrics": VERDICT_CARD["metrics"]}
+    monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | wait | {"symbol": sym, "name": name})
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    assert not at.exception and "### :gray[Wait]" in md(at) and not any("Before you decide" in e.label for e in at.expander)
+    assert "" not in [m.value for m in at.markdown]                                       # no empty line when there is no hold or timing

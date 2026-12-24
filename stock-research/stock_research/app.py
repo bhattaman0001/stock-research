@@ -480,6 +480,37 @@ def _news_mood(card: dict) -> tuple[str, str]:
     return ("mostly good news", "green") if up > down else ("mostly bad news", "red") if down > up else ("mixed news", "gray")
 
 
+def _giving_back(card: dict) -> str:
+    """Dividends paid in the last 365 days as a share of today's price."""
+    from stock_research import fundamentals
+    try:
+        d = fundamentals.load_dividends(card["symbol"])
+        paid = float(d[d.index >= pd.Timestamp.now() - pd.Timedelta(days=365)].sum()) if len(d) else 0.0
+    except Exception:
+        paid = 0.0
+    price = (card.get("facts") or {}).get("close")
+    if not paid or not price:
+        return "no dividend in the last year"
+    return f"₹{paid:,.2f} a share in dividends over the last year ({paid / price:.1%} of the price)"
+
+
+def _verdict_box(card: dict) -> None:
+    """The one call first: invest or not, for how long and when, with each reason's number; then the business in four lines."""
+    v, m = card["verdict"], card.get("metrics") or {}
+    pct = lambda x: "not known" if x is None else f"{x:.0%}"
+    with st.container(border=True):
+        st.markdown(f"### :{v['colour']}[{v['call']}]")
+        if when := "  \n".join(x for x in (f"**Hold:** {v['hold']}" if v.get("hold") else "", f"**When:** {v['timing']}" if v.get("timing") else "") if x):
+            st.markdown(when)
+        st.markdown("\n".join(f"- {r}" for r in v["reasons"]))
+    q = (card.get("quality") or {}).get("score")
+    st.markdown("\n".join([
+        f"- **Business:** {card.get('sector') or 'sector not known'}" + (f" · health {q:.0f}/100" if q is not None else ""),
+        f"- **Profits:** growing {pct(m.get('profit_cagr_all'))} a year · return on equity {pct(m.get('roe'))}",
+        f"- **Giving back:** {_giving_back(card)}",
+        f"- **Owners:** founders and insiders {pct(m.get('promoter_holding'))} · institutions {pct(m.get('institutional_holding'))}"]))
+
+
 def _at_a_glance(card: dict) -> None:
     """One friendly sentence for the next few months, then three small tags: the company, the news, the last year."""
     f, setup = card.get("facts") or {}, card.get("setup") or {}
@@ -572,11 +603,11 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         q = _quote(card["symbol"])
         price, chg = (q["price"], q["change_pct"]) if q else (f["close"], f.get("change_pct"))
         bars.append((f"Price today · {_money(price)}" + (f" ({'up' if chg >= 0 else 'down'} {abs(chg):.2f}%)" if chg is not None else ""), ":material/payments:", lambda: _price_block(card)))
-    if setup:
+    if setup and not card.get("verdict"):                      # funds and trusts: no business verdict, so their own buy view stays
         mid = (setup.get("horizons") or {}).get("medium")
         verdict = VERDICT[mid["decision"]][2] if mid else "too new to judge"
         bars.append((f"Should you buy, and how many? · {verdict}", ":material/shopping_cart:", lambda: _invest_block(card, key)))
-    elif card.get("buy") and card.get("kind") != "index":       # no decision panel (too little price history): the checklist still helps
+    elif card.get("buy") and card.get("kind") != "index" and not card.get("verdict"):       # no decision panel (too little price history): the checklist still helps
         bars.append(("Before you decide", ":material/checklist:", lambda: _before_you_decide(card, {})))
     if card["gauges"]:
         qs = (card.get("quality") or {}).get("score")
@@ -615,7 +646,10 @@ def render_card(card: dict, key: int | str = 0) -> None:
     failed = [s for s in card["steps"] if not s["ok"]]
     if failed:
         st.warning("Some data could not be fetched, so parts of this card may be missing or old: " + "; ".join(f"{s['step']} ({s['detail']})" for s in failed))
-    _at_a_glance(card)
+    if card.get("verdict"):
+        _verdict_box(card)
+    else:
+        _at_a_glance(card)
     for n, (label, icon, draw) in enumerate(_card_bars(card, key)):   # drawn at their own height (a fixed-height placeholder clipped them)
         with st.expander(label, icon=icon, key=f"bar_{key}_{n}"):
             draw()

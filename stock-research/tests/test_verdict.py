@@ -71,3 +71,8 @@ def test_card_lines_start_with_the_verdict():
          "buy": [], "sell": [], "holding": {"range": "x", "why": []}, "stats": [], "headlines": []}
     lines = research.card_lines(c)
     assert lines[0].startswith("Verdict (Python rules): Invest, hold 5+ years") and lines[1] == "Verdict reason: Business health 80/100 (strong)."
+
+
+def test_a_fair_price_by_growth_says_why_it_is_fair():
+    v = verdict.decide(card(score=85, margin=-0.24, growth=0.05, implied=0.06))
+    assert v["call"] == "Invest" and any("only assumes 6% growth a year, close to the 5% it has shown" in r for r in v["reasons"])

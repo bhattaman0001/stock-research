@@ -35,9 +35,12 @@ def _price(v: dict | None) -> tuple[str | None, list[str]]:
                         "so it is treated as only fairly priced."]
     if m >= CHEAP:
         return "cheap", [f"Worth about {_rs(base)} against a price of {_rs(price)}: {m:.0%} above it."]
-    if valuation.is_fair(v):
-        return "fair", [f"Price {_rs(price)} is close to its worth of about {_rs(base)} ({m:+.0%})."]
     seen = v.get("inputs", {}).get("growth_seen")
+    if valuation.is_fair(v):
+        if m >= valuation.DEAR or v.get("implied_growth") is None or seen is None:
+            return "fair", [f"Price {_rs(price)} is close to its worth of about {_rs(base)} ({m:+.0%})."]
+        return "fair", [f"Price {_rs(price)} is above its cash-flow worth of about {_rs(base)}, but only assumes {v['implied_growth']:.0%} "
+                        f"growth a year, close to the {seen:.0%} it has shown: a fair price for this business."]
     assumes = (f"assumes {v['implied_growth']:.0%} growth a year" + (f", it has shown {seen:.0%}" if seen is not None else "")
                if v.get("implied_growth") is not None else f"is {-m:.0%} above its worth of about {_rs(base)}")
     return "expensive", [f"Price {_rs(price)} {assumes}: it becomes fair below {_rs(base)}."]
