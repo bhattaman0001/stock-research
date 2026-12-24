@@ -1,0 +1,65 @@
+import re
+
+import pytest
+
+from stock_research import verdict
+
+
+def card(score=80, flags=(), margin=0.30, growth=0.18, roe=0.20, trend="uptrend", kind="stock", value=True, implied=0.08):
+    v = None
+    if value:
+        base = 100 * (1 + margin)
+        v = {"ok": True, "margin": margin, "price": 100.0, "cases": {"bear": base * 0.7, "base": base, "bull": base * 1.4},
+             "implied_growth": implied, "inputs": {"growth_seen": growth}}
+    return {"symbol": "ABC", "kind": kind, "sector": "Industrials", "quality": {"score": score}, "flags": list(flags), "value": v,
+            "snap": {"trend": trend}, "metrics": {"profit_cagr_all": growth, "roe": roe}}
+
+
+@pytest.mark.parametrize("kw, call, hold", [
+    (dict(score=80, margin=0.30, growth=0.18, roe=0.20), "Invest", "5+ years"),
+    (dict(score=70, margin=0.0, growth=0.10, roe=0.12, implied=0.08), "Invest", "3-5 years"),
+    (dict(score=55, margin=0.30), "Invest small", "until it reaches about ₹130"),
+])
+def test_a_good_business_at_a_good_price_is_an_invest_with_a_duration(kw, call, hold):
+    v = verdict.decide(card(**kw))
+    assert v["call"] == call and hold in v["hold"]
+
+
+def test_a_strong_business_at_a_stretched_price_is_a_wait_with_the_price_it_becomes_fair_at():
+    v = verdict.decide(card(score=70, margin=-0.40, growth=0.08, implied=0.30))
+    assert v["call"] == "Wait" and any("becomes fair below ₹60" in r for r in v["reasons"])
+
+
+@pytest.mark.parametrize("kw, call", [
+    (dict(score=55, margin=0.0, growth=0.10, implied=0.08), "Wait"),
+    (dict(score=55, margin=-0.40, growth=0.08, implied=0.30), "Don't invest"),
+    (dict(score=40), "Don't invest"),
+    (dict(score=80, flags=("debt above equity", "profit shrank")), "Don't invest"),
+    (dict(score=None), "Not enough data"),
+])
+def test_weak_or_average_businesses_without_a_price_edge_are_not_investments(kw, call):
+    assert verdict.decide(card(**kw))["call"] == call
+
+
+def test_no_fair_price_is_judged_on_the_business_and_said_so():
+    v = verdict.decide(card(score=80, value=False))
+    assert v["call"] == "Invest" and any("fair price could not be worked out" in r for r in v["reasons"])
+
+
+def test_a_worth_far_above_the_price_is_treated_as_fair_with_a_data_note():
+    v = verdict.decide(card(score=55, margin=1.5))
+    assert v["call"] == "Wait" and any("too good to be true" in r for r in v["reasons"])        # average + fair, not average + cheap
+
+
+def test_the_chart_only_sets_the_timing():
+    assert verdict.decide(card(trend="downtrend"))["timing"] == "Buy in 3 parts over 3 months"
+    assert verdict.decide(card(trend="uptrend"))["timing"] == "Buy now"
+    assert verdict.decide(card(trend="downtrend"))["call"] == verdict.decide(card(trend="uptrend"))["call"] == "Invest"
+    assert verdict.decide(card(score=40))["timing"] is None
+
+
+def test_funds_and_trusts_get_no_business_verdict_and_reasons_carry_numbers():
+    assert verdict.decide(card(kind="etf")) is None and verdict.decide(card(kind="reit")) is None
+    for kw in (dict(), dict(score=55, margin=0.3), dict(score=70, margin=-0.4, implied=0.3), dict(score=40)):
+        v = verdict.decide(card(**kw))
+        assert v["reasons"] and all(re.search(r"\d", r) for r in v["reasons"]) and "share" not in v["hold"]
