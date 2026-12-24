@@ -43,15 +43,6 @@ def test_verdicts():
     assert ledger.verdict(0, 0.5) == "not scored"
 
 
-def test_a_plan_is_checked_against_its_own_range():
-    plans = [{"style": "balanced", "label": "Balanced", "equity": 50000.0,
-              "sim": {"final": {"p10": 105000.0, "p50": 115000.0, "p90": 130000.0}},
-              "parts": [{"amount": 50000.0, "rate": 7.0, "years": 1, "after_tax_interest": 3500.0}],
-              "funds": [{"code": 9, "name": "Fund", "amount": 50000.0}]}]
-    assert ledger.record_plan(100000.0, 1, plans, made=date(2026, 1, 1)) == 1
-    nav = pd.Series([10.0, 13.0], index=pd.to_datetime(["2026-01-01", "2027-01-04"]))
-    assert ledger.check_due(today=date(2027, 2, 1), nav_fn=lambda code: nav) == 1
-    assert ledger.scorecard()["plans"] == {"inside the range": 1}      # 53,500 fixed + 65,000 equity = 118,500
 
 
 def test_the_backtest_replays_the_rules_and_reports_each_kind_of_call():

@@ -35,16 +35,12 @@ def test_the_screen_logs_lookups_analyses_and_answers_and_a_new_session_still_ha
     at.selectbox(key="inv_type").set_value("scheme"); at.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
     at.button(key="choice_0_0").click().run()
     at.get("form_submit_button")[0].click().run()
-    at.selectbox(key="inv_type").set_value("question"); at.chat_input(key="chat_input").set_value("Is it good for income?").run()
-    assert not at.exception and [r["kind"] for r in storage.recent(10)] == ["ask", "analysis", "lookup"]
-    ask = storage.recent(1)[0]
-    assert ask["response"] == "**Bottom line:** ₹3,083 a month [F1]." and ask["meta"]["model"] == "gemma4:12b" and ask["meta"]["unsupported_numbers"] == []
-    assert "Monthly Income Scheme" in ask["meta"]["about"] and ask["meta"]["fact_sheet"] == "[F1] Pays ₹3,083 a month."
+    assert not at.exception and [r["kind"] for r in storage.recent(10)] == ["analysis", "lookup"]
     analysis = storage.recent(1, kind="analysis")[0]
     assert "₹" in analysis["response"] and analysis["meta"]["inputs"]["slab"] == 30.0
     fresh = AppTest.from_string(SCRIPT, default_timeout=30).run()                       # a page refresh is a brand-new session
     assert not fresh.exception and any(b.key and b.key.startswith("hist_") for b in fresh.button)
-    assert len(storage.recent(10)) == 3                                                  # the saved entries are still there
+    assert len(storage.recent(10)) == 2                                                  # the saved entries are still there
 
 
 def _offline(monkeypatch, context):
@@ -57,28 +53,8 @@ def _offline(monkeypatch, context):
     return calls
 
 
-def test_history_is_a_short_list_and_opens_in_its_own_closable_tab(monkeypatch):
-    calls = _offline(monkeypatch, "[F1] Pays ₹3,083 a month.")
-    old = "**Bottom line:** It pays ₹3,083 a month [F1] and suits someone who needs a monthly income. " * 3
-    row = storage.record("ask", "Is MIS good for retirees?", old, model="gemma4:12b", seconds=12.0, fact_sheet="[F1] Pays ₹3,083 a month.",
-                         prompt_version=assistant.PROMPT_VERSION)
-    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    caps = " ".join(c.value for c in at.sidebar.caption)
-    assert "Question" in caps and caps.count("It pays ₹3,083 a month and suits someone who needs a monthly income.") == 1 and "[F1]" not in caps
-    # the first sentence of the answer only, not the whole answer
-    at.button(key=f"hist_{row['id']}").click().run()
-    assert not at.exception and [t.label for t in at.tabs][0].endswith("Current chat") and "Is MIS good for retirees? · " in at.tabs[1].label and len(at.tabs) == 2
-    assert calls == [] and "nothing new since" in " ".join(m.value for m in at.markdown)        # same facts: the saved answer, no model call
-    at.button(key=f"close_{row['id']}").click().run()
-    assert not at.exception and len(at.tabs) == 0
 
 
-def test_a_reopened_question_is_written_again_when_new_data_came_in(monkeypatch):
-    calls = _offline(monkeypatch, "[F1] Pays ₹3,100 a month.")
-    row = storage.record("ask", "Is MIS good for retirees?", "**Bottom line:** old.", model="gemma4:12b", seconds=12.0, fact_sheet="[F1] Pays ₹3,083 a month.")
-    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.button(key=f"hist_{row['id']}").click().run()
-    assert not at.exception and calls == [1] and "new data since" in " ".join(m.value for m in at.markdown)
 
 
 def test_a_share_seen_before_is_worded_differently_from_a_new_one(monkeypatch):
@@ -100,7 +76,7 @@ def test_clear_history_empties_the_database_and_the_log_file():
 
 def test_an_emptied_history_tab_offers_a_rerun_not_a_second_welcome_page(monkeypatch):
     _offline(monkeypatch, "[F1] x")
-    row = storage.record("ask", "Is MIS good?", "**Bottom line:** old.", model="gemma4:12b", seconds=1.0, fact_sheet="[F1] x")
+    row = storage.record("lookup", "PPF", "Public Provident Fund (PPF)", type="scheme", matches=1)
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.button(key=f"hist_{row['id']}").click().run()
     at.session_state[f"hist_turns_{row['id']}"] = []
@@ -122,9 +98,3 @@ def test_a_looked_up_share_is_summarised_by_its_decisions():
                       "1 year+: :red[Don't buy now]")
 
 
-def test_an_answer_saved_under_older_instructions_is_written_again_even_with_the_same_facts(monkeypatch):
-    calls = _offline(monkeypatch, "[F1] x")
-    row = storage.record("ask", "Is gold a good investment?", "**Bottom line:** not worked out here.", model="gemma4:12b", seconds=0.0, fact_sheet="[F1] x")
-    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.button(key=f"hist_{row['id']}").click().run()
-    assert not at.exception and calls == [1]

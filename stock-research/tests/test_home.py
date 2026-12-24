@@ -45,7 +45,7 @@ def test_the_screen_opens_with_one_chat_box_and_every_local_model_listed(app):
     assert not app.get("button_group") or "Look up any investment" not in app.get("button_group")[0].options      # no more two tabs
     assert app.selectbox(key="ask_model").options == ["qwen2.5:7b-instruct", "gemma4:12b"]
     assert app.selectbox(key="ask_model").value == "gemma4:12b"                       # the default writer, chosen by the side-by-side test
-    assert app.chat_input(key="chat_input") and "What can this app do?" in [e.label for e in app.expander]
+    assert app.chat_input(key="chat_input") and not app.expander
     assert not any(jargon in md(app) for jargon in ("REIT", "ETF", "RSI", "ROE"))                  # the first screen uses everyday words
 
 
@@ -113,7 +113,7 @@ def test_every_query_and_its_answer_stay_on_the_page_like_a_chat(app, monkeypatc
     heads = " ".join(s.value for s in app.subheader)
     assert "AAA Ltd" in heads and "BBB Ltd" in heads and heads.index("BBB Ltd") < heads.index("AAA Ltd")     # newest first, right under the chat box
     app.button(key="clear_turns").click().run()
-    assert not app.chat_message and "What can this app do?" in [e.label for e in app.expander]
+    assert not app.chat_message and not app.expander
 
 
 def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
@@ -140,27 +140,8 @@ def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
 
 
 
-def test_a_follow_up_question_is_routed_to_the_question_agent_with_the_analysed_names_facts(app, monkeypatch):
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
-    seen = {}
-    def fake_reply(history, question, symbol, model, stream=None, subject=None):
-        seen.update(symbol=symbol, model=model, subject=subject, question=question)
-        yield from ("It is ", "fine.")
-    monkeypatch.setattr(assistant, "reply", fake_reply)
-    app.selectbox(key="ask_model").set_value("gemma4:12b").run()
-    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is its debt a problem?").run()
-    assert not app.exception and seen["symbol"] == "ABC" and seen["model"] == "gemma4:12b" and seen["question"] == "Is its debt a problem?"
-    assert any(n.startswith("Buying, question") for n in seen["subject"]["notes"]) and any(n.startswith("Selling, question") for n in seen["subject"]["notes"])
-    assert [m.name for m in app.chat_message] == ["user", "assistant"] * 2 and "Ask a question" in md(app) and "It is fine." in md(app)
 
 
-def test_a_general_question_goes_to_the_question_agent_without_a_subject(app, monkeypatch):
-    seen = {}
-    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject, q=q) or iter(["**In short:** fine."]))
-    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is gold a good investment?").run()
-    assert not app.exception and seen == {"subject": None, "q": "Is gold a good investment?"} and "Ask a question" in md(app)
-    assert not app.get("button") or not any((b.key or "").startswith("choice_") for b in app.button)         # no investment search ran
 
 
 
@@ -169,8 +150,6 @@ def test_a_stopped_model_does_not_block_looking_things_up(monkeypatch):
     monkeypatch.setattr(assistant, "chat_models", lambda: 1 / 0)
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     assert not at.exception and "The local model is not running." in [e.value for e in at.error] and at.chat_input(key="chat_input")
-    at.selectbox(key="inv_type").set_value("question"); at.chat_input(key="chat_input").set_value("Is Tata good for the long term?").run()
-    assert not at.exception and "Start the local model above" in " ".join(i.value for i in at.info)
 
 
 @pytest.mark.parametrize("hour, state, colour", [(10, "open", "46,160,67"), (9, "pre-open", "245,166,35"), (20, "closed", None)])
@@ -204,23 +183,10 @@ def test_a_mutual_fund_is_listed_and_picking_it_shows_its_returns(app, monkeypat
     assert later["Last 1 year"].value == "10.0% a year" and later["Last 5 years"].value == "too new" and "→" in later["Last 1 year"].delta
     bars = [e.label for e in app.expander if e.label[0] in "①②③"]
     assert bars == ["① How it has done · 6.6% a year over 3 years", "② The rough patches · hardly any fall so far", "③ Good to know · all good"]
-    seen = {}
-    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter(["ok"]))
-    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("How risky is this fund?").run()
-    assert seen["subject"]["name"].startswith("Abc Flexi Cap Fund") and seen["subject"]["kind"] == "fund_equity"
 
 
 
 
-def test_something_else_is_handed_to_the_question_section(app, monkeypatch):
-    monkeypatch.setattr(market_data, "search_listed", lambda q: [])
-    asked = []
-    def fake_reply(history, question, symbol, model, stream=None, subject=None):
-        asked.append(question)
-        yield "PPF is a government savings scheme."
-    monkeypatch.setattr(assistant, "reply", fake_reply)
-    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is bitcoin a good investment?").run()
-    assert not app.exception and asked and "bitcoin" in asked[0] and "Ask a question" in md(app)
 
 
 @pytest.mark.parametrize("text, first", [("SBI FD", "fd"), ("Bajaj Finance fixed deposit", "fd"), ("Navi Finserv NCD", "bond"), ("7.26% G-Sec", "bond"),
@@ -244,10 +210,6 @@ def test_post_office_monthly_income_scheme_is_found_and_pays_monthly(app, monkey
     app.get("form_submit_button")[0].click().run()
     assert not app.exception and [m.label for m in app.metric] == ["You put in", "Paid to you every month", "Tax on the interest", "Back to you at the end"]
     assert app.metric[1].value == "₹617" and app.metric[3].value == "₹1,00,000"           # 7.4% of ₹1 lakh / 12; the deposit comes back
-    seen = {}
-    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: seen.update(subject=subject) or iter(["ok"]))
-    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("Is it good for income?").run()
-    assert "Monthly Income Scheme" in seen["subject"]["name"] and seen["subject"]["amount"] == 100000.0          # the amount typed in the form is used
 
 
 def test_scheme_limits_are_enforced(app, monkeypatch):
@@ -261,9 +223,6 @@ def test_scheme_limits_are_enforced(app, monkeypatch):
 
 
 
-@pytest.mark.parametrize("light, strength, level", [("pro", 2, 2), ("pro", 1, 1), ("neutral", 2, 0), ("con", 1, -1), ("con", 2, -2)])
-def test_direction_and_strength_map_onto_one_five_step_scale(light, strength, level):
-    assert home.signal_level(light, strength) == level
 
 
 def test_good_to_know_shows_the_one_concern_that_needs_care(app, monkeypatch):
@@ -333,11 +292,6 @@ def test_a_plain_answer_ending_with_who_it_suits_keeps_that_line_as_its_own_sect
     assert [t for t, _ in parts] == ["", "Who it suits"] and "**Not for:**" in parts[1][1]
 
 
-def test_a_term_the_app_explains_is_answered_at_once_without_the_model(app, monkeypatch):
-    monkeypatch.setattr(assistant, "reply", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no model for this")))
-    app.selectbox(key="inv_type").set_value("question"); app.chat_input(key="chat_input").set_value("What is P/E?").run()
-    text = md(app) + " ".join(c.value for c in app.caption)
-    assert not app.exception and "Price compared with yearly profit (P/E)" in text and "Instant answer" in text and "ChatGPT" in text
 
 
 def test_business_health_is_one_plain_row_per_question():

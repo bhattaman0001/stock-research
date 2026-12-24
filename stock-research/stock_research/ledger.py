@@ -2,7 +2,7 @@
 replayed on past prices. This is how much to trust a decision, as numbers instead of a feeling.
 
 Parts (each section below keeps its own notes):
-  record: one row per share decision (per time frame) and per plan, in research.db (table decisions).
+  record: one row per share decision (per time frame), in research.db (table decisions).
   check: when a decision's time is up, what really happened: the price then, the return, and whether the call was right.
   backtest: the decision panel's rules run on every 5th trading day of a share's past, and what followed each kind of call.
   scorecard: all checked decisions summed up: how often each kind of call was right.
@@ -35,7 +35,7 @@ def _connect():
 
 # ====================================================================================================
 # record
-# One row per share decision per time frame, and one per plan style. The same share on the same day is written once, so looking it
+# One row per share decision per time frame. The same share on the same day is written once, so looking it
 # up again (or pressing Analyse with other money) does not count the same call twice.
 # ====================================================================================================
 
@@ -60,29 +60,10 @@ def record_share(setup: dict) -> int:
     return n
 
 
-def record_plan(amount: float, years: float, plans: list[dict], made: date | None = None) -> int:
-    """Write each of the three plans with its predicted range, to be checked when its years are up."""
-    made = made or date.today()
-    due = (made + timedelta(days=round(years * 365.25))).isoformat()
-    n = 0
-    with closing(_connect()) as conn, conn:
-        for pl in plans:
-            f = pl["sim"]["final"]
-            detail = {"amount": amount, "years": years, "p10": f["p10"], "p50": f["p50"], "p90": f["p90"], "equity": pl["equity"],
-                      "fixed": [{"amount": x["amount"], "rate": x["rate"], "years": x["years"], "after_tax_interest": x["after_tax_interest"]}
-                                for x in pl["parts"]],
-                      "funds": [{"code": x["code"], "name": x["name"], "amount": x["amount"]} for x in pl["funds"]]}
-            row_id = storage.make_id("plan", f"{amount:.0f}", f"{years:g}", pl["style"], made.isoformat())
-            n += conn.execute("INSERT OR IGNORE INTO decisions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                              (row_id, datetime.now().isoformat(timespec="seconds"), "plan", f"₹{amount:,.0f} for {years:g} years",
-                               pl["style"], made.isoformat(), due, amount, pl["label"], None, json.dumps(detail))).rowcount
-    return n
-
-
 # ====================================================================================================
 # check
 # A buy call is right if the price was higher when it fell due; an avoid call is right if it was not. A wait call is not scored
-# (it says neither). A plan is checked against its own range: below the bad case, inside the range, or above the good case.
+# (it says neither). Rows of other kinds (plans, from a feature since removed) are kept but no longer checked.
 # ====================================================================================================
 
 def verdict(level: int, ret: float) -> str:
@@ -106,40 +87,19 @@ def _price_on(symbol: str, day: str, prices_fn=None) -> float | None:
     return float(after["close"].iloc[0]) if len(after) else None
 
 
-def _plan_value(detail: dict, made: str, due: str, nav_fn=None) -> float | None:
-    from stock_research import fund_rank, simulate
-    nav_fn = nav_fn or fund_rank.history
-    value = sum(x["amount"] * (1 + simulate.fixed_rate(x)) ** detail["years"] for x in detail["fixed"])     # fixed parts: their known rate
-    for f in detail["funds"]:
-        nav = nav_fn(f["code"])
-        start, end = nav[nav.index >= pd.Timestamp(made)], nav[nav.index >= pd.Timestamp(due)]
-        if start.empty or end.empty:
-            return None
-        value += f["amount"] * end.iloc[0] / start.iloc[0]
-    return value
-
-
-def check_due(today: date | None = None, prices_fn=None, nav_fn=None) -> int:
+def check_due(today: date | None = None, prices_fn=None) -> int:
     """Check every decision whose time is up and has no outcome yet. Returns how many were checked."""
     today = (today or date.today()).isoformat()
     with closing(_connect()) as conn:
         due = conn.execute("SELECT d.id, d.kind, d.subject, d.made_on, d.due, d.price, d.level, d.detail FROM decisions d "
-                           "LEFT JOIN outcomes o ON o.id = d.id WHERE o.id IS NULL AND d.due <= ?", (today,)).fetchall()
+                           "LEFT JOIN outcomes o ON o.id = d.id WHERE o.id IS NULL AND d.kind = 'share' AND d.due <= ?", (today,)).fetchall()
     done = 0
     for row_id, kind, subject, made, due_day, price, level, detail in due:
-        if kind == "share":
-            now = _price_on(subject, due_day, prices_fn)
-            if now is None:
-                continue
-            ret = now / price - 1
-            out = (now, ret, verdict(level, ret), "")
-        else:
-            d = json.loads(detail)
-            value = _plan_value(d, made, due_day, nav_fn)
-            if value is None:
-                continue
-            where = "below the bad case" if value < d["p10"] else "above the good case" if value > d["p90"] else "inside the range"
-            out = (value, value / d["amount"] - 1, where, f"range ₹{d['p10']:,.0f} to ₹{d['p90']:,.0f}")
+        now = _price_on(subject, due_day, prices_fn)
+        if now is None:
+            continue
+        ret = now / price - 1
+        out = (now, ret, verdict(level, ret), "")
         with closing(_connect()) as conn, conn:
             conn.execute("INSERT OR REPLACE INTO outcomes VALUES (?,?,?,?,?,?)", (row_id, datetime.now().isoformat(timespec="seconds"), *out))
         done += 1
@@ -229,27 +189,24 @@ def backtest_lines(bt: dict | None) -> list[str]:
 # ====================================================================================================
 
 def scorecard() -> dict:
-    """{'open': n not yet due, 'shares': {horizon: {calls, right, wrong, right_share, avg_ret}}, 'plans': {where: n}, 'recent': [...]}."""
+    """{'open': n not yet due, 'shares': {horizon: {calls, right, wrong, right_share, avg_ret}}, 'recent': [...]}."""
     with closing(_connect()) as conn:
         rows = conn.execute("SELECT d.kind, d.subject, d.horizon, d.made_on, d.due, d.price, d.decision, d.level, o.price, o.ret, o.verdict "
-                            "FROM decisions d LEFT JOIN outcomes o ON o.id = d.id ORDER BY d.made_on DESC").fetchall()
-    shares, plans, recent, open_ = {}, {}, [], 0
+                            "FROM decisions d LEFT JOIN outcomes o ON o.id = d.id WHERE d.kind = 'share' ORDER BY d.made_on DESC").fetchall()
+    shares, recent, open_ = {}, [], 0
     for kind, subject, h, made, due, price, decision, level, now, ret, verdict_ in rows:
         if verdict_ is None:
             open_ += 1
             continue
         recent.append({"kind": kind, "subject": subject, "horizon": h, "made": made, "due": due, "decision": decision, "ret": ret, "verdict": verdict_})
-        if kind == "share":
-            s = shares.setdefault(h, {"calls": 0, "right": 0, "wrong": 0, "rets": []})
-            if verdict_ in ("right", "wrong"):
-                s["calls"] += 1
-                s[verdict_] += 1
-                s["rets"].append(ret)
-        else:
-            plans[verdict_] = plans.get(verdict_, 0) + 1
+        s = shares.setdefault(h, {"calls": 0, "right": 0, "wrong": 0, "rets": []})
+        if verdict_ in ("right", "wrong"):
+            s["calls"] += 1
+            s[verdict_] += 1
+            s["rets"].append(ret)
     for s in shares.values():
         rets = s.pop("rets")
         s["right_share"] = s["right"] / s["calls"] if s["calls"] else None
         s["avg_ret"] = float(np.mean(rets)) if rets else None
     shares = {h: s for h, s in shares.items() if s["calls"]}          # a time frame with only 'wait' calls has nothing to score
-    return {"open": open_, "total": len(rows), "shares": shares, "plans": plans, "recent": recent[:20]}
+    return {"open": open_, "total": len(rows), "shares": shares, "recent": recent[:20]}

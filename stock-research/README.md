@@ -16,16 +16,14 @@ ollama pull qwen2.5:7b-instruct && ollama pull nomic-embed-text      # local mod
 | `stock_research/run_dashboard.sh` | The app at http://localhost:8501 (local only) |
 
 **The one screen** (`app.py`): a one-line market status (IST time, open or closed, next holiday; green while open), a picker for every local Ollama
-model, the saved history, and **one chat box for everything**. Each message goes through the intent router (`assistant.py`):
+model, the saved history, and **one box: pick a type, type a name, get its full analysis**. Nothing is guessed from the words:
 
-| You type | Intent | Handled by |
+| Type | Example | What runs |
 |---|---|---|
-| A name: `ITC`, `Parag Parikh Flexi Cap`, `Navi Finserv NCD`, `SBI FD` | investment (rules, instant) | **Investment agent**: searches NSE/BSE listings and mutual funds at once, lists every match with its category (plus Bond, Fixed deposit, Government scheme, Something else); you pick, Python analyses |
-| A question naming one: `Is ITC good for 5 years?` | investment_question (small local model, about 1 s) | Investment agent looks it up and analyses the closest match, then the **question agent** answers from that fact sheet |
-| A follow-up: `What does it cost me in tax?` | followup (rules) | Question agent, with the fact sheet of what was analysed last |
-| A general question: `FD or debt fund for 3 years?` | question | Question agent, with the comparison map of investment types |
-| A comparison: `Compare MIS vs FD vs Navi Finserv NCD for 5 lakh` | compare (rules) | **Comparison agent** (`advisor.py`): finds and analyses each option with the same tools, one side-by-side table (return before and after the same tax, risk, getting money out), then the write-up |
-| A plan: `Where should I put 20 lakh for 5 years for monthly income?` | plan (rules) | **Planner agent** (`advisor.py`): a form filled from your message (amount, years, goal, risk, slab, age 60+), a rule-based split across government schemes and an equity index fund (the rules are in the code and in the facts), each part worked out to the rupee, then the write-up |
+| Share, ETF or REIT | `ITC`, `Nifty BeES` | NSE/BSE matches to pick from, then the share card: decision panel, business health, fair price, checklists, news |
+| Mutual fund | `Parag Parikh Flexi Cap` | AMFI matches to pick from, then returns, worst fall, rank in its category |
+| Bond, NCD or G-Sec | `Navi Finserv NCD May 2028` | `bond_research.py`: web search for rating rationales and offer documents, read into the RAG store, a buy / small part / do not buy call by fixed rules, and a short write-up |
+| Government scheme | `Post Office Monthly Income Scheme` | The scheme's form and what it pays after tax |
 
 **Live prices:** while the market is open the card shows the price now (Yahoo 1-minute bars, refreshed every minute, up to about a
 minute behind), today's open, high and low; when it is closed it says "Last session: <date>" and shows that day's prices.
@@ -42,11 +40,6 @@ every draft (numbers not in the fact sheet, missing sections, numbers without a 
 gets its draft and the list of problems for one rewrite, the better of the two is kept, and the screen says what was fixed.
 Every query and answer is saved to `data/logs/queries.log` and the `query_log` table of `data/research.db`.
 
-**Three plans for any amount** (`advisor.three_plans`): Safe, Balanced and Growth differ only in the equity share (Balanced = the
-planner's own rule, Safe = half of it, Growth = 1.5x + 10%, capped for income and safety goals). The equity part goes into the
-top-ranked funds (`fund_rank`); `simulate` gives each plan's bad, typical and good case after tax, the chance of ending below the money
-put in, and the year from which even the bad case is above it.
-
 **Track record** (`ledger`): each share card shows how often the same price rules were followed by a rise on this share in the past,
 against any day; the sidebar's Track record shows how often the app's own calls turned out right once they fell due.
 `python -m stock_research.fund_rank "Mid Cap"` prints a category's ranking.
@@ -60,9 +53,8 @@ and how much waiting saves, which gains to book tax-free before 31 March, and wa
 business, stretched price, fund in the bottom half of its category). Find shares scans a Nifty index and opens any result as a card.
 `python -m stock_research.scanner nifty100` and `python -m stock_research.tune` run from the terminal.
 
-**Market mood** (top line and the plan screen): replayed on 2017-2026, Nifty was higher 3 months later 59% of the time after calm
-readings, 68% after nervous and 81% after fearful ones, so the pace leans in when others are afraid (fearful: 60% now, the rest over
-3 months; calm: 30% now, the rest over 6 months). **What would famous investors say?** on each share card: Graham, Lynch and Buffett's
+**Market mood** (top line): replayed on 2017-2026, Nifty was higher 3 months later 59% of the time after calm
+readings, 68% after nervous and 81% after fearful ones. **What would famous investors say?** on each share card: Graham, Lynch and Buffett's
 checklists as fixed rules, with the number behind each.
 
 **IPOs: apply or skip?** (sidebar): open, upcoming and recently listed IPOs from NSE's public pages. For the one picked: subscription by
@@ -101,22 +93,21 @@ pytest
 | `market_data.py` | Market hours and holidays, price storage and Yahoo download with quality checks, finding anything listed on NSE/BSE |
 | `fundamentals.py` | Statements, ratios and growth, bank and REIT metrics; the quality score and red flags |
 | `technicals.py` | Indicators, support/resistance, snapshot; Groww transaction costs |
-| `fixed_income.py` | Bond maths and questions, fixed deposits, government small-savings schemes (update the rates each quarter), bond terms from a bond platform, online bond lookup |
-| `advisor.py` | The comparison and planner agents: parsing amounts, years, goals and risk; side-by-side facts; the rule-based plan |
+| `fixed_income.py` | Government small-savings schemes (update the rates each quarter), the government bond yield, bond yield maths, and bond terms from a bond platform and NSE |
+| `bond_research.py` | A bond's documents found online, read into the RAG store, and the buy / skip call |
 | `products.py` | Mutual funds (AMFI NAVs via mfapi.in) and the finder that lists everything a typed name could be |
 | `fund_rank.py` | Ranks every Direct-Growth fund in an AMFI category (3-yr SIP XIRR 35%, Sortino 25%, worst fall 20%, beating the median 20%); NAVs cached weekly |
-| `simulate.py` | Monte Carlo of a plan: real monthly fund returns replayed in 12-month blocks, 5,000 paths, after tax: bad / typical / good case per year |
 | `valuation.py` | Fair value from cash flows (DCF: bear / base / bull) and the growth today's price assumes (reverse DCF); lenders skipped |
 | `holdings.py` | Your lots: value, exact tax if sold today, days (and rupees) to long-term, tax-free gain booking, warning signs to exit |
 | `scanner.py` | Nifty 100/200/500 checked for a strong business, a fair price and a rising trend; kept for the day |
 | `tune.py` | Tests other values of the decision rules on past prices; a change is kept only if it also wins on shares it was not tuned on |
-| `market_mood.py` | Nifty trend, days of 1%+ falls and India VIX → calm / nervous / fearful, and how fast a plan's equity part goes in |
+| `market_mood.py` | Nifty trend, days of 1%+ falls and India VIX → calm / nervous / fearful |
 | `checklists.py` | Graham, Lynch and Buffett's rules on the stored numbers: pass, fail or n/a per rule |
 | `ipo.py` | Open and upcoming IPOs from NSE; the history of every listed mainboard IPO since 2016; apply or skip, the listing-day range, how long to hold, lock-in dates |
-| `ledger.py` | Every share decision and plan written down and checked when due; the price rules backtested on each share's last 5 years |
+| `ledger.py` | Every share decision written down and checked when due; the price rules backtested on each share's last 5 years |
 | `portfolio.py` | Position sizing; the decision panel (1 month, 3 months, 1 year+; quantities) |
 | `research.py` | The share card (prices, health, news, two paths, holding history, decision panel, official filings) and views of the stored data |
-| `assistant.py` | Glossary and plain words, investment knowledge (types, tax rules, costs: update `TAX` after each Budget), the fact-sheet chat, the intent router and agents |
+| `assistant.py` | Glossary and plain words, investment knowledge (types, tax rules, costs: update `TAX` after each Budget), and the fact-sheet write-up with its self-check |
 | `app.py` | The Streamlit screen and its charts |
 
 ## Files

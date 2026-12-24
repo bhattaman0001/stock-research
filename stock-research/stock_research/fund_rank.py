@@ -271,24 +271,10 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
     return {"category": category, "computed_at": now, "count": len(ranked), "rows": ranked, "skipped": len(funds) - len(ranked)}
 
 
-def category_average(category: str) -> pd.Series:
-    """The category's average monthly return, month by month, over every ranked fund that existed that month."""
-    rows = rank_category(category)["rows"]
-    rets = pd.DataFrame({r["code"]: monthly(history(r["code"])).pct_change() for r in rows})
-    return rets.mean(axis=1).dropna()
 
 
-def sim_history(code: int, category: str) -> pd.Series:
-    """A month-end value series for simulating this fund: its own returns since launch, and before that its category's average
-    return. A fund launched in 2022 would otherwise bring only a rising market into the simulation, with no 2020 crash in it."""
-    own = monthly(history(code)).pct_change().dropna()
-    avg = category_average(category)
-    rets = pd.concat([avg[avg.index < own.index.min()], own]) if len(own) else avg
-    return (1 + rets).cumprod()
 
 
-def top(category: str, n: int = 1, **kw) -> list[dict]:
-    return rank_category(category, **kw)["rows"][:n]
 
 
 def category_of(amfi_category: str) -> str | None:

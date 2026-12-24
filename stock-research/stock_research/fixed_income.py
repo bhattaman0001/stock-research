@@ -70,15 +70,6 @@ class Bond:
     fd_pct: float = 7.0    # what a bank FD pays you, %
 
 
-def validate(b: Bond) -> None:
-    if b.face <= 0 or b.price <= 0:
-        raise ValueError("Printed value and price must be above zero.")
-    if b.years <= 0:
-        raise ValueError("Years to maturity must be above zero.")
-    if not 0 <= b.coupon_pct <= 40:
-        raise ValueError("Interest rate (coupon) should be between 0% and 40%.")
-    if b.freq not in (1, 2, 4, 12):
-        raise ValueError("Payments per year must be 1, 2, 4 or 12.")
 
 
 def price_at_yield(b: Bond, y: float) -> float:
@@ -107,34 +98,8 @@ def ytm(b: Bond) -> float | None:
     return (lo + hi) / 2
 
 
-def modified_duration(b: Bond, y: float) -> float:
-    """Approximate % price change per 1 point of yield, found by nudging the yield (robust for part periods)."""
-    h = 0.0001
-    p_up, p_dn = price_at_yield(b, y + h), price_at_yield(b, y - h)
-    return (p_dn - p_up) / (2 * h * price_at_yield(b, y))
 
 
-def analyse_bond(b: Bond, ctx: dict | None = None) -> dict:
-    """Numbers, plus the two sets of questions. `ctx` is what bond_lookup found online (may be None or partly empty):
-    {'benchmark': (yield, as_of) | None, 'issuer': card | None, 'issuer_name': str, 'news': [...]}."""
-    validate(b)
-    ctx = ctx or {}
-    out: dict = {"bond": b, "type_name": BOND_TYPES[b.kind], "ctx": ctx}
-    out["current_yield"] = b.face * b.coupon_pct / 100 / b.price
-    out.update(ytm=None, duration=None, down_1pt=None, up_1pt=None, after_tax=None, spread=None)
-    if b.kind != "sgb":                              # an SGB is repaid at the gold price, not the face value, so a yield would mislead
-        y = ytm(b)
-        out["ytm"] = y
-        if y is not None:
-            p0 = price_at_yield(b, y)
-            out["duration"] = modified_duration(b, y)
-            out["down_1pt"] = price_at_yield(b, y + 0.01) / p0 - 1       # market yield +1 point: price falls
-            out["up_1pt"] = price_at_yield(b, y - 0.01) / p0 - 1
-            out["after_tax"] = y * (1 - (0.0 if b.kind == "taxfree" else b.tax_pct / 100))
-            out["spread"] = y - b.fd_pct / 100
-    out["buy"], out["sell"] = _buy_view(b, out), _sell_view(b, out)
-    out["hold"] = _holding(b, out)
-    return out
 
 
 def _q(question: str, light: str, answer: str, help_: str = "", strength: int = 1) -> dict:
@@ -147,148 +112,16 @@ def _money(v: float) -> str:
     return f"₹{v:,.2f}"
 
 
-def _after_tax_gap(b: Bond, o: dict) -> float | None:
-    """Bond yield minus what a bank FD would leave you, both after your income tax (tax-free bonds pay none)."""
-    if o.get("after_tax") is None:
-        return None
-    return o["after_tax"] - b.fd_pct / 100 * (1 - b.tax_pct / 100)
 
 
-def _issuer_line(ctx: dict) -> tuple[str, str] | None:
-    """(light, answer) describing the company behind the bond from its stock-pipeline card, or None if it could not be matched."""
-    card = ctx.get("issuer")
-    if not card or card["quality"].get("score") is None:
-        return None
-    from stock_research import assistant
-    score, flags = card["quality"]["score"], card["flags"]
-    word = "strong" if score >= 65 else "okay" if score >= 45 else "weak"
-    light = "pro" if score >= 65 and not flags else "con" if score < 45 or len(flags) >= 2 else "neutral"
-    ans = (f"We matched the borrower to {card['name']}, a listed company. Its health score is {score:.0f} out of 100, which is {word}."
-           + (" Things to check: " + " ".join(assistant.flag(f) for f in flags) if flags else "")
-           + " Check that this is really the company behind your bond.")
-    return light, ans
 
 
-def _buy_view(b: Bond, o: dict) -> list[dict]:
-    """What someone thinking of BUYING asks: is the borrower safe, does it beat a bank FD and the government, is the price fair,
-    how long is my money tied up."""
-    out: list[dict] = []
-    ctx = o["ctx"]
-    if b.kind in ("gsec", "sdl", "sgb") or b.rating == "Sovereign (government)":
-        out.append(_q("How safe is the borrower?", "pro", "It is a government borrowing. Government bonds are very unlikely to miss a payment." +
-                      (" A state government can be a little riskier than the central one." if b.kind == "sdl" else ""), BOND_HELP["rating"], 2 if b.kind != "sdl" else 1))
-    elif b.rating in _SAFE:
-        out.append(_q("How safe is the borrower?", "pro", "It has the top credit rating (AAA), so missed payments are rare.", BOND_HELP["rating"]))
-    elif b.rating in _RISKY:
-        out.append(_q("How safe is the borrower?", "con", f"Its rating is '{b.rating}'. The chance of a late or missed payment is higher than for top-rated borrowers.", BOND_HELP["rating"],
-                      2 if b.rating == "BBB or below" else 1))
-    elif b.rating == "Not sure":
-        out.append(_q("How safe is the borrower?", "neutral", "You did not give a credit rating. Look it up (the rating agencies are CRISIL, ICRA, CARE and India Ratings): "
-                      "it is the single most useful fact about a company bond.", BOND_HELP["rating"]))
-    else:
-        out.append(_q("How safe is the borrower?", "neutral", f"Its rating is {b.rating}: fairly safe, but not as safe as a government.", BOND_HELP["rating"]))
-    if (line := _issuer_line(ctx)) and b.kind == "corporate":
-        out.append(_q("How strong is the company behind it?", line[0], line[1], BOND_HELP["issuer"]))
-    y, gap = o.get("ytm"), _after_tax_gap(b, o)
-    bench = ctx.get("benchmark")
-    if y is not None and bench and b.kind == "corporate":
-        prem = y - bench[0]
-        out.append(_q("Does it pay more than the government?", "con" if prem < 0.0025 else "pro" if prem >= 0.01 and b.rating not in _RISKY else "neutral",
-                      f"The government's 10-year bond pays about {bench[0]:.2%}. This bond would pay about {y:.2%}, which is {abs(prem) * 100:.2f} points {'more' if prem >= 0 else 'less'}. "
-                      + ("A company is riskier than the government, so it should pay clearly more: here it pays almost nothing extra for that risk." if prem < 0.0025 else
-                         "That extra is what you are paid for taking the company's risk instead of the government's." if prem >= 0.0025 else ""), BOND_HELP["gsec"]))
-    if b.kind == "sgb":
-        out.append(_q("Does it pay more than a bank FD?", "neutral", f"It pays {b.coupon_pct:g}% a year in interest, and at the end you get the gold price of that day. "
-                      "So the total depends on what gold does: it can beat an FD or fall short.", BOND_HELP["coupon"]))
-    elif y is not None and gap is not None:
-        fd_after = b.fd_pct / 100 * (1 - b.tax_pct / 100)
-        out.append(_q("Does it pay more than a bank FD?", "pro" if gap > 0.01 else "con" if gap < -0.005 else "neutral",
-                      f"Held to the end it earns about {y:.2%} a year. After tax you would keep about {o['after_tax']:.2%}; a {b.fd_pct:g}% bank FD would leave you about {fd_after:.2%}."
-                      + (" Paying more than an FD usually pays for extra risk, so ask what the risk is." if gap > 0.01 and b.rating in _RISKY else ""), BOND_HELP["ytm"]))
-    gap_p = (b.price - b.face) / b.face
-    out.append(_q("Is the price fair?", "pro" if gap_p < -0.02 else "con" if gap_p > 0.02 else "neutral",
-                  f"You would pay {_money(b.price)} for something repaid at {_money(b.face)}: " +
-                  (f"{abs(gap_p):.1%} less, so part of your return is the gain when it is repaid." if gap_p < -0.02 else
-                   f"{gap_p:.1%} more, so you lose that extra when it is repaid." if gap_p > 0.02 else "about the same, so there is little to gain or lose from the price."), BOND_HELP["price_gap"]))
-    out.append(_q("How long is your money tied up?", "con" if b.years > 10 else "pro" if b.years <= 3 else "neutral",
-                  f"{b.years:g} years until it is repaid. You can sell sooner on the exchange, but the price that day can be higher or lower.", BOND_HELP["years"]))
-    return out
 
 
-def _sell_view(b: Bond, o: dict) -> list[dict]:
-    """What someone thinking of SELLING asks: what if rates change, what would I get today, is the borrower getting weaker or in the news,
-    what would I give up, is something better, what does selling cost."""
-    out: list[dict] = []
-    ctx = o["ctx"]
-    dur = o.get("duration")
-    if b.kind == "sgb":
-        out.append(_q("What moves its price?", "neutral", "Mostly the gold price, and how many buyers there are on the exchange (SGBs are thinly traded, so the price can be below gold's value).", BOND_HELP["years"]))
-    elif dur is not None:
-        out.append(_q("What happens to the price if interest rates change?", "pro" if dur >= 6 else "con" if dur <= 3 else "neutral",
-                      f"If market interest rates rise by 1 point, the price would fall about {abs(o['down_1pt']):.1%}. If they fall by 1 point, it would rise about {o['up_1pt']:.1%}. "
-                      + ("That is a big swing for a bond." if dur >= 6 else "That is a small swing for a bond." if dur <= 3 else ""), BOND_HELP["shock"]))
-    gap_p = (b.price - b.face) / b.face
-    out.append(_q("What would you get if you sold early?", "pro" if gap_p > 0.02 else "con" if gap_p < -0.02 else "neutral",
-                  f"The market price is {_money(b.price)} for each {_money(b.face)} of printed value. Held to the end you get the printed value back (if the borrower pays); "
-                  "selling earlier gets whatever the price is that day." + (" The price is above the printed value now, and that extra fades by the end." if gap_p > 0.02 else
-                                                                            " The price is below the printed value now, which holding to the end would recover." if gap_p < -0.02 else ""), BOND_HELP["price_gap"]))
-    card = ctx.get("issuer")
-    if card and b.kind == "corporate":
-        trend = card["snap"].get("trend")
-        weak = bool(card["flags"]) or (card["quality"].get("score") or 100) < 45
-        out.append(_q("Is the company behind it getting weaker?", "pro" if weak or trend == "downtrend" else "neutral",
-                      f"For {card['name']}: " + ("its share price has been sliding; " if trend == "downtrend" else "") +
-                      ("the health check raised warnings. " if card["flags"] else "") +
-                      ("Nothing alarming showed up in its share price or health check." if not weak and trend != "downtrend" else ""), BOND_HELP["issuer"]))
-    rating_news = [n for n in ctx.get("news", []) if n.get("rating")]
-    if "news" in ctx:
-        shown = (rating_news or ctx["news"])[:3]
-        bad = any(n["tone"] == "negative" for n in shown)
-        out.append(_q("Is there news about its rating or borrowing?", "pro" if bad else "neutral",
-                      ("Recent headlines: " + " · ".join(n["title"] for n in shown)) if shown else "No recent headlines about this borrower's bonds were found.",
-                      "Headlines from Google News. Rating changes (upgrade or downgrade) and delayed payments matter most."))
-    left = b.face * b.coupon_pct / 100 * b.years
-    out.append(_q("What would you give up by selling?", "con" if left > 0 else "neutral",
-                  f"About {_money(left)} of interest still to come for each {_money(b.face)} of printed value over the {b.years:g} years left" + (", tax-free" if b.kind == "taxfree" else "") + ", plus the repayment at the end."))
-    gap = _after_tax_gap(b, o)
-    if gap is not None:
-        out.append(_q("Is there something better to move to?", "pro" if gap < -0.005 else "con" if gap > 0.01 else "neutral",
-                      f"After tax this bond leaves you about {o['after_tax']:.2%} a year, against about {b.fd_pct / 100 * (1 - b.tax_pct / 100):.2%} from a {b.fd_pct:g}% bank FD.", BOND_HELP["spread"]))
-    out.append(_q("What does selling cost?", "neutral",
-                  ("Held for the full 8 years, the gold gain is tax-free; selling early on the exchange is taxed. " if b.kind == "sgb" else
-                   "Interest you earn is taxed at your slab" + (" (not for tax-free bonds)" if b.kind == "taxfree" else "") + ". ") +
-                  "Selling on the exchange also has brokerage and small charges, and a gain over what you paid is taxed. Check the current rates."))
-    return out
 
 
-def _holding(b: Bond, o: dict) -> dict:
-    """The holding period the bond's own structure points to. Holding to maturity removes price risk; selling early reintroduces it."""
-    dur = o.get("duration")
-    if b.kind == "sgb":
-        return {"range": "5 to 8 years", "why": "SGBs run 8 years. Early exit is allowed after year 5 (on interest dates), and the gold gain is tax-free only if held the full 8 years."}
-    if dur is None:
-        return {"range": f"about {b.years:g} years (to maturity)", "why": "A bond's return is only certain if held to the end."}
-    if b.years <= 1:
-        return {"range": f"until it is repaid ({b.years:g} years)", "why": "Short enough that holding to the end avoids price swings."}
-    return {"range": f"about {max(round(dur), 1)} to {b.years:g} years",
-            "why": f"Holding to the end ({b.years:g} years) gives the return shown. Selling earlier is possible, but the price that day can be higher or lower. "
-                   f"Holding for about the bond's duration ({dur:.0f} years) roughly cancels out the effect of rate changes on your return."}
 
 
-def bond_notes(o: dict) -> list[str]:
-    """The analysis as fact lines for the model."""
-    b: Bond = o["bond"]
-    pct = lambda v: "not worked out" if v is None else f"{v:.2%}"
-    out = [f"Bond terms: printed value {_money(b.face)}, price {_money(b.price)}, {b.coupon_pct:g}% yearly interest paid {b.freq} times a year, "
-           f"{b.years:g} years left, credit rating {b.rating}, your tax slab {b.tax_pct:g}%, bank FD rate {b.fd_pct:g}%.",
-           f"Yearly return if held to the end (yield to maturity): {pct(o['ytm'])}. Interest as % of price: {pct(o['current_yield'])}. "
-           f"Yearly return after tax: {pct(o['after_tax'])}.",
-           "Price sensitivity to interest rates (duration): " + ("not worked out" if o["duration"] is None else f"{o['duration']:.1f} years") + "."]
-    if o["spread"] is not None:
-        out.append(f"Compared with the bank FD: {o['spread'] * 100:+.2f} points a year.")
-    out += [f"Buying, question '{q['q']}': {q['answer']}" for q in o["buy"]] + [f"Selling, question '{q['q']}': {q['answer']}" for q in o["sell"]]
-    out.append(f"Holding period from the bond's terms: {o['hold']['range']}. {o['hold']['why']}")
-    return out
 
 
 # ====================================================================================================
@@ -309,19 +142,6 @@ class Deposit:
     inflation_pct: float = 5.0
 
 
-def analyse_deposit(d: Deposit) -> dict:
-    if d.amount <= 0 or d.years <= 0:
-        raise ValueError("Amount and years must be above zero.")
-    maturity = d.amount * (1 + d.rate_pct / 100 / d.per_year) ** (d.per_year * d.years)
-    interest = maturity - d.amount
-    after_tax = d.amount + interest * (1 - d.tax_pct / 100)       # FD interest is taxed at your slab every year; this simplifies to tax on the total
-    yearly_after_tax = (after_tax / d.amount) ** (1 / d.years) - 1
-    real = (1 + yearly_after_tax) / (1 + d.inflation_pct / 100) - 1
-    return {"deposit": d, "maturity": maturity, "interest": interest, "after_tax": after_tax, "effective": (maturity / d.amount) ** (1 / d.years) - 1,
-            "yearly_after_tax": yearly_after_tax, "real": real,
-            "notes": [f"Fixed deposit of ₹{d.amount:,.0f} at {d.rate_pct}% for {d.years:g} years: ₹{maturity:,.0f} at maturity, ₹{after_tax:,.0f} after {d.tax_pct:g}% tax.",
-                      f"After tax it grows {yearly_after_tax:.2%} a year; after {d.inflation_pct:g}% inflation that is {real:+.2%} a year in buying power.",
-                      "Bank deposits are insured by DICGC up to ₹5 lakh per person per bank."]}
 
 
 # ====================================================================================================
@@ -475,14 +295,6 @@ def _flat(page: str) -> str:
     return re.sub(r"(\s*\|\s*)+", " | ", text)
 
 
-def rating_choice(rating: str) -> str:
-    """The agency's grade ('A+', 'AA-', 'BBB+') mapped onto the form's list."""
-    r = rating.upper().strip()
-    if r in RATINGS:
-        return r
-    if r.startswith("BB") or r[:1] in "CD":
-        return "BBB or below"
-    return {"SOV": "Sovereign (government)"}.get(r, "Not sure")
 
 
 def parse_bond_page(page: str, url: str = "", today: date | None = None) -> dict | None:
