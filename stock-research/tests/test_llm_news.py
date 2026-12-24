@@ -69,9 +69,3 @@ def model_chat(answers):
     return chat
 
 
-def test_chat_requests_switch_thinking_off_and_stay_deterministic(monkeypatch):
-    seen = {}
-    monkeypatch.setattr(llm, "_call", lambda path, payload=None, timeout=0: seen.update(path=path, payload=payload) or {"message": {"content": "{}"}})
-    llm.chat_json("m", "sys", "usr", {"type": "object"})
-    assert seen["path"] == "/api/chat" and seen["payload"]["think"] is False
-    assert seen["payload"]["options"]["temperature"] == 0 and seen["payload"]["format"] == {"type": "object"}

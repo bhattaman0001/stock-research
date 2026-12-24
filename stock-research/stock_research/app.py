@@ -1025,42 +1025,19 @@ def _show_steps(t: dict) -> None:
                 st.markdown(detail)
 
 
-MORE_ELSEWHERE = ("For a longer explanation, ask a general AI assistant (ChatGPT, Gemini, Claude), search Google, or read SEBI's investor "
-                  "site (investor.sebi.gov.in) and AMFI (amfiindia.com).")
-
-
 def _answer_footer(t: dict, subject: dict | None) -> None:
     """One quiet line under an answer: what it was about, that it is done, and whether every number checked out; the steps fold away."""
-    about = f"About {subject['name']}" if subject else "General question"
+    about = f"About {subject['name']}" if subject else ""
     if t.get("unsupported"):
         st.warning("These numbers in the answer are not in the facts Python worked out, so treat them with care: " + ", ".join(t["unsupported"][:8]),
                    icon=":material/fact_check:")
     check = ":orange[:material/build: rewritten once after a self-check]" if t.get("revised") else \
             ("" if t.get("unsupported") else ":green[:material/fact_check: every number checked]")
-    done = ":green[:material/bolt:] Instant answer from the app's own explanations" if t.get("instant") else \
-        f":gray[:material/history:] Saved answer from {t['reused']} (nothing new since)" if t.get("reused") else \
+    done = f":gray[:material/history:] Saved answer from {t['reused']} (nothing new since)" if t.get("reused") else \
         f":green[:material/task_alt:] Done in {dur(t.get('seconds', 0))}"
     st.caption(" · ".join(x for x in [done, about, check,
                                        "small numbers point to the facts used" if t.get("answer") and "[F" in t["answer"] else ""] if x))
     _show_steps(t)
-    if subject is None and t.get("answer"):
-        if assistant.wants_long_answer(t.get("question") or t["text"]):
-            st.info("Your question asked for a lot, so this answer is fuller than usual, but this app is built for short answers from facts "
-                    "it has checked, not long guides. " + MORE_ELSEWHERE, icon=":material/menu_book:", title="Want more detail?")
-        else:
-            st.caption(":material/travel_explore: Short answer on purpose. " + MORE_ELSEWHERE)
-    if subject is None and t.get("answer") and t.get("context") and not t.get("unsupported") and not t.get("instant"):
-        if not t.get("learned"):
-            st.caption(":material/school: **Was this helpful?** A 👍 teaches the app this answer, so future questions like it get better answers.")
-        st.feedback("thumbs", key=f"fb_{t['id']}", on_change=_rate, args=(t,))
-        if t.get("learned"):
-            st.caption(":green[:material/school:] Kept: the next similar question gets this answer in its facts, and it is saved for fine-tuning.")
-
-
-def _rate(t: dict) -> None:
-    """Thumbs up on a general answer: keep it (see assistant.learn). Thumbs down: nothing is kept."""
-    if st.session_state.get(f"fb_{t['id']}") == 1 and not t.get("learned"):
-        t["learned"] = assistant.learn(t.get("question") or t["text"], t["answer"], t["context"])
 
 
 def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
@@ -1068,8 +1045,6 @@ def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
     self-checking loop: Python checks the draft (numbers, sections, fact ids) and, if anything is wrong, sends the model
     its own draft plus the list of problems for one rewrite. The better of the two is kept."""
     subject = subject if subject is not None else t.get("subject")
-    if subject is None and model and config.GENERAL_MODEL != config.ASK_MODEL and _installed(config.GENERAL_MODEL):
-        model = config.GENERAL_MODEL                          # only when a separate model for general questions is set
     if t.get("answer") is not None:
         if t["answer"]:
             render_answer(t["answer"])
@@ -1082,11 +1057,6 @@ def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
         return
     question = t.get("question") or t["text"]
     symbol = subject["symbol"] if subject else None
-    if subject is None and (ready := assistant.instant_answer(question)):     # a term the app already explains: no model, no wait
-        t.update(answer=ready, checks=["", ""], unsupported=[], seconds=0.001, instant=True,
-                 steps=t.get("steps_before", []) + [("Answered from the app's own explanations", "no model needed for a term the app explains")])
-        _log("ask", question, ready, model="instant (the app's own explanations)", about="nothing in particular", intent=t.get("intent", ""), seconds=0)
-        st.rerun()
     if "job" not in t and (saved := st.session_state.get(f"saved_{st.session_state.get('_store')}")) and saved.get("fact_sheet") and not saved.get("used"):
         saved["used"] = True
         same_facts = assistant.build_context(question, symbol, subject) == saved["fact_sheet"]
@@ -1098,7 +1068,7 @@ def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
         t["steps_before"] = t.get("steps_before", []) + [("Checked for new data", f"{why}: the answer was written again")]
     if "job" not in t:
         job = t["job"] = {"text": "", "stage": "writing", "done": False, "t0": time.time()}
-        args = (job, _history_for_model(t["id"]), question, symbol, model, subject, [] if subject is None else subject.get("required"), t.get("intent") == "question")
+        args = (job, _history_for_model(t["id"]), question, symbol, model, subject, [] if subject is None else subject.get("required"))
         if config.BACKGROUND_ANSWERS:
             threading.Thread(target=_write_answer, args=args, daemon=True).start()
         else:
@@ -1106,14 +1076,9 @@ def _question_answer(t: dict, model: str, subject: dict | None = None) -> None:
     _await_answer(t, model, subject, question)
 
 
-def _write_answer(job: dict, history: list, question: str, symbol, model: str, subject, required, general: bool) -> None:
+def _write_answer(job: dict, history: list, question: str, symbol, model: str, subject, required) -> None:
     """Runs in a background thread: no Streamlit calls here, only plain Python writing into `job`, which the screen polls."""
     try:
-        if general:
-            try:
-                news.fetch_sebi()                                 # SEBI's latest releases, at most once a day
-            except Exception:
-                pass
         for piece in assistant.reply(history, question, symbol, model, subject=subject):
             job["text"] += piece
         draft, context = job["text"], assistant.last_context

@@ -65,14 +65,6 @@ def warm_up(model: str) -> None:
     _call("/api/generate", {"model": model, "prompt": "", "keep_alive": config.KEEP_ALIVE, "options": {"num_ctx": config.NUM_CTX}}, timeout=180)
 
 
-def chat_json(model: str, system: str, user: str, schema: dict, seed: int = 7) -> str:
-    """One chat turn whose output is constrained to `schema` (Ollama structured outputs). Deterministic."""
-    out = _call("/api/chat", {
-        "model": model, "stream": False, "format": schema,
-        "think": False,      # our tasks are plain classification; hidden reasoning only made Gemma 4 about 7x slower
-        "options": {"temperature": 0, "seed": seed, "num_ctx": config.NUM_CTX}, "keep_alive": config.KEEP_ALIVE,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
-    return out["message"]["content"]
 
 
 def embed(model: str, texts: list[str]) -> list[list[float]]:

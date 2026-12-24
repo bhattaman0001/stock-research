@@ -50,8 +50,6 @@ def no_official_downloads(monkeypatch):
         raise ConnectionError("tests do not download official documents")
     monkeypatch.setattr(news, "_nse", offline)
     monkeypatch.setattr(news, "_amfi_cache", {"at": 1e18, "navs": {}})
-    real_sebi = news.fetch_sebi
-    monkeypatch.setattr(news, "fetch_sebi", lambda get=None, embed=None: real_sebi(get=get, embed=embed) if get else 0)
 
 
 @pytest.fixture(autouse=True)

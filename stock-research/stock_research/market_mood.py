@@ -79,16 +79,3 @@ def mood(prices_fn=None) -> dict | None:
             "since": str(df.tail(252 * 10).index[0].date())}
 
 
-def mood_lines(m: dict | None) -> list[str]:
-    """The mood as fact lines for the chat model."""
-    if not m:
-        return []
-    r = m["record"]
-    rec = "; ".join(f"after {k} readings Nifty was higher 3 months later {x['up_share']:.0%} of the time (average {x['avg']:+.1%}, worst {x['worst']:+.1%})"
-                    for k, x in r.items() if x["days"] >= 20)
-    return [f"Market mood on {m['as_of']} (Python, fixed rules): {m['mood']} ({m['points']} points). Nifty {m['nifty']:,.0f}, {m['from_high']:+.1%} from its "
-            f"1-year high; trend: {m['trend']}; {m['falls']} days of 1%+ falls in the last 25 sessions; India VIX {m['vix']:.1f}.",
-            f"Pace for the equity part because of the mood: put {m['now_share']:.0%} in now and the rest in equal monthly parts over {m['months']} months "
-            "(fearful markets were followed by the best 3 months in the record below; a lump sum beats spreading about two times in three; "
-            "spreading limits the damage of a bad start).",
-            f"Record of this mood rule since {m['since']}: {rec}."]

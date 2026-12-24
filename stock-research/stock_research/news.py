@@ -281,26 +281,5 @@ def amfi_nav(code: int, get=None) -> dict | None:
     return _amfi_cache["navs"].get(int(code))
 
 
-SEBI_RSS = "https://www.sebi.gov.in/sebirss.xml"
 
 
-def fetch_sebi(get=None, embed=None) -> int:
-    """SEBI's latest circulars, orders and press releases (titles and summaries) into the research database, for general questions.
-    Once a day."""
-    if not get and _fetched_recently("sebi", "rss", 24):
-        return 0
-    root = ET.fromstring((get or _fetch)(SEBI_RSS))
-    n = 0
-    for it in root.iter("item"):
-        title, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
-        desc = re.sub(r"<[^>]+>", " ", it.findtext("description") or "")
-        try:
-            published = parsedate_to_datetime(it.findtext("pubDate") or "").date().isoformat()
-        except Exception:
-            published = ""
-        if title and storage.add_document("SEBI", "regulator", title, published, link, "SEBI", f"{title}\n\n{desc}"):
-            n += 1
-    _mark_fetched("sebi", "rss")
-    if n:
-        llm.embed_pending(embed=embed)
-    return n

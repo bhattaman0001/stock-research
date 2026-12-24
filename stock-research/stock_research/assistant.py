@@ -514,19 +514,6 @@ def official_passages(question: str, symbol: str, k: int = 4, min_score: float =
 LEARNED = "LEARNED"            # the 'symbol' under which approved answers to general questions are stored for retrieval
 
 
-def learn(question: str, answer: str, context: str, embed=None) -> bool:
-    """You approved this answer to a general question (thumbs up). It is stored as a 'learned' note in the research database and the
-    vector store, so the next similar question gets it in its fact sheet (retrieval: the model sees it right away, no training needed).
-    Only answers whose numbers all checked out against their fact sheet are kept."""
-    if unsupported_numbers(answer, context):
-        return False
-    plain = re.sub(r"\s*\[F\d+(?:\s*,\s*F\d+)*\]", "", answer).strip()
-    storage.add_document(LEARNED, "learned", question.strip()[:200], date.today().isoformat(), "", "an answer you approved", f"Q: {question}\nA: {plain}")
-    try:
-        llm.embed_pending(embed=embed) if embed else llm.embed_pending()
-    except Exception:
-        pass                                                   # stored anyway; it is embedded the next time Ollama is up
-    return True
 
 
 WANTS_DETAIL = re.compile(r"\b(in detail|detailed|in depth|in-depth|elaborate|everything about|all about|complete guide|full guide|"
@@ -644,36 +631,8 @@ TYPE_TERMS = {"savings account": "savings", "fd": "fd", "fixed deposit": "fd", "
               "share": "share", "stock": "share", "equity share": "share", "etf": "etf", "exchange traded fund": "etf", "reit": "reit", "invit": "reit"}
 
 
-def _names_of(key: str, m) -> list[str]:
-    short = re.search(r"\(([^)]+)\)", m[1])
-    return [m[1].lower(), key.replace("_", " ")] + ([short.group(1).lower()] if short else []) + METRIC_ALIASES.get(key, [])
 
 
-def instant_answer(question: str) -> str | None:
-    """'What is P/E?', 'What is PPF?', 'What does NAV mean?': when the question only asks what one term the app already explains is,
-    answer from the app's own written explanations at once, with no model (under a second, and nothing made up). None otherwise."""
-    hit = DEFINE_RE.match(question)
-    if not hit:
-        return None
-    term = re.sub(r"\s+", " ", hit.group(1).lower()).strip(" ?.")
-    term = re.sub(r"s$", "", term) if term.endswith("s") and term[:-1] in TYPE_TERMS else term
-    for key, m in METRICS.items():
-        if term in _names_of(key, m) or term.removesuffix(" ratio") in _names_of(key, m):
-            return f"**{m[1]}** is one of the numbers this app shows ({m[0].lower()}).\n\n{m[3]}"
-    for sch in fixed_income.SCHEMES.values():
-        names = {sch.key, sch.name.lower(), sch.name.split(" (")[0].lower()} | {a.lower() for a in sch.aliases}
-        short = re.search(r"\(([^)]+)\)", sch.name)
-        if short:
-            names.add(short.group(1).lower())
-        if term in names:
-            return (f"**{sch.name}** is a government small-savings scheme. It pays {sch.rate}% a year now ({fixed_income.RATES_AS_OF}). "
-                    f"{sch.note}\n\nWho can open it: {sch.who}\n**Who it suits:** safety first, with money you can leave for "
-                    f"{sch.years:g} years · **Not for:** money you may need before then")
-    if term in TYPE_TERMS:
-        n, risk, earn, out, tax, suits, not_suits = INVESTMENT_TYPES[TYPE_TERMS[term]]
-        return (f"**{n}**: risk {risk}; you earn from {earn}; getting your money out: {out}; tax: {tax}.\n"
-                f"**Who it suits:** {suits} · **Not for:** {not_suits}")
-    return None
 
 
 def _metric_help(question: str) -> list[str]:

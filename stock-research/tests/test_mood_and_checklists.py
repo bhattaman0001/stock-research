@@ -30,8 +30,6 @@ def test_the_mood_sets_the_pace_and_reports_its_own_record():
     m = REAL_MOOD(prices_fn=lambda s: nifty if s == market_mood.NIFTY else vix)
     assert m["mood"] == "calm" and (m["now_share"], m["months"]) == market_mood.PACE["calm"]
     assert m["record"]["calm"]["up_share"] == 1.0 and m["record"]["fearful"]["days"] == 0
-    lines = market_mood.mood_lines(m)
-    assert lines[0].startswith("Market mood on 2026-12-22") and "30% in now" in lines[1] and "after calm readings" in lines[2]
     assert REAL_MOOD(prices_fn=lambda s: nifty.tail(100)) is None
 
 

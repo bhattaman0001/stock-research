@@ -58,12 +58,6 @@ def test_the_amfi_file_gives_the_official_nav(monkeypatch):
     assert news.amfi_nav(122639, get=lambda url: text) == {"name": "Parag Parikh Flexi Cap Fund", "nav": 96.4192, "date": "21-Dec-2026"}
 
 
-def test_sebi_releases_are_stored_for_general_questions():
-    rss = b"""<rss><channel><item><title>Circular on mutual fund expense ratios</title><link>https://www.sebi.gov.in/x.html</link>
-              <description>New limits on total expense ratio</description><pubDate>Mon, 21 Dec 2026 10:00:00 +0530</pubDate></item></channel></rss>"""
-    assert news.fetch_sebi(get=lambda url: rss, embed=lambda m, t: [[1.0, 0.0]] * len(t)) == 1
-    assert [d["title"] for d in news.official_docs("SEBI")] == []                                 # regulator releases are not company filings
-    assert llm.search("expense ratio", "SEBI", k=1, doc_types=("regulator",), embed=lambda m, t: [[1.0, 0.0]] * len(t))[0]["published"] == "2026-12-21"
 
 
 
