@@ -295,6 +295,11 @@ def research(name: str, progress=None, *, get=None, embed=None, search=None, ter
         raise ValueError("Type the borrower's name, for example 'Navi Finserv NCD' or 'Muthoot Finance NCD 2028'.")
     key = doc_key(issuer)
     import time
+    from stock_research import agencies
+    direct, down = agencies.all_docs(issuer, get=get)       # the rating agencies' own sites first: no search engine, no bot checks
+    say("agencies", f"{len(direct)} rating document{'s' if len(direct) != 1 else ''} straight from "
+        + ", ".join(sorted({d['source'].replace(' (rating agency)', '') for d in direct}) or ["no agency"])
+        + (f" ({', '.join(down)} did not answer)" if down else ""))
     found, blocked = [], False
     for n, q in enumerate(x.format(n=issuer) for x in SEARCHES):
         res = None if get else _safe(lambda: _cached(q), None)
@@ -314,11 +319,14 @@ def research(name: str, progress=None, *, get=None, embed=None, search=None, ter
         found += res or []
         if res:
             say("search", f"“{q}”: {len(res)} results")
-    links = rank(found, issuer)[:MAX_DOCS]
+    web = [l for l in rank(found, issuer) if l["url"] not in {d["url"] for d in direct}]
+    links = direct + web[:max(0, MAX_DOCS - len(direct))]
     say("found", f"{len(links)} documents to read ({sum(l['official'] for l in links)} official)" if links else
-        "the web search gave nothing this time (it may be limiting requests): using the documents kept from earlier searches")
+        "nothing found this time: using the documents kept from earlier searches")
 
     def read(link):
+        if link.get("text"):                                  # already read as data (India Ratings' current ratings)
+            return {**link, "error": None}
         try:
             body, ctype = (get or _get)(link["url"])
             return {**link, "text": text_of(body, ctype, link["url"]), "error": None}
@@ -331,7 +339,9 @@ def research(name: str, progress=None, *, get=None, embed=None, search=None, ter
         say("read", ("✓ " if d["text"] else "✗ ") + f"{d['source']}: {d['title'][:70] or d['url']}" + (f" ({d['error']})" if d["error"] else ""))
     phrase = re.compile(r"\s+".join(map(re.escape, issuer.split())), re.I)            # 'Muthoot Finance', not 'Muthoot Fincorp'
     about = lambda d: bool(phrase.search(d["title"] + " " + d["text"][:400]))       # about this borrower, not its parent or a namesake
-    docs = [d for d in docs if len(d["text"]) > 200 and about(d)]
+    direct_urls = {d["url"] for d in direct}
+    keep = lambda d: d["url"] in direct_urls or len(d["text"]) > 200                  # an agency's short ratings document still counts
+    docs = [d for d in docs if keep(d) and d["text"] and about(d)]
     today = date.today().isoformat()
     for d in docs:
         storage.add_document(key, "bond_doc", d["title"] or d["url"], today, d["url"], d["source"], d["text"])
@@ -350,6 +360,7 @@ def research(name: str, progress=None, *, get=None, embed=None, search=None, ter
     gsec = gsec[0] if gsec else None
     known = {d["url"] for d in docs}
     every = docs + [d for d in _safe(lambda: stored_docs(key), []) if d["url"] not in known and about(d)]
+    every = [d for d in every if agencies._own(d["title"])]          # pooled-loan (PTC) and withdrawn ratings are not the borrower's own
     facts = read_facts(every)
     facts["from_docs"] = len(every)
     say("decide", f"reading {len(every)} documents about {issuer} ({len(every) - len(docs)} kept from earlier searches)")

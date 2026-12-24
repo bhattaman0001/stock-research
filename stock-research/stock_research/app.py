@@ -1258,7 +1258,8 @@ def _bond_research_view(t: dict, model: str) -> None:
             st.markdown(" · ".join(bits))
         st.markdown(f":orange[:material/warning:] {watch}")
         st.caption(f"From {len(r['docs'])} document{'' if len(r['docs']) == 1 else 's'} ({sum(d['official'] for d in r['docs'])} official)"
-                   + (" · search paused by a bot check, so saved documents were used" if r.get("blocked") else "")
+                   + (" · fresh from the rating agencies' own sites" if r.get("new_docs") else
+                      " · nothing new could be fetched, so saved documents were used" if r.get("blocked") else "")
                    + (f" · :orange[{tm['check']}]" if tm and tm.get("check") else ""))
     with st.expander("More: the documents and a written explanation", icon=":material/expand_more:"):
         for d in r["docs"]:

@@ -84,3 +84,18 @@ def test_ncd_terms_are_read_from_a_rating_report_but_not_commercial_paper():
 def test_a_bot_check_stops_the_search_and_says_so():
     with pytest.raises(br.SearchBlocked):
         br.web_search("x", get=lambda url: (b"<form action='//duckduckgo.com/anomaly.js'>", "text/html"))
+
+
+def test_stored_pooled_loan_or_withdrawn_reports_do_not_set_the_rating(monkeypatch):
+    from stock_research import agencies, llm
+    stored = [{"title": "Navi Finserv Limited: Rating upgraded for PTCs issued under securitisation", "source": "ICRA (rating agency)",
+               "url": "icra-ptc", "official": True, "pdf": True, "text": "Press Release Navi Finserv Limited December 23, 2025\\nPTC Series A1 [ICRA]AAA(SO)"},
+              {"title": "Navi Finserv Limited", "source": "CARE (rating agency)", "url": "care", "official": True, "pdf": True,
+               "text": "Press Release Navi Finserv Limited December 17, 2026\\nNon-convertible debentures CARE A+; Stable Reaffirmed"}]
+    monkeypatch.setattr(agencies, "all_docs", lambda issuer, get=None: ([], []))
+    monkeypatch.setattr(br, "stored_docs", lambda key: stored)
+    monkeypatch.setattr(br.storage, "add_document", lambda *a: True)
+    monkeypatch.setattr(llm, "embed_pending", lambda embed=None: 0)
+    r = br.research("Navi Finserv NCD", get=lambda url: (b"", "text/html"), search=lambda *a, **k: [], terms_fn=lambda i: [],
+                    gsec_fn=lambda: (0.0725, "x"))
+    assert set(r["facts"]["ratings"]) == {"CARE"} and r["facts"]["worst"]["rating"] == "A+"
