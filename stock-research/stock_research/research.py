@@ -430,7 +430,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         "headlines": heads, "buy": buy_view(facts, snap, kind, quality, flags, metrics, heads),
         "sell": sell_view(facts, snap, kind, quality, flags, metrics, heads, stats),
         "stats": stats, "holding": choose_holding(stats, quality.get("score"), len(flags), snap.get("trend")),
-        "note": _kind_note(kind, name), "steps": steps, "made": date.today().isoformat(),
+        "note": _kind_note(kind, name), "steps": steps, "made": date.today().isoformat(), "metrics": metrics,
     }
     if kind in FUNDAMENTAL_KINDS:                       # fair value from cash flows (valuation.py), before the decision panel uses it
         from stock_research import valuation
@@ -445,6 +445,12 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         except Exception as exc:
             card["checklists"] = None
             steps.append({"step": "investor checklists", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
+    from stock_research import verdict                  # the one call: invest or not, and for how long (business + price; chart = timing)
+    try:
+        card["verdict"] = verdict.decide(card)
+    except Exception as exc:
+        card["verdict"] = None
+        steps.append({"step": "verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     if kind in ("stock", "bank", "reit"):               # official filings from NSE (once a day), read and indexed for questions
         t0 = time.time()
         try:
@@ -483,7 +489,10 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
 
 def card_lines(card: dict) -> list[str]:
     """The card as plain facts for the chat model, so follow-up questions match what is on screen."""
-    out = [f"Buying, question '{q['q']}': {q['answer']}" for q in card["buy"]]
+    v = card.get("verdict")
+    out = ([f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v.get("hold") else "") + (f"; {v['timing']}" if v.get("timing") else "") + "."]
+           + [f"Verdict reason: {r}" for r in v["reasons"]] if v else [])
+    out += [f"Buying, question '{q['q']}': {q['answer']}" for q in card["buy"]]
     out += [f"Selling, question '{q['q']}': {q['answer']}" for q in card["sell"]]
     out.append(f"Historical holding-period view: {card['holding']['range']}. " + " ".join(card["holding"]["why"]))
     out += [f"Over {s['horizon']}, past holds ended in profit {s['positive']:.0%} of the time, median {s['median']:+.1%}, bad case {s['bad_case']:+.1%}." for s in card["stats"]]

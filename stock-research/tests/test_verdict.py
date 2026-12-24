@@ -63,3 +63,11 @@ def test_funds_and_trusts_get_no_business_verdict_and_reasons_carry_numbers():
     for kw in (dict(), dict(score=55, margin=0.3), dict(score=70, margin=-0.4, implied=0.3), dict(score=40)):
         v = verdict.decide(card(**kw))
         assert v["reasons"] and all(re.search(r"\d", r) for r in v["reasons"]) and "share" not in v["hold"]
+
+
+def test_card_lines_start_with_the_verdict():
+    from stock_research import research
+    c = {"verdict": {"call": "Invest", "hold": "5+ years", "timing": "Buy now", "reasons": ["Business health 80/100 (strong)."]},
+         "buy": [], "sell": [], "holding": {"range": "x", "why": []}, "stats": [], "headlines": []}
+    lines = research.card_lines(c)
+    assert lines[0].startswith("Verdict (Python rules): Invest, hold 5+ years") and lines[1] == "Verdict reason: Business health 80/100 (strong)."
