@@ -487,10 +487,19 @@ def _giving_back(card: dict) -> str:
 
 
 def _verdict_box(card: dict) -> None:
-    """The one call first: invest or not, for how long and when, with each reason's number; then the business in four lines."""
-    v, m = card["verdict"], card.get("metrics") or {}
+    """Two calls first: for up to 6 months (recent strength against other large shares) and for the long run (business and price),
+    each with its hold and reasons; then the business in three lines."""
+    v, m, s = card["verdict"], card.get("metrics") or {}, card.get("short")
     pct = lambda x: "not known" if x is None else f"{x:.0%}"
+    if s:
+        with st.container(border=True):
+            st.markdown("##### :material/timer: Up to 6 months")
+            st.markdown(f"### :{s['colour']}[{s['call']}]")
+            if when := "  \n".join(x for x in (f"**Hold:** {s['hold']}" if s.get("hold") else "", f"**Exit:** {s['exit']}" if s.get("exit") else "") if x):
+                st.markdown(when)
+            st.markdown("\n".join(f"- {r}" for r in s["reasons"]))
     with st.container(border=True):
+        st.markdown("##### :material/forest: Long run")
         st.markdown(f"### :{v['colour']}[{v['call']}]")
         if when := "  \n".join(x for x in (f"**Hold:** {v['hold']}" if v.get("hold") else "", f"**When:** {v['timing']}" if v.get("timing") else "") if x):
             st.markdown(when)

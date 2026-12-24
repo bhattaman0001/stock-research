@@ -344,7 +344,9 @@ def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(a
 
 VERDICT_CARD = {"verdict": {"call": "Invest", "colour": "green", "hold": "5+ years", "timing": "Buy now", "business": "strong", "price": "cheap",
                             "reasons": ["Business health 80/100 (strong).", "Worth about ₹130 against a price of ₹100: 30% above it."]},
-                "metrics": {"profit_cagr_all": 0.18, "roe": 0.20, "promoter_holding": 0.52, "institutional_holding": 0.31}}
+                "metrics": {"profit_cagr_all": 0.18, "roe": 0.20, "promoter_holding": 0.52, "institutional_holding": 0.31},
+                "short": {"call": "Don't invest", "colour": "red", "hold": "", "exit": "", "rank": 0.4,
+                          "reasons": ["Up -5% in the last 6 months: better than 40% of 200 large Indian shares."]}}
 
 
 def test_a_share_opens_with_one_verdict_and_no_time_frames(monkeypatch):
@@ -378,3 +380,15 @@ def test_a_verdict_card_has_no_old_checklist_bar(monkeypatch):
     at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
     assert not at.exception and "### :gray[Wait]" in md(at) and not any("Before you decide" in e.label for e in at.expander)
     assert "" not in [m.value for m in at.markdown]                                       # no empty line when there is no hold or timing
+
+
+def test_the_6_month_verdict_comes_before_the_long_run_one(monkeypatch):
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(products, "search_funds", lambda q: [])
+    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
+    monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | VERDICT_CARD | {"symbol": sym, "name": name})
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    text = " ".join(m.value for m in at.markdown)
+    assert not at.exception and text.index("Up to 6 months") < text.index("Long run")
+    assert ":red[Don't invest]" in text and ":green[Invest]" in text and "better than 40%" in text

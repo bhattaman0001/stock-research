@@ -136,3 +136,13 @@ def test_too_little_to_rank_against_or_no_return_is_not_enough_data():
     assert verdict.short_decide(short_card(0.45), UNIVERSE[:40])["call"] == "Not enough data"
     assert verdict.short_decide(short_card(None), UNIVERSE)["call"] == "Not enough data"
     assert verdict.short_decide(short_card(0.45, kind="etf"), UNIVERSE) is None
+
+
+def test_card_lines_give_the_6_month_verdict_first():
+    from stock_research import research
+    c = {"short": {"call": "Invest", "hold": "6 months", "exit": "Sell sooner if it closes below its 50-day average (about ₹95 now)",
+                   "reasons": ["Up +45% in the last 6 months: better than 95% of 100 large Indian shares."]},
+         "verdict": {"call": "Wait", "hold": "", "timing": None, "reasons": ["Business health 70/100 (strong)."]},
+         "buy": [], "sell": [], "holding": {"range": "x", "why": []}, "stats": [], "headlines": []}
+    lines = research.card_lines(c)
+    assert lines[0].startswith("6-month verdict (Python rules): Invest, hold 6 months") and any(l.startswith("Verdict (Python rules): Wait") for l in lines)

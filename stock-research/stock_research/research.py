@@ -445,12 +445,20 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         except Exception as exc:
             card["checklists"] = None
             steps.append({"step": "investor checklists", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
-    from stock_research import verdict                  # the one call: invest or not, and for how long (business + price; chart = timing)
+    from stock_research import verdict                  # the calls: long run (business + price) and up to 6 months (recent strength)
     try:
         card["verdict"] = verdict.decide(card)
     except Exception as exc:
         card["verdict"] = None
         steps.append({"step": "verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
+    close = df["close"]
+    card["return_6m"] = float(close.iloc[-1] / close.iloc[-verdict.DAYS_6M - 1] - 1) if len(close) > verdict.DAYS_6M else None
+    card["sma50"] = float(close.tail(50).mean()) if len(close) >= 50 else None
+    try:
+        card["short"] = verdict.short_decide(card, verdict.universe_returns())
+    except Exception as exc:
+        card["short"] = None
+        steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     if kind in ("stock", "bank", "reit"):               # official filings from NSE (once a day), read and indexed for questions
         t0 = time.time()
         try:
@@ -489,8 +497,10 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
 
 def card_lines(card: dict) -> list[str]:
     """The card as plain facts for the chat model, so follow-up questions match what is on screen."""
-    v = card.get("verdict")
-    out = ([f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v.get("hold") else "") + (f"; {v['timing']}" if v.get("timing") else "") + "."]
+    v, sv = card.get("verdict"), card.get("short")
+    out = ([f"6-month verdict (Python rules): {sv['call']}" + (f", hold {sv['hold']}" if sv.get("hold") else "") + (f"; {sv['exit']}" if sv.get("exit") else "") + "."]
+           + [f"6-month reason: {r}" for r in sv["reasons"]] if sv else [])
+    out += ([f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v.get("hold") else "") + (f"; {v['timing']}" if v.get("timing") else "") + "."]
            + [f"Verdict reason: {r}" for r in v["reasons"]] if v else [])
     out += [f"Buying, question '{q['q']}': {q['answer']}" for q in card["buy"]]
     out += [f"Selling, question '{q['q']}': {q['answer']}" for q in card["sell"]]
