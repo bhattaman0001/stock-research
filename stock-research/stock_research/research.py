@@ -453,7 +453,6 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         steps.append({"step": "verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     close = df["close"]
     card["return_6m"] = float(close.iloc[-1] / close.iloc[-verdict.DAYS_6M - 1] - 1) if len(close) > verdict.DAYS_6M else None
-    card["sma50"] = float(close.tail(50).mean()) if len(close) >= 50 else None
     try:
         card["short"] = verdict.short_decide(card, verdict.universe_returns())
     except Exception as exc:

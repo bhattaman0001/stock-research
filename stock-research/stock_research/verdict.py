@@ -119,8 +119,8 @@ def short_decide(card: dict, universe: list[float]) -> dict | None:
         reasons.append(long_run["reasons"][0] + " A weak business can fall hard, whatever its recent run.")
     elif rank >= TOP:
         call, hold = "Invest", "6 months"
-        sma = card.get("sma50")
-        exit_ = f"Sell sooner if it closes below its 50-day average (about ₹{sma:,.0f} now)" if sma else "Sell sooner if it closes below its 50-day average"
+        exit_ = ("Hold the full 6 months, then check it again in 6 months. An early exit on a dip did not help: since 2017, top-fifth shares "
+                 "already below their 50-day average did +19% over 6 months, about the same as the rest (+17%).")
         reasons.append("Since 2017, shares in the top fifth like this did 4.3% better than the average share over the next 6 months, "
                        "in 8 of 9 years. They still rose only 64% of the time, so expect about 1 in 3 to fall.")
     elif rank >= NEAR:

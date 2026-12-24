@@ -113,13 +113,13 @@ def test_the_model_gets_the_verdict_not_the_old_time_frame_call(monkeypatch):
 UNIVERSE = [i / 100 for i in range(-50, 50)]          # 100 shares' 6-month returns, -50% to +49%
 
 
-def short_card(ret, score=80, kind="stock", sma50=95.0):
-    return card(score=score, kind=kind) | {"return_6m": ret, "sma50": sma50, "facts": {"close": 100.0}}
+def short_card(ret, score=80, kind="stock"):
+    return card(score=score, kind=kind) | {"return_6m": ret, "facts": {"close": 100.0}}
 
 
 def test_the_top_fifth_by_6_month_return_is_an_invest_for_6_months():
     v = verdict.short_decide(short_card(0.45), UNIVERSE)
-    assert v["call"] == "Invest" and v["hold"] == "6 months" and "50-day average" in v["exit"] and "₹95" in v["exit"]
+    assert v["call"] == "Invest" and v["hold"] == "6 months" and "Sell sooner" not in v["exit"] and "check it again in 6 months" in v["exit"]
     assert v["rank"] >= 0.8 and any("64%" in r for r in v["reasons"])
 
 

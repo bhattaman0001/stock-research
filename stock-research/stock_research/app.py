@@ -1531,9 +1531,12 @@ def _scanner_dialog() -> None:
                + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test. Strong business: health 60/100+, at most one warning. "
                "Fair price: within 15% of fair value, or the price assumes little more than the business shows (growth for companies, return on "
                "equity for banks and NBFCs; skipped for insurers). "
-               "Rising: above its 50- and 200-day averages.")
+               "Rising: above its 50- and 200-day averages. **6 months:** Invest when its last 6 months beat 80% of this index (and the "
+               "business is not weak); **Long run:** from business health and price against worth. — means scan again to see them.")
     mark = {True: "✅", False: "—", None: "n/a"}
-    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Industry": r["industry"], "Passed": f"{r['passed']}/{r['out_of']}",
+    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "6 months": r.get("short_call") or "—",
+                                "Long run": (f"{r['long_call']} · {r['long_hold']}" if r.get("long_hold") else r.get("long_call")) or "—",
+                                "Industry": r["industry"], "Passed": f"{r['passed']}/{r['out_of']}",
                                 "Strong": mark[r["strong"]], "Fair price": mark[r["fair"]], "Rising": mark[r["rising"]], "Health": r["score"],
                                 "Price": r["price"], "Fair value": r["fair_value"], "Valued on": r.get("method"),
                                 "Price assumes": r.get("implied"), "Business shows": r.get("actual"),

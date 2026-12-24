@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from stock_research import fundamentals, market_data, news, storage, technicals, valuation
+from stock_research import verdict, fundamentals, market_data, news, storage, technicals, valuation
 
 INDEXES = {"nifty100": "Nifty 100", "nifty200": "Nifty 200", "nifty500": "Nifty 500"}
 LIST_URL = "https://nsearchives.nseindia.com/content/indices/ind_{key}list.csv"
@@ -99,7 +99,11 @@ def check(m: dict, refresh: bool = True) -> dict:
                    implied=(val["implied_roe"] if pb else val.get("implied_growth")) if val and val.get("ok") else None,
                    actual=(val["inputs"]["roe"] if pb else val["inputs"].get("growth_seen")) if val and val.get("ok") else None,
                    measure=gap[1] if gap else None,
-                   return_1y=float(price / df["close"].iloc[-252] - 1) if len(df) > 252 else None)
+                   return_1y=float(price / df["close"].iloc[-252] - 1) if len(df) > 252 else None,
+                   return_6m=float(price / df["close"].iloc[-verdict.DAYS_6M - 1] - 1) if len(df) > verdict.DAYS_6M else None)
+        metrics = {r["metric"]: r["value"] for r in res.get("metrics", [])}
+        long_run = verdict.decide({"kind": "stock", "quality": {"score": score}, "flags": flags, "value": val, "snap": snap, "metrics": metrics})
+        row.update(long_call=long_run["call"] if long_run else None, long_hold=long_run["hold"] if long_run else "")
     except Exception as exc:
         row["error"] = f"{type(exc).__name__}: {str(exc)[:80]}"
     return row
@@ -133,6 +137,12 @@ def run_scan(key: str, progress=None, workers: int = 6, refresh: bool = True, me
             if progress:
                 progress(len(done), len(ms), row["symbol"])
     rows = _order([done[m["symbol"]] for m in ms if m["symbol"] in done])
+    universe = [r["return_6m"] for r in rows if not r["error"] and r.get("return_6m") is not None]
+    for r in rows:                                          # the 6-month call ranks each share against the others in this index
+        if not r["error"]:
+            sv = verdict.short_decide({"kind": "stock", "return_6m": r.get("return_6m"), "quality": {"score": r.get("score")},
+                                       "flags": [""] * (r.get("flags") or 0), "value": None, "metrics": {}}, universe)
+            r["short_call"] = sv["call"] if sv else None
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?)", (key, day, json.dumps(rows)))
         conn.execute("DELETE FROM scan_progress WHERE idx=?", (key,))

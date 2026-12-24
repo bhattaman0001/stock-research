@@ -83,3 +83,28 @@ def test_a_background_scan_reports_progress_and_the_latest_scan_is_shown(monkeyp
     st_ = scanner.status("nifty500")
     assert st_["error"] is None and (st_["done"], st_["total"]) == (2, 2)
     assert sorted(r["symbol"] for r in scanner.latest("nifty500")["rows"]) == ["X", "Y"]
+
+
+def test_a_scan_ranks_6_month_calls_within_the_index(monkeypatch):
+    rets = {f"S{i}": (i - 30) / 100 for i in range(60)}                 # -30% .. +29%
+    def fake(m, refresh=True):
+        weak = m["symbol"] == "S59"
+        return {"symbol": m["symbol"], "error": None, "passed": 1, "out_of": 3, "score": 30 if weak else 80, "flags": 0,
+                "return_6m": rets[m["symbol"]], "long_call": "Invest", "long_hold": "3-5 years"}
+    monkeypatch.setattr(scanner, "check", fake)
+    res = scanner.run_scan("nifty100", members_fn=lambda k: [{"symbol": s, "name": s, "industry": ""} for s in rets], workers=1, day="2026-12-01")
+    calls = {r["symbol"]: r["short_call"] for r in res["rows"]}
+    assert calls["S58"] == "Invest" and calls["S40"] == "Wait" and calls["S5"] == "Don't invest"
+    assert calls["S59"] == "Don't invest"                                 # top of the index, but a weak business
+
+
+def test_find_shares_shows_both_calls_and_old_scans_still_open(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    new = {"symbol": "ABC", "name": "Abc", "industry": "x", "error": None, "passed": 3, "out_of": 3, "strong": True, "fair": True, "rising": True,
+           "score": 80, "price": 100.0, "fair_value": 120.0, "return_1y": 0.2, "short_call": "Invest", "long_call": "Invest", "long_hold": "5+ years"}
+    old = {k: v for k, v in new.items() if k not in ("short_call", "long_call", "long_hold")} | {"symbol": "OLD"}
+    monkeypatch.setattr(scanner, "latest", lambda key: {"index": key, "as_of": "2026-12-01", "rows": [new, old], "failed": 0})
+    at = AppTest.from_string("from stock_research import app\napp._scanner_dialog.__wrapped__() if hasattr(app._scanner_dialog, '__wrapped__') else app._scanner_dialog()").run()
+    assert not at.exception
+    df = at.dataframe[0].value
+    assert list(df["6 months"]) == ["Invest", "—"] and list(df["Long run"]) == ["Invest · 5+ years", "—"]

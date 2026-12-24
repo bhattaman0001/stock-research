@@ -27,7 +27,8 @@ Top fifth by last-6-month return: +4.3% a 6-month period above the average share
 ## The rules (Python, fixed)
 - Rank: the share's last-126-trading-day return against the Nifty 200 members' (card) or the scanned index's members (Find shares).
 - Weak business (long-run rule's "weak") -> Don't invest.
-- Top fifth (rank >= 0.80) -> Invest, hold 6 months; sell sooner if it closes below its 50-day average (shown in rupees).
+- Top fifth (rank >= 0.80) -> Invest, hold the full 6 months, then check again. (A 50-day-average exit was tested and dropped: top-fifth
+  shares already below it did +19% over 6 months vs +17% for the rest.)
 - 0.60 to 0.80 -> Wait (strong, not top fifth).
 - Below 0.60 -> Don't invest for 6 months.
 - Fewer than 127 days of prices, or under 50 shares to rank against -> "Not enough data".
