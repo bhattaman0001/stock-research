@@ -108,3 +108,31 @@ def test_the_model_gets_the_verdict_not_the_old_time_frame_call(monkeypatch):
     c = {"verdict": {"call": "Invest", "hold": "5+ years", "timing": "Buy now", "reasons": ["Business health 80/100 (strong)."]}, "setup": {"x": 1},
          "buy": [], "sell": [], "holding": {"range": "x", "why": []}, "stats": [], "headlines": [], "backtest": None}
     assert not any("Avoid buying now" in l for l in research.card_lines(c))
+
+
+UNIVERSE = [i / 100 for i in range(-50, 50)]          # 100 shares' 6-month returns, -50% to +49%
+
+
+def short_card(ret, score=80, kind="stock", sma50=95.0):
+    return card(score=score, kind=kind) | {"return_6m": ret, "sma50": sma50, "facts": {"close": 100.0}}
+
+
+def test_the_top_fifth_by_6_month_return_is_an_invest_for_6_months():
+    v = verdict.short_decide(short_card(0.45), UNIVERSE)
+    assert v["call"] == "Invest" and v["hold"] == "6 months" and "50-day average" in v["exit"] and "₹95" in v["exit"]
+    assert v["rank"] >= 0.8 and any("64%" in r for r in v["reasons"])
+
+
+@pytest.mark.parametrize("ret, call", [(0.20, "Wait"), (-0.20, "Don't invest")])
+def test_below_the_top_fifth_it_waits_or_stays_out(ret, call):
+    assert verdict.short_decide(short_card(ret), UNIVERSE)["call"] == call
+
+
+def test_a_weak_business_is_never_a_6_month_invest():
+    assert verdict.short_decide(short_card(0.48, score=40), UNIVERSE)["call"] == "Don't invest"
+
+
+def test_too_little_to_rank_against_or_no_return_is_not_enough_data():
+    assert verdict.short_decide(short_card(0.45), UNIVERSE[:40])["call"] == "Not enough data"
+    assert verdict.short_decide(short_card(None), UNIVERSE)["call"] == "Not enough data"
+    assert verdict.short_decide(short_card(0.45, kind="etf"), UNIVERSE) is None

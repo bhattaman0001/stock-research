@@ -89,3 +89,73 @@ def decide(card: dict) -> dict | None:
     if call in ("Invest", "Invest small"):
         timing = "Buy in 3 parts over 3 months" if (card.get("snap") or {}).get("trend") == "downtrend" else "Buy now"
     return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": timing, "reasons": reasons, "business": business, "price": price}
+
+
+# ---------------------------------------------------------------- up to 6 months
+# Tested on Nifty 200 members every month since 2017 (next 126 trading days): the top fifth by their last 6 months' return did 4.3%
+# better than the average share over the next 6 months, ahead in 8 of 9 years, and rose 64% of the time against 62% for any share.
+# So it adds return, not safety. The chart rules, closeness to the 52-week high, bounces and calm shares did not hold up.
+
+DAYS_6M = 126
+TOP, NEAR = 0.80, 0.60
+MIN_RANKED = 50
+SHORT_COLOUR = {"Invest": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
+
+
+def short_decide(card: dict, universe: list[float]) -> dict | None:
+    """{'call', 'colour', 'hold', 'exit', 'reasons', 'rank'} for holding at most 6 months, None for funds and trusts."""
+    if card.get("kind") not in KINDS:
+        return None
+    ret = card.get("return_6m")
+    if ret is None or len(universe) < MIN_RANKED:
+        why = "It has less than 6 months of prices." if ret is None else f"Only {len(universe)} shares had recent prices to compare it with."
+        return {"call": "Not enough data", "colour": SHORT_COLOUR["Not enough data"], "hold": "", "exit": "", "reasons": [why], "rank": None}
+    rank = sum(r < ret for r in universe) / len(universe)
+    long_run = decide(card) or {}
+    reasons = [f"Up {ret:+.0%} in the last 6 months: better than {rank:.0%} of {len(universe)} large Indian shares."]
+    hold = exit_ = ""
+    if long_run.get("business") == "weak":
+        call = "Don't invest"
+        reasons.append(long_run["reasons"][0] + " A weak business can fall hard, whatever its recent run.")
+    elif rank >= TOP:
+        call, hold = "Invest", "6 months"
+        sma = card.get("sma50")
+        exit_ = f"Sell sooner if it closes below its 50-day average (about ₹{sma:,.0f} now)" if sma else "Sell sooner if it closes below its 50-day average"
+        reasons.append("Since 2017, shares in the top fifth like this did 4.3% better than the average share over the next 6 months, "
+                       "in 8 of 9 years. They still rose only 64% of the time, so expect about 1 in 3 to fall.")
+    elif rank >= NEAR:
+        call = "Wait"
+        reasons.append(f"Strong, but not in the top fifth (needs to beat {TOP:.0%} of them): no proven edge for 6 months yet.")
+    else:
+        call = "Don't invest"
+        reasons.append(f"Below the top {1 - NEAR:.0%}: shares lagging like this did no better than average over the next 6 months.")
+    return {"call": call, "colour": SHORT_COLOUR[call], "hold": hold, "exit": exit_, "reasons": reasons, "rank": rank}
+
+
+_universe: dict = {}
+
+
+def universe_returns(key: str = "nifty200", today: str | None = None) -> list[float]:
+    """The last-6-month return of every share in the index with fresh stored prices, worked out once a day."""
+    import sqlite3
+    from contextlib import closing
+    from datetime import date
+    from stock_research import config, scanner
+    today = today or date.today().isoformat()
+    if (key, today) in _universe:
+        return _universe[(key, today)]
+    syms = [m["symbol"] for m in scanner.members(key)]
+    out = []
+    with closing(sqlite3.connect(config.DB_PATH)) as conn:
+        newest = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0] or ""
+        for s in syms:
+            rows = conn.execute("SELECT date, close FROM prices WHERE symbol=? ORDER BY date DESC LIMIT ?", (s, DAYS_6M + 1)).fetchall()
+            if len(rows) == DAYS_6M + 1 and rows[0][0][:10] >= _days_before(newest, 10) and rows[-1][1]:
+                out.append(rows[0][1] / rows[-1][1] - 1)
+    _universe[(key, today)] = out
+    return out
+
+
+def _days_before(day: str, n: int) -> str:
+    from datetime import date, timedelta
+    return (date.fromisoformat(day[:10]) - timedelta(days=n)).isoformat() if day else ""
