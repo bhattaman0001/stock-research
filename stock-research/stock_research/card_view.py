@@ -453,6 +453,8 @@ def _verdict_box(card: dict) -> None:
     pct = lambda x: "not known" if x is None else f"{x:.0%}"
     act = verdict.action((s or {}).get("call"), v["call"])
     hold = v.get("hold") or ("6 months" if act["action"].startswith("Short-term") else "")
+    if (card.get("size") or {}).get("shares") == 0:      # cannot afford one share: no 'Hold 3-5 years' next to 'put in nothing'
+        hold = ""
     with st.container(border=True):
         st.markdown(f"### :{act['colour']}[{act['action']}]")
         st.markdown(act["says"])
@@ -518,8 +520,8 @@ def _checklist_block(card: dict) -> None:
             st.caption(CHECK_ABOUT[k])
             st.markdown("  \n".join(f"{':green[✓]' if x['pass'] else ':red[✗]' if x['pass'] is False else ':gray[–]'} {x['rule']} "
                                     f":gray[({x['shown']})]" for x in r["rules"]))
-    st.caption("Each rule is fixed Python on the stored numbers; – means the number is missing or does not apply (debt and margin "
-               "rules for banks and lenders). A second opinion next to the health score, not a verdict.")
+    st.caption("✓ passes · ✗ fails · – the figure is missing, or the rule does not fit banks and lenders. Each rule is checked by Python "
+               "on the company's own figures. These famous investors' rules are a second opinion next to the health score, not a verdict.")
 
 
 def _news_and_filings(card: dict, key: int | str) -> None:

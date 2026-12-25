@@ -46,7 +46,8 @@ def test_a_cheap_steady_company_passes_graham_and_a_quality_compounder_passes_bu
                           "profit_cagr_all": 0.06, "fcf_conversion": 0.9})
     c = checklists.run("VAL")
     assert (c["graham"]["passed"], c["graham"]["out_of"]) == (6, 6)
-    assert c["lynch"]["rules"][0]["shown"] == "1.50" and c["lynch"]["rules"][0]["pass"] is False      # P/E 9 vs 6% growth
+    assert c["lynch"]["rules"][0]["shown"] == "1.50 times what its growth justifies" and c["lynch"]["rules"][0]["pass"] is False  # P/E 9 vs 6% growth
+    assert c["graham"]["rules"][0] == {"rule": "Price under 15 times a year's profit", "value": 9.0, "pass": True, "shown": "it is 9 times"}
     numbers(monkeypatch, {"pe": 40.0, "pb": 12.0, "debt_equity": 0.05, "eps_cagr_all": 0.18, "roe": 0.35, "operating_margin": 0.3,
                           "operating_margin_change_2y": 0.01, "profit_cagr_all": 0.18, "fcf_conversion": 0.95})
     fair = {"ok": True, "margin": -0.5, "implied_growth": 0.19, "inputs": {"growth_seen": 0.18}}
@@ -60,6 +61,6 @@ def test_debt_and_margin_rules_do_not_apply_to_lenders(monkeypatch):
     numbers(monkeypatch, {"pe": 15.0, "pb": 2.0, "debt_equity": 6.0, "eps_cagr_all": 0.12, "roe": 0.16, "profit_cagr_all": 0.12},
             info={"sector": "Financial Services", "industry": "Banks - Regional", "heldPercentInstitutions": 0.7})
     c = checklists.run("BANK", kind="bank")
-    debt = [r for r in c["graham"]["rules"] if r["rule"].startswith("Debt")][0]
-    assert debt["pass"] is None and debt["shown"] == "n/a (lender)"
+    debt = [r for r in c["graham"]["rules"] if r["rule"].startswith("Borrowing")][0]
+    assert debt["pass"] is None and debt["shown"] == "does not apply to banks and lenders"
     assert c["buffett"]["out_of"] == 2                                  # return on equity and profit growth only

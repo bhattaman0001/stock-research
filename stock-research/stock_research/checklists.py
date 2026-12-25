@@ -20,25 +20,37 @@ def _rule(name: str, value, ok, shown: str) -> dict:
     return {"rule": name, "value": value, "pass": ok, "shown": shown}
 
 
+NOT_KNOWN, LENDER = "not known", "does not apply to banks and lenders"
+
+
 def _pct(x):
-    return "n/a" if x is None else f"{x:.0%}"
+    return NOT_KNOWN if x is None else f"{x:.0%}"
 
 
-def _num(x, nd=1):
-    return "n/a" if x is None else f"{x:.{nd}f}"
+def _times(x):
+    return NOT_KNOWN if x is None else f"it is {x:.0f} times" if x >= 10 else f"it is {f'{x:.1f}'.removesuffix('.0')} times"
+
+
+def _debt(de, lender):
+    return LENDER if lender else NOT_KNOWN if de is None else f"borrowing is {de:.2f} times its own money"
+
+
+def _growth(g):
+    return NOT_KNOWN if g is None else f"{g:.0%} a year"
 
 
 def graham(m: dict, profits: list[float], dividend_years: int, lender: bool) -> list[dict]:
     pe, pb, de, g = m.get("pe"), m.get("pb"), m.get("debt_equity"), m.get("eps_cagr_all")
+    both = None if pe is None or pb is None else pe * pb
     return [
-        _rule("P/E at most 15", pe, None if pe is None else 0 < pe <= 15, _num(pe)),
-        _rule("P/E x P/B at most 22.5", None if pe is None or pb is None else pe * pb,
-              None if pe is None or pb is None else 0 < pe * pb <= 22.5, _num(None if pe is None or pb is None else pe * pb)),
-        _rule("Debt at most half of equity", de, None if lender or de is None else de <= 0.5, "n/a (lender)" if lender else _num(de, 2)),
-        _rule("A profit in every year shown", len(profits), None if not profits else all(p > 0 for p in profits),
-              f"{sum(p > 0 for p in profits)} of {len(profits)} years" if profits else "n/a"),
-        _rule("Dividends in each of the last 5 years", dividend_years, dividend_years >= 5, f"{dividend_years} of 5 years"),
-        _rule("Earnings per share growing 3%+ a year", g, None if g is None else g >= 0.03, _pct(g)),
+        _rule("Price under 15 times a year's profit", pe, None if pe is None else 0 < pe <= 15, _times(pe)),
+        _rule("Cheap on both profit and assets (price-to-profit × price-to-assets under 22.5)", both,
+              None if both is None else 0 < both <= 22.5, NOT_KNOWN if both is None else f"it is {both:,.0f}"),
+        _rule("Borrowing under half its own money", de, None if lender or de is None else de <= 0.5, _debt(de, lender)),
+        _rule("Made a profit in every year shown", len(profits), None if not profits else all(p > 0 for p in profits),
+              f"{sum(p > 0 for p in profits)} of {len(profits)} years" if profits else NOT_KNOWN),
+        _rule("Paid a dividend in each of the last 5 years", dividend_years, dividend_years >= 5, f"{dividend_years} of 5 years"),
+        _rule("Profit per share growing 3%+ a year", g, None if g is None else g >= 0.03, _growth(g)),
     ]
 
 
@@ -46,11 +58,13 @@ def lynch(m: dict, institutions: float | None, lender: bool) -> list[dict]:
     pe, g, de = m.get("pe"), m.get("eps_cagr_all"), m.get("debt_equity")
     peg = pe / (g * 100) if pe and g and g > 0 else None
     return [
-        _rule("P/E no higher than the growth rate (PEG at most 1)", peg, None if pe is None or g is None else (peg is not None and peg <= 1),
-              _num(peg, 2) if peg is not None else ("not growing" if g is not None and g <= 0 else "n/a")),
-        _rule("Earnings growing 10-25% a year", g, None if g is None else 0.10 <= g <= 0.25, _pct(g)),
-        _rule("Debt at most a third of equity", de, None if lender or de is None else de <= 0.33, "n/a (lender)" if lender else _num(de, 2)),
-        _rule("Institutions own under 60% (room for discovery)", institutions, None if institutions is None else institutions < 0.60, _pct(institutions)),
+        _rule("Price fair for its growth (price-to-profit no higher than its growth rate)", peg,
+              None if pe is None or g is None else (peg is not None and peg <= 1),
+              f"{peg:.2f} times what its growth justifies" if peg is not None else ("profit is not growing" if g is not None and g <= 0 else NOT_KNOWN)),
+        _rule("Profit growing 10-25% a year: fast, but not too fast to last", g, None if g is None else 0.10 <= g <= 0.25, _growth(g)),
+        _rule("Borrowing under a third of its own money", de, None if lender or de is None else de <= 0.33, _debt(de, lender)),
+        _rule("Big investors (funds, insurers) own under 60%: room for more buyers", institutions,
+              None if institutions is None else institutions < 0.60, NOT_KNOWN if institutions is None else f"they own {institutions:.0%}"),
     ]
 
 
@@ -59,16 +73,20 @@ def buffett(m: dict, value: dict | None, lender: bool) -> list[dict]:
     pg, fcf = m.get("profit_cagr_all"), m.get("fcf_conversion")
     from stock_research import valuation
     sensible = valuation.is_fair(value, margin_floor=-0.25)
+    margin = (LENDER if lender else NOT_KNOWN if om is None else
+              f"keeps {om * 100:.0f} paise of each ₹1 of sales" + ("" if omc is None else
+              f", {'down' if omc < 0 else 'up'} {abs(omc) * 100:.1f} paise in 2 years"))
+    cash = (LENDER if lender else NOT_KNOWN if fcf is None else
+            f"{fcf:.0%}: more cash went out than came in" if fcf < 0 else f"{fcf:.0%} of its profit")
     return [
-        _rule("Return on equity 15%+", roe, None if roe is None else roe >= 0.15, _pct(roe)),
-        _rule("Debt at most half of equity", de, None if lender or de is None else de <= 0.5, "n/a (lender)" if lender else _num(de, 2)),
-        _rule("Operating margin 15%+ and not falling more than 2 points", om,
-              None if lender or om is None else om >= 0.15 and (omc is None or omc >= -0.02),
-              "n/a (lender)" if lender else f"{_pct(om)} ({'n/a' if omc is None else f'{omc * 100:+.1f} points in 2 years'})"),
-        _rule("Profit growing", pg, None if pg is None else pg > 0, _pct(pg)),
-        _rule("Profit turns into cash (80%+)", fcf, None if lender or fcf is None else fcf >= 0.8, "n/a (lender)" if lender else _pct(fcf)),
-        _rule("A sensible price (fair value or growth the price assumes)", None, sensible,
-              "n/a" if sensible is None else ("yes" if sensible else "stretched")),
+        _rule("Earns 15%+ a year on its own money (return on equity)", roe, None if roe is None else roe >= 0.15, _pct(roe)),
+        _rule("Borrowing under half its own money", de, None if lender or de is None else de <= 0.5, _debt(de, lender)),
+        _rule("Keeps 15+ paise of each ₹1 of sales as operating profit, and that is not shrinking", om,
+              None if lender or om is None else om >= 0.15 and (omc is None or omc >= -0.02), margin),
+        _rule("Profit growing", pg, None if pg is None else pg > 0, _growth(pg)),
+        _rule("Turns 80%+ of its profit into cash", fcf, None if lender or fcf is None else fcf >= 0.8, cash),
+        _rule("Priced sensibly against its worth", None, sensible,
+              "worth not worked out" if sensible is None else ("yes" if sensible else "the price is well above its worth")),
     ]
 
 

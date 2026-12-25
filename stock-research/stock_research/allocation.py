@@ -198,7 +198,7 @@ def in_shares(size: dict | None, price: float | None) -> dict | None:
     limit = size["line"].removeprefix("Put in up to ")
     if n == 0:
         return {**size, "shares": 0, "amount": 0,
-                "line": f"Put in nothing: your limit of {limit} is less than one share at {indian(price)}",
+                "line": f"Worth buying, but one share at {indian(price)} costs more than your limit of {limit}: put in nothing for now",
                 "reasons": size["reasons"] + [f"One share costs {indian(price)}, more than your limit for it. Skip it, or raise your "
                                               "investable money if you want this share."]}
     return {**size, "shares": n, "amount": round(n * price),

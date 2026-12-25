@@ -58,7 +58,8 @@ def test_a_limit_smaller_than_one_share_says_you_cannot_buy_it():
             "line": "Put in up to ₹375 (2.5% of your ₹15,000)"}
     out = allocation.in_shares(size, 464.0)
     assert out["shares"] == 0 and out["amount"] == 0
-    assert out["line"] == "Put in nothing: your limit of ₹375 (2.5% of your ₹15,000) is less than one share at ₹464"
+    assert out["line"] == ("Worth buying, but one share at ₹464 costs more than your limit of ₹375 (2.5% of your ₹15,000): "
+                           "put in nothing for now")
 
 
 def test_a_limit_is_turned_into_whole_shares():
