@@ -174,6 +174,31 @@ def reits(gsec: float | None, trusts_fn=None, card_fn=None, progress=None, price
     return sorted(out, key=lambda r: (order.get(r["call"], 5), -(r["yield"] or 0)))
 
 
+_SAVED = "CREATE TABLE IF NOT EXISTS discover_saved (list TEXT PRIMARY KEY, at TEXT, rows TEXT)"
+
+
+def save_reits(rows: list[dict], at: str | None = None) -> None:
+    """Keep the worked-out trust list, so it shows again after a reload or restart until you scan again."""
+    import json, sqlite3
+    from contextlib import closing
+    from stock_research import config
+    with closing(sqlite3.connect(config.RESEARCH_DB)) as conn, conn:
+        conn.execute(_SAVED)
+        conn.execute("INSERT OR REPLACE INTO discover_saved VALUES ('reits', ?, ?)",
+                     (at or datetime.now().strftime("%Y-%m-%d %H:%M"), json.dumps(rows, default=str)))
+
+
+def latest_reits() -> dict | None:
+    """{'at', 'rows'} for the last saved trust list, or None if it was never worked out."""
+    import json, sqlite3
+    from contextlib import closing
+    from stock_research import config
+    with closing(sqlite3.connect(config.RESEARCH_DB)) as conn:
+        conn.execute(_SAVED)
+        row = conn.execute("SELECT at, rows FROM discover_saved WHERE list = 'reits'").fetchone()
+    return {"at": row[0], "rows": json.loads(row[1])} if row else None
+
+
 # ---------------------------------------------------------------- bonds
 
 _RATING = re.compile(r"\b(AAA|AA[+-]?|A[+-]?)(?![A-Z+-])")

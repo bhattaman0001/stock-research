@@ -90,3 +90,14 @@ def test_a_trust_that_trades_too_little_is_a_wait():
 
 def test_lock_in_reads_plainly():
     assert discover.years_text(9.58333) == "9 years 7 months" and discover.years_text(1) == "1 year" and discover.years_text(5) == "5 years"
+
+
+def test_the_trust_list_is_saved_and_shown_again_after_a_restart(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    assert discover.latest_reits() is None
+    rows = [{"symbol": "PGINVIT", "name": "Powergrid", "kind": "InvIT", "yield": 0.13, "payout_of_cash": 0.93, "debt_to_assets": None,
+             "traded": 1.1e8, "thin": False, "call": "Invest", "hold": "5+ years"}]
+    discover.save_reits(rows, at="2026-12-25 22:30")
+    got = discover.latest_reits()
+    assert got == {"at": "2026-12-25 22:30", "rows": rows}

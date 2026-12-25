@@ -637,17 +637,16 @@ def _discover_dialog() -> None:
     with t_reits:
         st.caption("Every REIT and InvIT listed on NSE, judged on payout yield against the government bond, whether its cash covers the "
                    "payout, and its debt. Reads each trust's figures, about a minute.")
-        done = st.session_state.get("disc_reits")
-        if done and done.get("day") != date.today().isoformat():
-            done = None                                  # yesterday's list: work it out again
+        done = discover.latest_reits()                   # the last list worked out, kept in the database
         if st.button("Scan again" if done else "Work it out", key="disc_reits_go", icon=":material/refresh:" if done else ":material/calculate:"):
             bar = st.progress(0.0)
-            done = {"day": date.today().isoformat(), "at": datetime.now().strftime("%H:%M"),
-                    "rows": discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))}
-            st.session_state["disc_reits"] = done
+            rows = discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))
+            discover.save_reits(rows)
+            done = discover.latest_reits()
             bar.empty()
         if done:
-            st.caption(f"Worked out at {done.get('at', done['day'])}")
+            stale = done["at"][:10] != date.today().isoformat()
+            st.caption(f"Worked out {done['at']}" + (" · scan again for today's prices and payouts" if stale else ""))
             rows = done["rows"]
             _clickable(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
                                              "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
