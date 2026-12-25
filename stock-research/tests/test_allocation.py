@@ -1,0 +1,53 @@
+import pytest
+
+from stock_research import allocation
+
+PROFILE = {"investable": 800_000.0, "slab": 30.0}
+
+
+def held(*items):
+    """[(symbol, sector, value)] as the holdings the sizing rule sees."""
+    return lambda: [{"symbol": s, "sector": sec, "value": v} for s, sec, v in items]
+
+
+@pytest.mark.parametrize("short, long, pct", [("Invest", "Invest", 0.08), ("Wait", "Invest", 0.05), ("Invest", "Wait", 0.05),
+                                              ("Don't invest", "Invest small", 0.025), ("Wait", "Wait", 0.0), ("Invest", "Don't invest", 0.0)])
+def test_a_share_gets_a_share_of_your_money_by_how_strong_its_calls_are(short, long, pct):
+    s = allocation.size_share("TCS", "Technology", short, long, PROFILE, holdings_fn=held())
+    assert s["pct"] == pct and s["amount"] == round(800_000 * pct)
+
+
+def test_what_you_already_hold_counts_against_the_limit():
+    s = allocation.size_share("TCS", "Technology", "Invest", "Invest", PROFILE, holdings_fn=held(("TCS", "Technology", 50_000)))
+    assert s["amount"] == 64_000 - 50_000 and any("already hold ₹50,000" in r for r in s["reasons"])
+
+
+def test_one_industry_is_kept_under_a_quarter_of_your_money():
+    s = allocation.size_share("TCS", "Technology", "Invest", "Invest", PROFILE,
+                              holdings_fn=held(("INFY", "Technology", 120_000), ("WIPRO", "Technology", 70_000)))
+    assert s["amount"] == 200_000 - 190_000 and any("25%" in r and "Technology" in r for r in s["reasons"])
+
+
+@pytest.mark.parametrize("call, rating, pct", [("Buy", "AAA", 0.20), ("Buy", "AA+", 0.10), ("Buy a small part", "A+", 0.025),
+                                               ("Do not buy", "BBB", 0.0), ("Not enough to judge", None, 0.0)])
+def test_a_bond_gets_a_share_by_its_rating(call, rating, pct):
+    assert allocation.size_bond("NAVI", call, rating, PROFILE, holdings_fn=held())["pct"] == pct
+
+
+def test_without_your_investable_money_it_gives_the_share_only_and_asks_for_it():
+    s = allocation.size_share("TCS", "Technology", "Invest", "Invest", {"investable": None, "slab": 30.0}, holdings_fn=held())
+    assert s["amount"] is None and s["pct"] == 0.08 and "set your investable money" in s["line"]
+
+
+def test_the_profile_is_kept(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    assert allocation.profile() == {"investable": None, "slab": 30.0}
+    allocation.save_profile(500_000, 20.0)
+    assert allocation.profile() == {"investable": 500_000.0, "slab": 20.0}
+
+
+def test_the_line_shown_says_the_amount_and_the_share():
+    s = allocation.size_share("TCS", "Technology", "Wait", "Invest", PROFILE, holdings_fn=held())
+    assert s["line"] == "Put in up to ₹40,000 (5% of your ₹8,00,000)"
+    assert allocation.size_share("TCS", "Technology", "Wait", "Wait", PROFILE, holdings_fn=held())["line"] == "Put in nothing for now"

@@ -498,6 +498,8 @@ def _verdict_box(card: dict) -> None:
             if when := "  \n".join(x for x in (f"**Hold:** {s['hold']}" if s.get("hold") else "", f"**Exit:** {s['exit']}" if s.get("exit") else "") if x):
                 st.markdown(when)
             st.markdown("\n".join(f"- {r}" for r in s["reasons"]))
+    if size := card.get("size"):
+        st.markdown(f"**:material/payments: {size['line']}**", help=" ".join(size["reasons"]))
     with st.container(border=True):
         st.markdown("##### :material/forest: Long run")
         st.markdown(f"### :{v['colour']}[{v['call']}]")
@@ -1257,6 +1259,8 @@ def _bond_research_view(t: dict, model: str) -> None:
         if bits:
             st.markdown(" · ".join(bits))
         st.markdown(f":orange[:material/warning:] {watch}")
+        if r.get("size"):
+            st.markdown(f"**:material/payments: {r['size']['line']}**", help=" ".join(r["size"]["reasons"]))
         st.caption(f"From {len(r['docs'])} document{'' if len(r['docs']) == 1 else 's'} ({sum(d['official'] for d in r['docs'])} official)"
                    + (" · fresh from the rating agencies' own sites" if r.get("new_docs") else
                       " · nothing new could be fetched, so saved documents were used" if r.get("blocked") else "")
@@ -1792,6 +1796,23 @@ def _scan_status(key: str, res: dict | None, fresh: bool, running: bool) -> None
     _line()
 
 
+def _my_money() -> None:
+    """Your investable money and tax slab, set once: every verdict then says how much to put in."""
+    from stock_research import allocation
+    prof = allocation.profile()
+    label = f"My money · {portfolio.indian(prof['investable'])}" if prof["investable"] else "My money · not set"
+    with st.expander(label, icon=":material/savings:"):
+        with st.form("my_money", border=False):
+            money = st.number_input("Investable money (₹)", min_value=0.0, value=float(prof["investable"] or 0), step=50_000.0, format="%.0f",
+                                    help="What you can invest, after keeping about 6 months of expenses aside as an emergency fund.")
+            slab = _slab(st, "Interest from bonds and deposits is taxed at your slab.", key="my_slab", value=prof["slab"])
+            if st.form_submit_button("Save", icon=":material/check:"):
+                allocation.save_profile(money or None, slab)
+                st.rerun()
+        st.caption("Each verdict then says how much to put in: up to 8% on a strong share, 2.5-20% on a bond by its rating, "
+                   "never more than 25% in one industry, counting what you already hold.")
+
+
 def _history_sidebar(rows: list[dict]) -> None:
     """Saved queries as a short list in the sidebar; clicking one opens it in its own tab next to the current chat."""
     icon = {"lookup": ":material/search:", "analysis": ":material/calculate:", "ask": ":material/forum:"}
@@ -1808,6 +1829,7 @@ def _history_sidebar(rows: list[dict]) -> None:
             if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch") \
                     or st.session_state.pop("reopen_scanner", False):
                 _scanner_dialog()
+            _my_money()
         if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
                 or st.session_state.pop("reopen_ipos", False):
             _ipo_dialog()

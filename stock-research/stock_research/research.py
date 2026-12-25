@@ -465,6 +465,14 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     except Exception as exc:
         card["short"] = None
         steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
+    if card.get("verdict"):                             # how much: a share of your investable money, capped by what you hold
+        from stock_research import allocation
+        try:
+            card["size"] = allocation.size_share(symbol, sector, (card.get("short") or {}).get("call"), card["verdict"]["call"],
+                                                 allocation.profile())
+        except Exception as exc:
+            card["size"] = None
+            steps.append({"step": "how much", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     if kind in ("stock", "bank", "reit"):               # official filings from NSE (once a day), read and indexed for questions
         t0 = time.time()
         try:
@@ -506,6 +514,8 @@ def card_lines(card: dict) -> list[str]:
     v, sv = card.get("verdict"), card.get("short")
     out = ([f"6-month verdict (Python rules): {sv['call']}" + (f", hold {sv['hold']}" if sv.get("hold") else "") + (f"; {sv['exit']}" if sv.get("exit") else "") + "."]
            + [f"6-month reason: {r}" for r in sv["reasons"]] if sv else [])
+    if card.get("size"):
+        out.append(f"How much (Python rules): {card['size']['line']}. " + " ".join(card["size"]["reasons"]))
     out += ([f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v.get("hold") else "") + (f"; {v['timing']}" if v.get("timing") else "") + "."]
            + [f"Verdict reason: {r}" for r in v["reasons"]] if v else [])
     out += [f"Buying, question '{q['q']}': {q['answer']}" for q in card["buy"]]

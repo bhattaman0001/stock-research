@@ -372,7 +372,9 @@ def research(name: str, progress=None, *, get=None, embed=None, search=None, ter
               "check": "from its rating report, not a market price: the yield assumes you buy at face value"}
     call = verdict(facts, tm, gsec)
     say("decide", call["call"])
-    return {"issuer": issuer, "key": key, "report_terms": from_reports, "blocked": blocked, "docs": [{k: d[k] for k in ("url", "title", "source", "official", "pdf")} for d in every],
+    from stock_research import allocation
+    size = _safe(lambda: allocation.size_bond(issuer, call["call"], (facts["worst"] or {}).get("rating"), allocation.profile()), None)
+    return {"issuer": issuer, "key": key, "report_terms": from_reports, "blocked": blocked, "size": size, "docs": [{k: d[k] for k in ("url", "title", "source", "official", "pdf")} for d in every],
             "new_docs": len(docs),
             "failed": [{"url": d["url"], "source": d["source"], "error": d["error"] or "too little text"} for d in tried if d not in docs],
             "passages": passages, "terms": terms, "picked": tm, "gsec": gsec, "facts": facts, "verdict": call}
@@ -406,6 +408,8 @@ def subject(r: dict, name: str) -> dict:
     v, f, tm = r["verdict"], r["facts"], r["picked"]
     lines = [f"Bond researched: {name} (borrower {r['issuer']}). The call, decided by fixed Python rules: {v['call']}."]
     lines += [f"Reason for the call: {x}" for x in v["reasons"]]
+    if r.get("size"):
+        lines.append(f"How much (Python rules): {r['size']['line']}.")
     lines += [f"Rating found: {a} rated it {x['rating']}" + (f" ({x['outlook']})" if x["outlook"] else "") + f", in a document from {x['source']}."
               for a, x in f["ratings"].items()]
     if f["secured"]:

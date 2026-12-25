@@ -1,0 +1,124 @@
+"""How much to put in: a share of your investable money, by how strong the call is, capped by what you already hold.
+
+The policy (the owner's, fixed):
+  shares : Invest on both the 6-month and the long-run call 8% · Invest on one of them 5% · long-run Invest small 2.5% · else 0
+  bonds  : Buy at AAA or government 20% · Buy at AA 10% · Buy a small part (A range) 2.5% · else 0
+  caps   : one share or one bond issuer at most its own limit, counting what you already hold in it;
+           one industry (shares) at most 25% of your money, counting what you already hold there
+The money is your investable money after an emergency fund, set once in the sidebar ("My money"), with your income-tax slab.
+"""
+
+import sqlite3
+from contextlib import closing
+
+from stock_research import config
+from stock_research.portfolio import indian
+
+SHARE_PCT = {"both": 0.08, "one": 0.05, "small": 0.025}
+BOND_PCT = {"AAA": 0.20, "AA": 0.10, "A": 0.025}
+INDUSTRY_CAP = 0.25
+_SCHEMA = "CREATE TABLE IF NOT EXISTS investor_profile (key TEXT PRIMARY KEY, value REAL)"
+
+
+def _connect():
+    conn = sqlite3.connect(config.RESEARCH_DB)
+    conn.execute(_SCHEMA)
+    return conn
+
+
+def profile() -> dict:
+    """{'investable': ₹ or None when not set, 'slab': income-tax slab in %}."""
+    with closing(_connect()) as conn:
+        kv = dict(conn.execute("SELECT key, value FROM investor_profile").fetchall())
+    return {"investable": kv.get("investable"), "slab": kv.get("slab", 30.0)}
+
+
+def save_profile(investable: float | None, slab: float) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO investor_profile VALUES ('investable', ?)", (investable,))
+        conn.execute("INSERT OR REPLACE INTO investor_profile VALUES ('slab', ?)", (slab,))
+
+
+def holdings_now() -> list[dict]:
+    """[{'symbol', 'sector', 'value'}] for what you own today (My holdings), valued at the latest stored price."""
+    from stock_research import fundamentals, holdings
+    out = []
+    for lot in holdings.lots():
+        try:
+            price, _ = holdings.price_now(lot)
+        except Exception:
+            price = None
+        sector = fundamentals.load_info(lot["ident"]).get("sector") if lot["kind"] == "share" else lot.get("category")
+        out.append({"symbol": str(lot["ident"]), "sector": sector or "", "value": (price or lot["buy_price"]) * lot["qty"]})
+    return out
+
+
+def _result(pct: float, limit_money: float | None, investable: float | None, reasons: list[str]) -> dict:
+    if pct == 0:
+        return {"pct": 0.0, "amount": 0 if investable else None, "reasons": reasons, "line": "Put in nothing for now"}
+    if not investable:
+        return {"pct": pct, "amount": None, "reasons": reasons,
+                "line": f"Put in up to {pct:.0%} of your investable money (set your investable money in the sidebar to see rupees)"}
+    amount = max(0, round(limit_money))
+    line = f"Put in up to {indian(amount)} ({pct * 100:g}% of your {indian(investable)})" if amount else \
+        "Put in nothing more: you already hold your limit"
+    return {"pct": pct, "amount": amount, "reasons": reasons, "line": line}
+
+
+def size_share(symbol: str, sector: str, short_call: str | None, long_call: str | None, prof: dict, holdings_fn=None) -> dict:
+    """{'pct', 'amount', 'reasons', 'line'} for a company share."""
+    if short_call == "Invest" and long_call == "Invest":
+        key = "both"
+    elif "Invest" in (short_call, long_call):
+        key = "one"
+    elif long_call == "Invest small":
+        key = "small"
+    else:
+        key = None
+    if long_call == "Don't invest" or key is None:               # a long-run "Don't invest" outweighs a 6-month run
+        return _result(0.0, None, prof.get("investable"), ["No Invest call, so nothing to put in."])
+    pct, total = SHARE_PCT[key], prof.get("investable")
+    reasons = [{"both": "Invest on both the 6-month and the long-run call", "one": "Invest on one of the two calls",
+                "small": "Long run says Invest small"}[key] + f": up to {pct * 100:g}% of your money."]
+    if not total:
+        return _result(pct, None, None, reasons)
+    owned = (holdings_fn or holdings_now)()
+    in_it = sum(h["value"] for h in owned if h["symbol"] == symbol)
+    in_sector = sum(h["value"] for h in owned if sector and h["sector"] == sector)
+    room = pct * total - in_it
+    if in_it:
+        reasons.append(f"You already hold {indian(in_it)} of it.")
+    sector_room = INDUSTRY_CAP * total - in_sector
+    if sector and sector_room < room:
+        reasons.append(f"You hold {indian(in_sector)} in {sector}; one industry is kept under 25% of your money.")
+        room = sector_room
+    return _result(pct, room, total, reasons)
+
+
+def _band(rating: str | None) -> str | None:
+    if not rating:
+        return None
+    r = rating.upper()
+    if r.startswith("AAA") or "SOV" in r or "GOVERNMENT" in r:
+        return "AAA"
+    if r.startswith("AA"):
+        return "AA"
+    if r.startswith("A"):
+        return "A"
+    return None
+
+
+def size_bond(issuer: str, call: str, rating: str | None, prof: dict, holdings_fn=None) -> dict:
+    """{'pct', 'amount', 'reasons', 'line'} for a bond, by its call and its rating band."""
+    band = _band(rating)
+    if call not in ("Buy", "Buy a small part") or band is None:
+        return _result(0.0, None, prof.get("investable"), ["No buy call, so nothing to put in."])
+    pct = BOND_PCT["A"] if call == "Buy a small part" else BOND_PCT[band]
+    reasons = [f"{call} at {rating}: up to {pct * 100:g}% of your money with one borrower."]
+    total = prof.get("investable")
+    if not total:
+        return _result(pct, None, None, reasons)
+    in_it = sum(h["value"] for h in (holdings_fn or holdings_now)() if h["symbol"].upper() == issuer.upper())
+    if in_it:
+        reasons.append(f"You already hold {indian(in_it)} with this borrower.")
+    return _result(pct, pct * total - in_it, total, reasons)

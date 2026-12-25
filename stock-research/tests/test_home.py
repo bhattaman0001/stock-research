@@ -45,7 +45,7 @@ def test_the_screen_opens_with_one_chat_box_and_every_local_model_listed(app):
     assert not app.get("button_group") or "Look up any investment" not in app.get("button_group")[0].options      # no more two tabs
     assert app.selectbox(key="ask_model").options == ["qwen2.5:7b-instruct", "gemma4:12b"]
     assert app.selectbox(key="ask_model").value == "gemma4:12b"                       # the default writer, chosen by the side-by-side test
-    assert app.chat_input(key="chat_input") and not app.expander
+    assert app.chat_input(key="chat_input") and not app.main.expander
     assert not any(jargon in md(app) for jargon in ("REIT", "ETF", "RSI", "ROE"))                  # the first screen uses everyday words
 
 
@@ -113,7 +113,7 @@ def test_every_query_and_its_answer_stay_on_the_page_like_a_chat(app, monkeypatc
     heads = " ".join(s.value for s in app.subheader)
     assert "AAA Ltd" in heads and "BBB Ltd" in heads and heads.index("BBB Ltd") < heads.index("AAA Ltd")     # newest first, right under the chat box
     app.button(key="clear_turns").click().run()
-    assert not app.chat_message and not app.expander
+    assert not app.chat_message and not app.main.expander
 
 
 def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
@@ -122,7 +122,7 @@ def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
     app.button(key="choice_0_0").click().run()
     app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("PPF").run()
     app.button(key="choice_1_0").click().run()
-    app.get("form_submit_button")[-1].click().run()                        # the MIS form from the first query (newest is on top)
+    app.main.get("form_submit_button")[-1].click().run()                        # the MIS form from the first query (newest is on top)
     assert not app.exception and "Paid to you every month" in [m.label for m in app.metric] and "PPF" in md(app)
 
 
@@ -339,7 +339,7 @@ def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(a
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** Buy a small part.\n\n**Key numbers:**\n\n**Watch out:**"]))
     app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
     assert not app.exception and "Buy a small part" in md(app) and "**A+** stable (CARE, Oct 2026) · secured" in md(app) and not app.metric
-    assert "From 1 document (1 official)" in md(app) and [e.label for e in app.expander][-1].startswith("More")        # details folded away
+    assert "From 1 document (1 official)" in md(app) and [e.label for e in app.main.expander][-1].startswith("More")        # details folded away
 
 
 VERDICT_CARD = {"verdict": {"call": "Invest", "colour": "green", "hold": "5+ years", "timing": "Buy now", "business": "strong", "price": "cheap",
