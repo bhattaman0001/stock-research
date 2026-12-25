@@ -12,7 +12,7 @@ long, how much. Owner delegated the policy judgement; these are my calls.
 - International (Nasdaq, S&P, Hang Seng): Invest small, 5+ years, up to 5%.
 
 ## REITs and InvITs (REIT health score and metrics)
-- Payouts more than the cash it makes (coverage under 1), or debt over 49% of assets: Don't invest.
+- Payouts more than its operating cash (over 100%; not cash after construction, which REITs fund with loans), or debt over 49% of assets: Don't invest.
 - Payout yield under the 10-year government bond: Wait.
 - Health 65+ and yield at least 1 point above the bond: Invest, 5+ years; otherwise Invest small. Up to 10% each.
 

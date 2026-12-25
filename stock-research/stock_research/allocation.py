@@ -159,3 +159,22 @@ def size_scheme(s, call: str, prof: dict) -> dict:
         return out
     room = min(SCHEME_CAP * total, s.max_amount or float("inf"))
     return _result(room / total, room, total, reasons)
+
+
+ETF_PCT = {"broad": 0.25, "gold": 0.10, "silver": 0.05, "debt": 0.20, "international": 0.05, "sector": 0.05, "reit": 0.10}
+
+
+def size_etf(symbol: str, v: dict, prof: dict, kind: str = "etf", holdings_fn=None) -> dict:
+    """{'pct', 'amount', 'reasons', 'line'} for an ETF or a REIT/InvIT, by what it holds."""
+    if v["call"] not in ("Invest", "Invest small"):
+        return _result(0.0, None, prof.get("investable"), ["No Invest call, so nothing to put in."])
+    t = "reit" if kind == "reit" else v.get("type", "broad")
+    pct = ETF_PCT[t]
+    reasons = [f"{v['call']} in a {'REIT/InvIT' if t == 'reit' else t + ' ETF'}: up to {pct * 100:g}% of your money."]
+    total = prof.get("investable")
+    if not total:
+        return _result(pct, None, None, reasons)
+    in_it = sum(h["value"] for h in (holdings_fn or holdings_now)() if h["symbol"] == symbol)
+    if in_it:
+        reasons.append(f"You already hold {indian(in_it)} of it.")
+    return _result(pct, pct * total - in_it, total, reasons)

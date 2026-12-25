@@ -659,7 +659,9 @@ def render_card(card: dict, key: int | str = 0) -> None:
     failed = [s for s in card["steps"] if not s["ok"]]
     if failed:
         st.warning("Some data could not be fetched, so parts of this card may be missing or old: " + "; ".join(f"{s['step']} ({s['detail']})" for s in failed))
-    if card.get("verdict"):
+    if card.get("verdict") and card["kind"] in ("etf", "bond_fund", "reit"):
+        _simple_verdict(card["verdict"], card.get("size"))
+    elif card.get("verdict"):
         _verdict_box(card)
     else:
         _at_a_glance(card)

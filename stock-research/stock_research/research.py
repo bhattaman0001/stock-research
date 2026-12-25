@@ -472,7 +472,20 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     except Exception as exc:
         card["short"] = None
         steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
-    if card.get("verdict"):                             # how much: a share of your investable money, capped by what you hold
+    if kind in ("etf", "bond_fund", "reit"):           # funds and trusts on the exchange: their own rules, the same kind of answer
+        from stock_research import allocation, fixed_income
+        try:
+            card["turnover"] = float((df["close"] * df["volume"]).tail(60).mean()) if "volume" in df else None
+            if kind == "reit":
+                g = fixed_income.gsec_yield()
+                card["verdict"] = verdict.reit_decide(card, g[0] if g else None)
+            else:
+                card["verdict"] = verdict.etf_decide(card, verdict.universe_returns())
+            card["size"] = allocation.size_etf(symbol, card["verdict"], allocation.profile(), kind=kind)
+        except Exception as exc:
+            card["verdict"] = card["size"] = None
+            steps.append({"step": "verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
+    elif card.get("verdict"):                           # how much: a share of your investable money, capped by what you hold
         from stock_research import allocation
         try:
             raw_sector = fundamentals.load_info(symbol).get("sector") or ""   # the same sector My holdings is grouped by

@@ -319,3 +319,82 @@ def scheme_decide(s, slab: float, gsec: float | None) -> dict:
     reasons.append(f"Money is locked for {s.years:g} years" + (" (early exit allowed with a charge)" if s.key in ("scss", "mis", "td5", "ppf") else "") + ".")
     return {"call": call, "colour": COLOUR[call], "hold": hold if call == "Invest" else "", "timing": None, "reasons": reasons,
             "business": None, "price": None}
+
+
+# ---------------------------------------------------------------- ETFs and REITs / InvITs
+
+MIN_TURNOVER = 1e7                     # ₹1 crore traded a day: below this there may be no fair price to buy or sell at
+ETF_TYPES = [   # (type, pattern on the name), checked in this order: a sector ETF's name usually also says 'Nifty'
+    ("gold", re.compile(r"\bgold", re.I)),
+    ("silver", re.compile(r"\bsilver", re.I)),
+    ("international", re.compile(r"nasdaq|s&p|hang ?seng|nyse|\bus\b|global|international|world|fang|china|japan", re.I)),
+    ("debt", re.compile(r"\bgilt|bharat bond|liquid|g-?sec|sdl|bond|treasury|money market|overnight", re.I)),
+    ("sector", re.compile(r"\bit\b|bank|pharma|psu|infra|auto|fmcg|energy|consum|realty|metal|media|health|financial|cpse|bharat 22|"
+                          r"momentum|quality|alpha|value|dividend|low vol|esg|digital|manufactur|defen[cs]e|tourism|capital market|"
+                          r"commodit|services|innovation|ev\b|rail", re.I)),
+    ("broad", re.compile(r"nifty|sensex|midcap|smallcap|next ?50|bees", re.I)),
+]
+ETF_RULES = {   # type: (call, hold, what the reason says)
+    "broad": ("Invest", "5+ years", "A broad index fund: hundreds of companies at a very low fee, the simplest long-term core."),
+    "gold": ("Invest", "3+ years", "Gold tends to hold up when shares fall: a diversifier, not a growth engine."),
+    "silver": ("Invest small", "3+ years", "Silver swings much more than gold (falls of 30-40% happen): only a small part."),
+    "debt": ("Invest", "to maturity, or 1-3 years", "A basket of government or top-rated bonds: steady, taxed like interest at your slab."),
+    "international": ("Invest small", "5+ years", "Spreads money outside India, but adds currency swings, and overseas fund limits can "
+                                                  "make these trade above their real value."),
+}
+
+
+def etf_type(name: str, kind: str) -> str:
+    if kind == "bond_fund":
+        return "debt"
+    return next((t for t, rx in ETF_TYPES if rx.search(name or "")), "broad")
+
+
+def etf_decide(card: dict, universe: list[float]) -> dict:
+    """Invest or not in an ETF, from what it holds (read from its name) and whether it trades enough to buy and sell at a fair price."""
+    t = etf_type(card.get("name", ""), card.get("kind", "etf"))
+    def out(call, hold, reasons):
+        return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": None, "reasons": reasons, "business": None, "price": None,
+                "type": t}
+    turnover = card.get("turnover")
+    if turnover is not None and turnover < MIN_TURNOVER:
+        return out("Don't invest", "", [f"Only about ₹{turnover / 1e7:.1f} crore trades a day: you may not get a fair price when you buy "
+                                        "or sell. A bigger ETF on the same index is better."])
+    if t == "sector":
+        ret = card.get("return_6m")
+        if ret is not None and len(universe) >= MIN_RANKED and sum(r < ret for r in universe) / len(universe) >= TOP:
+            rank = sum(r < ret for r in universe) / len(universe)
+            return out("Invest small", "6 months", [f"A sector or theme ETF, up {ret:.0%} in 6 months: better than {rank:.0%} of Nifty 200 "
+                                                    "shares (the top fifth: better than 80%), which did better over the next 6 months since 2017.",
+                                                    "Sector bets swing hard: a small part, for 6 months."])
+        return out("Wait", "", ["A sector or theme ETF: one bet on one part of the market. Only worth a short buy when its last 6 months "
+                                "beat 80% of Nifty 200 shares" + (f"; it is {'up' if ret >= 0 else 'down'} {abs(ret):.0%}." if ret is not None else ".")])
+    call, hold, why = ETF_RULES[t]
+    return out(call, hold, [why] + ([f"About ₹{turnover / 1e7:,.0f} crore trades a day: easy to buy and sell."] if turnover else []))
+
+
+def reit_decide(card: dict, gsec: float | None) -> dict:
+    """Invest or not in a REIT or InvIT: its payout against the government bond, whether its cash covers the payout, and its debt."""
+    m, score = card.get("metrics") or {}, (card.get("quality") or {}).get("score")
+    # payouts against operating cash, not cash after building new properties: REITs fund construction with loans
+    y, paid, debt = m.get("distribution_yield"), m.get("distribution_payout_of_ocf"), m.get("net_debt_to_assets")
+    def out(call, reasons, hold=""):
+        return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": None, "reasons": reasons, "business": None, "price": None,
+                "type": "reit"}
+    if y is None:
+        return out("Not enough data", ["Its payouts could not be read, so its yield cannot be judged."])
+    reasons = [f"Pays out about {y:.1%} of its price a year" + (f"; the government bond pays {gsec:.2%}." if gsec else ".")]
+    if paid is not None and paid > 1:
+        return out("Don't invest", reasons + [f"It pays out {paid:.0%} of the cash its properties bring in: more than it earns, so the "
+                                              "payout is not sustainable."])
+    if debt is not None and debt > 0.49:
+        return out("Don't invest", reasons + [f"Debt is {debt:.0%} of its assets, above SEBI's 49% limit for REITs."])
+    if paid is not None:
+        reasons.append(f"It pays out {paid:.0%} of the cash its properties bring in: covered.")
+    if gsec and y < gsec:
+        return out("Wait", reasons + ["A government bond pays more, with less risk."])
+    strong = score is not None and score >= STRONG and (gsec is None or y >= gsec + 0.01)
+    reasons.append(f"Health {score:.0f}/100 for a property trust." if score is not None else "Its health score is not known.")
+    return out("Invest" if strong else "Invest small", reasons + ([] if strong else ["Not strong enough on both health (65+) and yield "
+                                                                                  "(1 point above the bond) for more than a small part."]),
+               "5+ years")
