@@ -126,6 +126,8 @@ def decide(card: dict) -> dict | None:
         call = "Invest small"
         reasons.append("A lender without its bad-loan (NPA) and capital figures entered: those are 25 of its 100 health points, "
                        "so at most a small part until they are added (data/manual csv).")
+    if (card.get("value") or {}).get("warning"):
+        reasons.append(card["value"]["warning"])
     if call == "Invest small" and not hold:
         hold = "3-5 years"
     timing = None

@@ -234,7 +234,7 @@ if __name__ == "__main__":
 # then by their median 1-year return; an industry with fewer than THIN shares is only a rough guide and comes after the rest.
 
 SAFE_SCORE, SAFE_DEBT, THIN, TOP_SAFE = 65, 1.0, 3, 3
-LENDER_EQUITY = 0.08                   # a bank or NBFC's equity as a share of its assets: under 8% is thin
+LENDER_EQUITY = 0.06                   # a bank or NBFC's own money as a share of its assets: under 6% is thin (banks often run 6-8%)
 
 
 def is_safe(r: dict) -> bool:

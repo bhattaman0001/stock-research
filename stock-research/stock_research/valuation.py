@@ -158,7 +158,7 @@ def lender_value(symbol: str, price: float) -> dict:
     roes = [x for x in (m.get("roe"), info.get("returnOnEquity")) if x is not None]
     if not pb or not roes:
         return {"ok": False, "why": "Price to book or return on equity is missing, so a lender's fair value cannot be worked out."}
-    roe, roe_basis = sum(roes) / len(roes), "this year"
+    roe, roe_basis, warning = sum(roes) / len(roes), "this year", None
     inc, bal = fundamentals.load_statement(symbol, "income"), fundamentals.load_statement(symbol, "balance")
     profit, equity = fundamentals.series(inc, "Net Income Common Stockholders", "Net Income"), fundamentals.series(bal, "Stockholders Equity", "Common Stock Equity")
     if len(profit) and len(equity):
@@ -166,6 +166,13 @@ def lender_value(symbol: str, price: float) -> dict:
         yearly = [p / e for p, e in both.itertuples(index=False) if e and e > 0]
         if len(yearly) >= 3:                            # a lender's average return over up to 5 years: one good year cannot set its worth
             roe, roe_basis = sum(yearly) / len(yearly), f"average of the last {len(yearly)} years"
+        eq = both.iloc[:, 1]
+        if len(eq) >= 2 and (eq / eq.shift(1)).max() > 2:   # a merger or a data break: the free figures can misstate equity after it
+            warning = ("Its equity more than doubled in one year (a merger, or a break in the free data), so the return on equity "
+                       f"shown ({roe:.0%}) may be understated. Check it in the company's annual report and type it in if it differs.")
+    typed = fundamentals.load_manual(fundamentals.MANUAL_CSV).get(symbol, {}).get("roe")
+    if typed:                                           # a figure you typed in (with its source) wins over the free data
+        roe, roe_basis, warning = typed[0], f"typed in: {typed[2]}, {typed[1]}", None
     seen = m.get("profit_cagr_all")
     g = min(max(seen if seen is not None else 0.08, 0.04), 0.10, 0.6 * roe)
     book = price / pb
@@ -176,7 +183,7 @@ def lender_value(symbol: str, price: float) -> dict:
                "above its fair value: the price asks for a higher return on equity than it earns" if margin <= DEAR else "around its fair value")
     return {"ok": True, "method": "pb", "cases": cases, "price": price, "margin": margin, "verdict": verdict, "implied_growth": None,
             "implied_roe": implied_roe, "inputs": {"roe": roe, "roe_basis": roe_basis, "growth": g, "growth_seen": seen, "pb": pb, "book": book,
-                                                   "years_of_data": int(m.get("history_years") or 0) + 1}}
+                                                   "years_of_data": int(m.get("history_years") or 0) + 1}} | ({"warning": warning} if warning else {})
 
 
 def stretch(v: dict | None) -> tuple[float, str] | None:

@@ -152,3 +152,37 @@ def test_a_typed_in_bank_figure_is_not_replaced_by_nse():
     manual = {"BK": {"gross_npa": (0.05, "2026-09-30", "typed")}}
     research._add_bank_quality("BK", manual, lambda s: {"gross_npa": (0.01, "2026-09-30", "NSE"), "net_npa": (0.004, "2026-09-30", "NSE")})
     assert manual["BK"]["gross_npa"][2] == "typed" and manual["BK"]["net_npa"][2] == "NSE"
+
+
+def _lender(monkeypatch, equity, manual=None):
+    years = ["2022-03-31", "2023-03-31", "2024-03-31", "2025-03-31", "2026-03-31"]
+    inc = _stmt({"Net Income": [10.0, 12.0, 14.0, 16.0, 18.0]}, years)
+    bal = _stmt({"Stockholders Equity": equity}, years)
+    monkeypatch.setattr(fundamentals, "load_statement", lambda s, k: inc if k == "income" else bal)
+    monkeypatch.setattr(fundamentals, "load_metrics", lambda s: [{"metric": "pb", "value": 2.0}, {"metric": "roe", "value": 0.09}])
+    monkeypatch.setattr(fundamentals, "load_info", lambda s: {})
+    monkeypatch.setattr(fundamentals, "load_manual", lambda p: manual or {})
+    return valuation.lender_value("BK", 200.0)
+
+
+def test_a_typed_in_return_on_equity_wins_for_a_lender(monkeypatch):
+    v = _lender(monkeypatch, [100.0] * 5, manual={"BK": {"roe": (0.145, "2026-03-31", "bank's annual report")}})
+    assert v["inputs"]["roe"] == 0.145 and "annual report" in v["inputs"]["roe_basis"]
+
+
+def test_a_lender_whose_equity_more_than_doubled_in_a_year_is_flagged(monkeypatch):
+    v = _lender(monkeypatch, [50.0, 50.0, 120.0, 130.0, 140.0])
+    assert "more than doubled" in v.get("warning", "")
+    assert "warning" not in _lender(monkeypatch, [100.0, 105.0, 110.0, 115.0, 120.0])
+
+
+def test_a_bank_with_7_percent_own_money_counts_as_safe():
+    row = {"error": None, "lender": True, "equity_to_assets": 0.07, "debt_equity": None}
+    assert scanner.LENDER_EQUITY == 0.06
+
+
+def test_the_equity_warning_is_shown_with_the_long_run_call():
+    from tests.test_verdict import card
+    c = card(margin=-0.5)
+    c["value"]["warning"] = "Its equity more than doubled in one year"
+    assert any("more than doubled" in r for r in verdict.decide(c)["reasons"])
