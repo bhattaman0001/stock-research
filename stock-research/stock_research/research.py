@@ -467,6 +467,8 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
             except Exception:
                 card["in_universe"] = None
             card["short"] = verdict.short_decide(card, verdict.universe_returns(), verdict.ASOF.get("nifty200"))
+            if err := verdict.LAST_ERROR.get("nifty200"):        # say it failed, rather than pass it off as "not enough data"
+                steps.append({"step": "6-month comparison group", "ok": False, "detail": err, "seconds": 0})
     except Exception as exc:
         card["short"] = None
         steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})

@@ -479,7 +479,7 @@ def _giving_back(card: dict) -> str:
         d = fundamentals.load_dividends(card["symbol"])
         paid = float(d[d.index >= pd.Timestamp.now() - pd.Timedelta(days=365)].sum()) if len(d) else 0.0
     except Exception:
-        paid = 0.0
+        return "dividends could not be read"
     price = (card.get("facts") or {}).get("close")
     if not paid or not price:
         return "no dividend in the last year"
@@ -507,8 +507,9 @@ def _verdict_box(card: dict) -> None:
         line = " · ".join(x for x in (f"Hold {hold}" if hold else "", (card.get("size") or {}).get("line", "")) if x)
         if line:
             st.markdown(f"**{line}**", help=" ".join((card.get("size") or {}).get("reasons", [])) or None)
+        asof = (card.get("facts") or {}).get("as_of")
         st.caption(" · ".join(x for x in (f"6 months: :{s['colour']}[{s['call']}]" if s else "", f"Long run: :{v['colour']}[{v['call']}]")
-                              if x) + " · long run is a rule of thumb, not tested on past data")
+                              if x) + " · long run is a rule of thumb, not tested on past data" + (f" · prices as of {asof}" if asof else ""))
     rows = verdict.scorecard(card)
     if rows:
         st.dataframe(pd.DataFrame([{"": r["mark"], "Measure": r["label"], "Value": r["value"], "Good looks like": r["note"]} for r in rows]),

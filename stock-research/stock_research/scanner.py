@@ -83,7 +83,7 @@ def check(m: dict, refresh: bool = True) -> dict:
         price = float(df["close"].iloc[-1])
         snap = technicals.snapshot(df)
         sector = fundamentals.load_info(sym).get("sector") or ""
-        res = fundamentals.analyse_stock(sym, sector, {})
+        res = fundamentals.analyse_stock(sym, sector, fundamentals.load_manual(fundamentals.MANUAL_CSV))   # same figures as the card
         score, flags = res["quality"].get("score"), res["red_flags"]
         val = valuation.fair_value(sym, price, "stock")
         strong = score is not None and score >= STRONG_SCORE and len(flags) <= MAX_FLAGS

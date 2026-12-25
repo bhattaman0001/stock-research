@@ -158,6 +158,7 @@ def short_decide(card: dict, universe: list[float], asof: str | None = None, tod
 
 _universe: dict = {}
 ASOF: dict = {}                 # index -> the newest price date its returns were worked out to
+LAST_ERROR: dict = {}           # index -> why the comparison group could not be built, so the card can say so
 
 
 def universe_returns(key: str = "nifty200", today: str | None = None) -> list[float]:
@@ -181,8 +182,10 @@ def universe_returns(key: str = "nifty200", today: str | None = None) -> list[fl
                 rows = conn.execute("SELECT date, close FROM prices WHERE symbol=? ORDER BY date DESC LIMIT ?", (s, DAYS_6M + 1)).fetchall()
                 if len(rows) == DAYS_6M + 1 and rows[0][0][:10] >= _days_before(newest, 10) and rows[-1][1]:
                     out.append(rows[0][1] / rows[-1][1] - 1)
-    except Exception:
+    except Exception as exc:
+        LAST_ERROR[key] = f"{type(exc).__name__}: {str(exc)[:80]}"
         return []
+    LAST_ERROR.pop(key, None)
     if len(out) >= MIN_RANKED:
         _universe[(key, today)] = out
         ASOF[key] = newest
