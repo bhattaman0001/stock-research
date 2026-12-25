@@ -31,7 +31,7 @@ def test_decisions_are_scored_when_due_and_compared_with_the_app(db):
     n = journal.check_due(today=date(2027, 1, 10), price_fn=lambda kind, ident: series.get(ident))
     assert n == 4                                                       # 2 priced entries x (6 and 12 months); the bond is not scored
     card = journal.scorecard()
-    assert card["you"] == {"right": 2, "of": 4} and card["app"] == {"right": 4, "of": 4}   # skipping BBB was wrong twice; the app said buy
+    assert (card["you"]["right"], card["you"]["of"], card["app"]["right"], card["app"]["of"]) == (2, 4, 4, 4)   # skipping BBB was wrong twice
     assert card["unscored"] == 1
 
 
