@@ -25,11 +25,13 @@ def rising_prices(n=300):
 def test_a_share_is_checked_on_three_tests(monkeypatch):
     monkeypatch.setattr(market_data, "load_prices", lambda s: rising_prices())
     monkeypatch.setattr(fundamentals, "load_info", lambda s: {"sector": "Industrials"})
-    monkeypatch.setattr(fundamentals, "analyse_stock", lambda s, sec, man: {"quality": {"score": 72}, "red_flags": []})
+    monkeypatch.setattr(fundamentals, "analyse_stock", lambda s, sec, man: {"quality": {"score": 72}, "red_flags": [],
+                                                                             "metrics": [{"metric": "debt_equity", "value": 0.4}]})
     monkeypatch.setattr(valuation, "fair_value", lambda s, p, k: {"ok": True, "margin": -0.40, "cases": {"base": 80.0}, "implied_growth": 0.14,
                                                                   "inputs": {"growth_seen": 0.12}})
     r = scanner.check({"symbol": "ABC", "name": "Abc", "industry": "x"}, refresh=False)
     assert r["error"] is None and r["strong"] and r["fair"] and r["rising"] and (r["passed"], r["out_of"]) == (3, 3)
+    assert r["debt_equity"] == 0.4 and r["lender"] is False
     monkeypatch.setattr(valuation, "fair_value", lambda s, p, k: {"ok": False, "why": "lender"})
     r = scanner.check({"symbol": "ABC", "name": "Abc", "industry": "x"}, refresh=False)
     assert r["fair"] is None and (r["passed"], r["out_of"]) == (2, 2)
@@ -128,7 +130,8 @@ def test_find_shares_ranks_against_nifty_200_like_the_card(monkeypatch):
 
 def share(sym, industry, score=80, flags=0, de=0.3, r1=0.10, long="Invest", lender=False, error=None):
     return {"symbol": sym, "name": sym, "industry": industry, "error": error, "score": score, "flags": flags, "debt_equity": de,
-            "lender": lender, "return_1y": r1, "return_6m": 0.05, "long_call": long, "long_hold": "3-5 years", "short_call": "Wait"}
+            "lender": lender, "return_1y": r1, "return_6m": 0.05, "long_call": long, "long_hold": "3-5 years", "short_call": "Wait",
+            "passed": 3, "out_of": 3, "strong": True, "fair": True, "rising": True, "price": 100.0, "fair_value": 110.0}
 
 
 def test_industries_are_ranked_for_the_long_run_with_their_best_safe_shares():
@@ -145,3 +148,17 @@ def test_industries_are_ranked_for_the_long_run_with_their_best_safe_shares():
     assert [s["symbol"] for s in fin["top"]] == ["BK1", "BK2"]                              # a lender's debt does not count against it
     pw = out[2]
     assert pw["thin"] and pw["safe"] == 0 and pw["top"] == [] and pw["shares"] == 2           # missing debt is not safe; the error row is left out
+
+
+def test_the_by_industry_view_lists_industries_and_their_safe_shares(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    rows = [share("IT1", "IT", r1=0.30), share("IT2", "IT"), share("IT3", "IT", de=2.0), share("PW1", "Power")]
+    monkeypatch.setattr(scanner, "latest", lambda key: {"index": key, "as_of": "2026-12-25", "rows": rows, "failed": 0})
+    at = AppTest.from_string("from stock_research import app\napp._scanner_dialog()")
+    at.session_state["scan_view"] = "By industry"
+    at.run()
+    assert not at.exception
+    ind = at.dataframe[0].value
+    assert list(ind["Industry"]) == ["IT", "Power"] and list(ind["Safe"]) == ["2 of 3", "1 of 1"]
+    text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
+    assert "IT1" in text and "IT3" not in text and "rough guide" in text

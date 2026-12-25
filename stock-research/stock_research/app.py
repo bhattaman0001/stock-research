@@ -1526,6 +1526,9 @@ def _scanner_dialog() -> None:
     if not res:
         return
     ok = [r for r in res["rows"] if not r["error"]]
+    if st.segmented_control("View", ["All shares", "By industry"], default="All shares", key="scan_view", label_visibility="collapsed") == "By industry":
+        _industry_view(scanner, ok, key)
+        return
     show_all = st.toggle("Show every share, not only those passing all tests", key="scan_all")
     rows = ok if show_all else [r for r in ok if r["passed"] == r["out_of"]]
     st.caption(f"{scanner.INDEXES[key]} · {len(ok)} checked on {res['as_of']}" + (f", {res['failed']} could not be read" if res["failed"] else "")
@@ -1553,6 +1556,30 @@ def _scanner_dialog() -> None:
         if c[1].button("Open", icon=":material/open_in_new:", type="primary", key="scan_open"):
             st.session_state["pending_question"] = pick
             st.rerun()
+
+
+def _industry_view(scanner, rows: list[dict], key: str) -> None:
+    """Industries ranked for the long run, then each one's best safe shares: strong (health 65+, at most one warning) and low debt."""
+    groups = scanner.by_industry(rows)
+    st.caption("Industries ranked by how many of their companies are a **Long run: Invest**, then by their typical 1-year return. "
+               "**Safe** = a strong, low-debt business: health 65+, at most one warning sign, debt below its own equity "
+               "(banks and lenders skip the debt test). Industries with fewer than 3 shares come last: a rough guide."
+               + (" Some shares have no debt figure yet: scan again to include them." if any("debt_equity" not in r for r in rows) else ""))
+    pct = lambda x: None if x is None else round(x * 100, 1)
+    st.dataframe(pd.DataFrame([{"Industry": g["industry"], "Shares": g["shares"], "Long run: Invest": pct(g["long_invest"]),
+                                "Safe": f"{g['safe']} of {g['shares']}", "Typical health": g["health"], "Typical 1 year": pct(g["return_1y"]),
+                                "Guide": "rough guide" if g["thin"] else ""} for g in groups]),
+                 hide_index=True, width="stretch", height=300,
+                 column_config={"Long run: Invest": st.column_config.NumberColumn(format="%.0f%%"),
+                                "Typical 1 year": st.column_config.NumberColumn(format="%+.0f%%"),
+                                "Typical health": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
+    st.markdown("**Best safe shares in each industry** (by 1-year return)")
+    for g in groups:
+        if not g["top"]:
+            continue
+        shown = " · ".join(f"**{r['symbol']}** {r['return_1y']:+.0%} (6 months: {r.get('short_call') or '—'}, long run: {r.get('long_call') or '—'})"
+                           if r.get("return_1y") is not None else f"**{r['symbol']}**" for r in g["top"])
+        st.markdown(f"- {g['industry']}" + (" :gray[(rough guide)]" if g["thin"] else "") + f": {shown}")
 
 
 @st.cache_data(ttl=600, show_spinner=False)
