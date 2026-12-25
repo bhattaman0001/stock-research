@@ -100,7 +100,7 @@ from stock_research.sidebar_tools import (  # noqa: F401
 from stock_research.product_views import (  # noqa: F401
     _fund_view, _listed_view, _log, _rank_block, _scheme_view)
 from stock_research.card_view import (  # noqa: F401  the share card lives in card_view.py
-    CHECK_ABOUT, DECISION_NOTE, GROUP_WORD, HORIZON_PICK, NUMS, OFFICIAL_ICON, PLAIN_METRIC, PLAIN_REASON, RISK_HINT, RISK_LABEL, SIGNAL, TONE_ICON, VERDICT, _ago, _amt, _at_a_glance, _before_you_decide, _call_box, _card_bars, _checklist_block, _first_sentence, _giving_back, _health_block, _horizons, _invest_block, _live_prices, _money, _news_and_filings, _news_block, _news_mood, _note_decision, _official_block, _official_counts, _official_summary, _plain, _price_block, _price_head, _quote, _sig_box, _simple_verdict, _sizing_form, _value_block, _verdict_box, clean_headline, dur, next_step, plain_reasons, render_card)
+    CHECK_ABOUT, DECISION_NOTE, GROUP_WORD, HORIZON_PICK, NUMS, OFFICIAL_ICON, PLAIN_METRIC, PLAIN_REASON, RISK_HINT, RISK_LABEL, SIGNAL, TONE_ICON, VERDICT, _ago, _amt, _at_a_glance, _before_you_decide, _call_box, _card_bars, _checklist_block, _first_sentence, _giving_back, _health_block, _horizons, _invest_block, _live_prices, _money, _news_and_filings, _news_block, _news_mood, _note_decision, _official_block, _official_counts, _official_summary, _plain, _price_block, _price_head, _quote, _sig_box, _simple_verdict, _sizing_form, _verdict_box, clean_headline, dur, next_step, plain_reasons, render_card)
 
 # ---------------------------------------------------------------- the lookup conversation
 # Every query is one "turn" kept in st.session_state["turns"], shown as a user bubble and an answer bubble, oldest first, so the

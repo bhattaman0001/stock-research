@@ -322,10 +322,9 @@ def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monk
     assert not at.exception
     bars = [e.label for e in at.expander]
     assert any(b.startswith(("④ What would famous investors say?", "③ What would famous investors say?")) for b in bars)
-    assert any("Is the price fair?" in b for b in bars)
+    assert not any("Is the price fair?" in b for b in bars)          # the verdict already shows price against worth
     text = md(at)
-    assert ("return on equity" in " ".join(str(m.value) for m in at.metric)) == (value.get("method") == "pb")
-    assert "Benjamin Graham" in text and ("embedded value" in " ".join(i.value for i in at.info)) == (not value["ok"])
+    assert "Benjamin Graham" in text
 
 
 def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(app, monkeypatch):

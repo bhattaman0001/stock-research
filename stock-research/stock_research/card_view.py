@@ -516,35 +516,6 @@ def _checklist_block(card: dict) -> None:
                "rules for banks and lenders). A second opinion next to the health score, not a verdict.")
 
 
-def _value_block(card: dict) -> None:
-    """Fair value from the cash the business makes (valuation.py): the three cases against today's price, and what the price assumes."""
-    val = card["value"]
-    if not val.get("ok"):
-        st.info(val.get("why", "Not worked out."), icon=":material/info:")
-        return
-    c, x, price = val["cases"], val["inputs"], val["price"]
-    pb = val.get("method") == "pb"
-    with st.container(horizontal=True):
-        st.metric("Worth about", _money(c["base"]), f"price is {_money(price)}", delta_color="off", border=True,
-                  help=("Worked out from its book value and the return it earns on it, for a 13% yearly return to you." if pb else
-                        "What the cash it makes is worth per share today, if you want a 12% yearly return."))
-        st.metric("Could be worth", f"{_money(c['bear'])} to {_money(c['bull'])}", "if things go worse or better", delta_color="off", border=True)
-        if pb:
-            st.metric("For today's price to be right", f"{val['implied_roe']:.1%} return on equity", f"it earns {x['roe']:.1%}", delta_color="off", border=True,
-                      help="The yearly return on its own money it must keep earning for today's price to make sense.")
-        elif val["implied_growth"] is not None:
-            g = val["implied_growth"]
-            st.metric("For today's price to be right", f"cash must {'fall' if g < 0 else 'grow'} {abs(g):.1%} a year",
-                      f"it has grown {x['growth_seen']:.1%}" if x["growth_seen"] is not None else None, delta_color="off", border=True,
-                      help="Over the next 10 years. If it can do better than this, the price is cheap; if not, it is dear.")
-    if val["margin"] > 1.0:
-        st.warning(f"Worth {c['base'] / price:.1f} times its price looks too good to be true. The usual reason is the data, not a bargain: "
-                   "one unusual year of cash, or money held for customers counted as its own. Check before relying on it.", icon=":material/warning:")
-    st.caption((f"A lender, so valued on its book value (₹{x['book']:,.0f} a share) and the return it earns on it." if pb else
-                f"Worked out from the cash it made over the last 3 years.")
-               + (f" Only {x['years_of_data']} years of data, so a rough guide." if x.get("years_of_data") and x["years_of_data"] < 6 else ""))
-
-
 def _news_and_filings(card: dict, key: int | str) -> None:
     """Headlines and official filings side by side (one above the other on a phone)."""
     news_col, files_col = st.columns(2, gap="large") if card.get("official") else (st.container(), None)
@@ -581,14 +552,6 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         from stock_research import checklists
         summary = " · ".join(f"{checklists.NAMES[k]} {r['passed']}/{r['out_of']}" for k, r in ck.items())
         bars.append((f"What would famous investors say? · {summary}", ":material/school:", lambda: _checklist_block(card)))
-    if (val := card.get("value")) is not None and (val.get("ok") or card.get("kind") != "reit"):   # trusts are judged on payouts, not this
-        from stock_research import valuation
-        pb = val.get("method") == "pb"
-        word = ("not worked out" if not val.get("ok") else
-                "looks cheap" if val["margin"] >= 0.20 else "about fair" if val["margin"] > -0.15 or valuation.is_fair(val) else "looks expensive")
-        bars.append((f"Is the price fair? · {word}" + (f": worth about ₹{val['cases']['base']:,.0f}, price ₹{val['price']:,.0f}" if val.get("ok") else ""),
-                     ":material/balance:",
-                     lambda: _value_block(card)))
     docs = card.get("official") or []
     bars.append((f"News and filings · {_news_mood(card)[0]}" + (f" · {len(docs)} official filing{'s' if len(docs) != 1 else ''}" if docs else ""),
                  ":material/newspaper:", lambda: _news_and_filings(card, key)))
