@@ -294,7 +294,7 @@ def ruler(v: dict | None, width: int = 17) -> str:
     bar = ["━"] * width
     bar[round((mid - lo) / (hi - lo) * (width - 1)) if hi > lo else width // 2] = "●"
     where = "▶ above the range" if price > hi else "◀ below the range" if price < lo else "inside the range"
-    return f"worth {_rs(lo)} {''.join(bar)} {_rs(hi)}   price {_rs(price)} {where}   (bad case · likely ● · good case)"
+    return f"worth {_rs(lo)} {''.join(bar)} {_rs(hi)}   price {_rs(price)} {where}   (bad case · likely ● {_rs(mid)} · good case)"
 
 
 # ---------------------------------------------------------------- mutual funds and government schemes

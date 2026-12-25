@@ -40,3 +40,8 @@ def test_the_track_record_grades_the_calls_shown(tmp_path, monkeypatch):
     rows = ledger._connect().execute("SELECT horizon, due, decision, level FROM decisions ORDER BY horizon").fetchall()
     assert rows == [("6 months", "2027-06-25", "Invest", 1), ("long run", "2029-12-24", "Wait", 0)]
     assert ledger.record_calls("TCS", 2475.0, {"call": "Invest"}, {"call": "Wait"}, made=date(2026, 12, 25)) == 0   # once a day
+
+
+def test_the_worth_line_names_the_likely_worth():
+    line = verdict.ruler({"ok": True, "price": 465.0, "cases": {"bear": 88, "base": 120, "bull": 153}})
+    assert line.endswith("(bad case · likely ● ₹120 · good case)") and line.startswith("worth ₹88 ")
