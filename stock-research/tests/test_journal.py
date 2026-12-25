@@ -49,3 +49,18 @@ def test_waiting_counts_entries_not_yet_fully_checked(db):
     assert journal.scorecard()["waiting"] == 2           # the first has its 12-month check left, the second both
     journal.check_due(today=date(2027, 1, 10), price_fn=lambda k, i: prices(100, 120))
     assert journal.scorecard()["waiting"] == 1
+
+
+def test_a_decision_can_be_noted_from_a_share_card_and_shows_in_my_journal(db, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    script = ("from stock_research import app\n"
+              "app._note_decision('share', 'TCS', 'Tata Consultancy Services', 2475.0, 'Buy now', '3-5 years', key='t1')\n"
+              "with app.st.sidebar:\n    app._my_journal()")
+    at = AppTest.from_string(script, default_timeout=30).run()
+    at.radio(key="jn_action_t1").set_value("Bought")
+    at.number_input(key="jn_amount_t1").set_value(40_000.0)
+    at.text_input(key="jn_reason_t1").set_value("strong business at a fair price")
+    next(b for b in at.get("form_submit_button") if b.label == "Save").click().run()
+    assert not at.exception and journal.entries()[0]["reason"] == "strong business at a fair price"
+    text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
+    assert "Tata Consultancy Services" in text and "Bought" in text and "waiting" in text.lower()

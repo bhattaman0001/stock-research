@@ -206,8 +206,8 @@ def test_post_office_monthly_income_scheme_is_found_and_pays_monthly(app, monkey
     app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
     assert "Monthly Income Scheme" in app.button(key="choice_0_0").label and not app.warning      # found, so no "nothing matched" warning
     app.button(key="choice_0_0").click().run()
-    app.number_input[0].set_value(100000.0)
-    app.get("form_submit_button")[0].click().run()
+    next(n for n in app.number_input if not (n.key or "").startswith("jn_")).set_value(100000.0)
+    app.get("form_submit_button")[[b.label for b in app.get("form_submit_button")].index("Work it out")].click().run()
     assert not app.exception and [m.label for m in app.metric] == ["You put in", "Paid to you every month", "Tax on the interest", "Back to you at the end"]
     assert app.metric[1].value == "₹617" and app.metric[3].value == "₹1,00,000"           # 7.4% of ₹1 lakh / 12; the deposit comes back
 
@@ -216,8 +216,8 @@ def test_scheme_limits_are_enforced(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])
     app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("PPF").run()
     app.button(key="choice_0_0").click().run()
-    app.number_input[0].set_value(200000.0)
-    app.get("form_submit_button")[0].click().run()
+    next(n for n in app.number_input if not (n.key or "").startswith("jn_")).set_value(200000.0)
+    app.get("form_submit_button")[[b.label for b in app.get("form_submit_button")].index("Work it out")].click().run()
     assert "at most ₹150,000 a year" in " ".join(e.value for e in app.error)
 
 

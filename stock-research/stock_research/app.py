@@ -661,8 +661,14 @@ def render_card(card: dict, key: int | str = 0) -> None:
         st.warning("Some data could not be fetched, so parts of this card may be missing or old: " + "; ".join(f"{s['step']} ({s['detail']})" for s in failed))
     if card.get("verdict") and card["kind"] in ("etf", "bond_fund", "reit"):
         _simple_verdict(card["verdict"], card.get("size"))
+        _note_decision(card["kind"], card["symbol"], card["name"], (card.get("facts") or {}).get("close"), card["verdict"]["call"],
+                       card["verdict"].get("hold", ""), key=f"c{key}")
     elif card.get("verdict"):
         _verdict_box(card)
+        from stock_research import verdict as _v
+        act = _v.action((card.get("short") or {}).get("call"), card["verdict"]["call"])["action"]
+        _note_decision("share", card["symbol"], card["name"], (card.get("facts") or {}).get("close"), act, card["verdict"].get("hold", ""),
+                       key=f"c{key}")
     else:
         _at_a_glance(card)
     for n, (label, icon, draw) in enumerate(_card_bars(card, key)):   # drawn at their own height (a fixed-height placeholder clipped them)
@@ -797,6 +803,44 @@ def _slab(col, help_: str, key: str, disabled: bool = False, value: float | None
                                help=help_ + " Pick the highest slab your income reaches: extra interest is taxed at that rate. A 4% cess is added on top."))
 
 
+def _note_decision(kind: str, ident: str, name: str, price: float | None, app_call: str, app_hold: str = "", key: str = "") -> None:
+    """One click to record what you decided, with today's price and the app's call, to see in 6 and 12 months how it turned out."""
+    from stock_research import journal
+    with st.popover("Note my decision", icon=":material/edit_note:"):
+        with st.form(f"jn_{key}", border=False, clear_on_submit=True):
+            action = st.radio("I", journal.ACTIONS, horizontal=True, key=f"jn_action_{key}")
+            amount = st.number_input("Amount (₹, optional)", min_value=0.0, step=5_000.0, format="%.0f", key=f"jn_amount_{key}")
+            reason = st.text_input("Why, in a few words", key=f"jn_reason_{key}", placeholder="e.g. strong business, fair price")
+            if st.form_submit_button("Save", icon=":material/check:"):
+                journal.note(kind, ident, name, action, price, amount or None, reason, app_call, app_hold)
+                st.toast(f"Noted: {action} {name}. Checked again in 6 and 12 months.", icon=":material/edit_note:")
+        st.caption(f"The app's call now: {app_call or '—'}" + (f", hold {app_hold}" if app_hold else "") +
+                   ". Kept with your note, so you can compare later.")
+
+
+def _my_journal() -> None:
+    """Your decisions and how they turned out, against the app's call on the same entries."""
+    from stock_research import journal
+    try:
+        journal.check_due()
+    except Exception:
+        pass
+    card, rows = journal.scorecard(), journal.entries()
+    label = f"My journal · {card['you']['right']}/{card['you']['of']} right" if card["you"]["of"] else f"My journal · {len(rows)} noted"
+    with st.popover(label, icon=":material/menu_book:", width="stretch"):
+        if not rows:
+            st.caption("Nothing noted yet. Use **Note my decision** on any result: what you did, and why.")
+            return
+        if card["you"]["of"]:
+            st.markdown(f"**You:** right {card['you']['right']} of {card['you']['of']} · **the app's call:** right "
+                        f"{card['app']['right']} of {card['app']['of']}")
+        st.caption(f"{card['waiting']} waiting for their 6- or 12-month check" + (f" · {card['unscored']} bonds or schemes noted, not scored "
+                   "(their return is fixed)" if card["unscored"] else ""))
+        st.markdown("\n".join(f"- {e['made']} · **{e['action']}** {e['name']}" + (f" · {portfolio.indian(e['amount'])}" if e["amount"] else "")
+                               + (f" · app: {e['app_call']}" if e["app_call"] else "") + (f" · :gray[{e['reason']}]" if e["reason"] else "")
+                               for e in rows[:8]))
+
+
 def _simple_verdict(v: dict, size: dict | None) -> None:
     """A fund's or scheme's call in the same short form as a share's: the call, how long, how much, and the reasons."""
     with st.container(border=True):
@@ -817,6 +861,7 @@ def _fund_view(t: dict) -> None:
     v = verdict.fund_decide(f)
     size = allocation.size_fund(f["code"], (f.get("rank") or {}).get("category", ""), v["call"], allocation.profile())
     _simple_verdict(v, size)
+    _note_decision("fund", str(f["code"]), f["name"], f.get("nav"), v["call"], v["hold"], key=f"f{t['id']}")
     if not any(n.startswith("Verdict (Python rules)") for n in f["notes"]):     # the written answer says the same
         f["notes"] = [f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v["hold"] else "") + ".",
                       f"How much (Python rules): {size['line']}."] + [f"Verdict reason: {r}" for r in v["reasons"]] + f["notes"]
@@ -894,6 +939,7 @@ def _scheme_view(t: dict) -> None:
         g = None
     v = verdict.scheme_decide(s, prof["slab"], g[0] if g else None)
     _simple_verdict(v, allocation.size_scheme(s, v["call"], prof))
+    _note_decision("scheme", s.key, s.name, None, v["call"], v["hold"], key=f"s{i}")
     st.caption(f"{s.rate}% a year · {s.years:g} years · rates for {fixed_income.RATES_AS_OF}. The government resets them every quarter: check indiapost.gov.in.")
     with st.form(f"scheme_form_{i}", border=True):
         c = st.columns(2)
@@ -1295,6 +1341,7 @@ def _bond_research_view(t: dict, model: str) -> None:
                    + (" · fresh from the rating agencies' own sites" if r.get("new_docs") else
                       " · nothing new could be fetched, so saved documents were used" if r.get("blocked") else "")
                    + (f" · :orange[{tm['check']}]" if tm and tm.get("check") else ""))
+    _note_decision("bond", r["issuer"].lower(), t["text"], (tm or {}).get("price"), v["call"], "", key=f"b{t['id']}")
     with st.expander("More: the documents and a written explanation", icon=":material/expand_more:"):
         for d in r["docs"]:
             st.markdown(f"{':green-badge[Official]' if d['official'] else ':gray-badge[Unofficial]'} [{d['title'][:90] or d['url']}]({d['url']}) · {d['source']}")
@@ -1883,6 +1930,8 @@ def _history_sidebar(rows: list[dict]) -> None:
                 or st.session_state.pop("reopen_ipos", False):
             _ipo_dialog()
         _track_record()
+        if st.session_state.get("role") != "guest":
+            _my_journal()
         if not rows:
             st.caption("Nothing saved yet.")
         seen, shown = set(), []

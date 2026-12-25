@@ -34,7 +34,7 @@ def test_the_screen_logs_lookups_analyses_and_answers_and_a_new_session_still_ha
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.selectbox(key="inv_type").set_value("scheme"); at.chat_input(key="chat_input").set_value("Post Office Monthly Income Scheme").run()
     at.button(key="choice_0_0").click().run()
-    at.get("form_submit_button")[0].click().run()
+    at.get("form_submit_button")[[b.label for b in at.get("form_submit_button")].index("Work it out")].click().run()
     assert not at.exception and [r["kind"] for r in storage.recent(10)] == ["analysis", "lookup"]
     analysis = storage.recent(1, kind="analysis")[0]
     assert "₹" in analysis["response"] and analysis["meta"]["inputs"]["slab"] == 30.0
