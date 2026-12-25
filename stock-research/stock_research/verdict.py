@@ -12,12 +12,15 @@ buy calls were followed by a rise 50% of the time against 69% on any day). Busin
   timing   : for Invest calls only: in a downtrend, buy in 3 parts over 3 months; else buy now
 """
 
+import re
+
 from stock_research import valuation
 
 KINDS = ("stock", "bank")
 STRONG, AVERAGE = 65, 45
 CHEAP, TOO_GOOD = 0.20, 1.0
 LONG_GROWTH, LONG_ROE = 0.15, 0.15
+CYCLICAL = re.compile(r"metal|mining|steel|alumin|copper|zinc|oil|gas|petro|energy|power|cement|chemical|commodit|basic materials", re.I)
 COLOUR = {"Invest": "green", "Invest small": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
 
 
@@ -37,10 +40,14 @@ def _price(v: dict | None) -> tuple[str | None, list[str]]:
         implied, actual, what = v.get("implied_growth"), (v.get("inputs") or {}).get("growth_seen"), "growth a year"
     known = implied is not None and actual is not None
     if m > TOO_GOOD:
-        return "fair", [f"Worth about {_rs(base)}, {base / price:.1f} times the price of {_rs(price)}: too good to be true (usually the data), "
-                        "so it is treated as only fairly priced."]
+        return None, [f"Worth about {_rs(base)}, {base / price:.1f} times the price of {_rs(price)}: too good to trust (usually the data), "
+                      "so the price is left out and this is judged on the business alone."]
+    if m >= CHEAP and v["cases"]["bear"] >= price:
+        return "cheap", [f"Worth about {_rs(base)} against a price of {_rs(price)}: {m:.0%} above it, and even the bad case "
+                         f"({_rs(v['cases']['bear'])}) is above the price."]
     if m >= CHEAP:
-        return "cheap", [f"Worth about {_rs(base)} against a price of {_rs(price)}: {m:.0%} above it."]
+        return "fair", [f"Worth about {_rs(base)}, {m:.0%} above the price of {_rs(price)}, but the bad case ({_rs(v['cases']['bear'])}) is "
+                        "below it: the gap is within what the estimate can be off by, so it counts as fair, not cheap."]
     if valuation.is_fair(v):
         if m >= valuation.DEAR or not known:
             return "fair", [f"Price {_rs(price)} is close to its worth of about {_rs(base)} ({m:+.0%})."]
@@ -85,6 +92,16 @@ def decide(card: dict) -> dict | None:
         reasons.append(f"An average business (under {STRONG}/100) at no discount: no edge to invest on.")
     else:
         call = "Don't invest"
+    if call == "Invest" and CYCLICAL.search(" ".join(x for x in (card.get("sector"), card.get("industry")) if x)):
+        call = "Invest small"
+        reasons.append("A cyclical business (metals, oil, power, cement, chemicals): its profits peak and fall with prices, and it looks "
+                       "cheapest at the top of the cycle, so at most a small part of your money.")
+    if call == "Invest" and card.get("kind") == "bank" and not {"gross_npa", "capital_adequacy"} <= set(m):
+        call = "Invest small"
+        reasons.append("A lender without its bad-loan (NPA) and capital figures entered: those are 25 of its 100 health points, "
+                       "so at most a small part until they are added (data/manual csv).")
+    if call == "Invest small" and not hold:
+        hold = "3-5 years"
     timing = None
     if call in ("Invest", "Invest small"):
         timing = "Buy in 3 parts over 3 months" if (card.get("snap") or {}).get("trend") == "downtrend" else "Buy now"
@@ -127,8 +144,9 @@ def short_decide(card: dict, universe: list[float], asof: str | None = None, tod
         from datetime import date as _date, timedelta
         exit_ = (f"Review on {(today or _date.today()) + timedelta(days=182):%d %b %Y}. Don't sell on dips before then: since 2017 that "
                  "did not help (top-fifth shares already below their 50-day average did +19% over 6 months, the rest +17%).")
-        reasons.append("Since 2017, shares in the top fifth like this did 4.3% better than the average share over the next 6 months, "
-                       "in 8 of 9 years. They still rose only 64% of the time, so expect about 1 in 3 to fall.")
+        reasons.append("Since 2017, shares in the top fifth like this did 4.3% better than the average share over the next 6 months "
+                       "(about 3% after costs and 20% short-term tax), in 8 of 9 years. A small, noisy edge: they still rose only 64% of the "
+                       "time, so expect about 1 in 3 to fall.")
     elif rank >= NEAR:
         call = "Wait"
         reasons.append(f"Strong, but not in the top fifth (needs to beat {TOP:.0%} of them): no proven edge for 6 months yet.")

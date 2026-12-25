@@ -239,8 +239,8 @@ def verdict(facts: dict, terms: dict | None, gsec: float | None) -> dict:
     """Buy or not, by fixed rules. Returns {'call', 'colour', 'reasons'}.
 
     No rating found: not enough to judge. Default, delay, downgrade or a negative watch in the documents: do not buy.
-    BBB or below: do not buy. AA- or better: buy if it pays at least 0.5 points over the government bond. A+ to A-: only a small part,
-    and only if it pays at least 2 points more, the price for the extra risk. Unsecured or subordinated: one step stricter."""
+    BBB or below: do not buy. AAA: buy. AA+ to AA-: buy if it pays at least 1 point over the government bond. A+ to A-: only a small
+    part, and only if it pays at least 3 points more, the price for the extra risk. A rating over a year old: not enough to judge. Unsecured or subordinated: one step stricter."""
     w, reasons = facts["worst"], []
     spread = (terms["ytm"] / 100 - gsec) if terms and terms.get("ytm") is not None and gsec else None
     if not w:
@@ -255,7 +255,11 @@ def verdict(facts: dict, terms: dict | None, gsec: float | None) -> dict:
                    + (f", dated {w['date']}" if w.get("date") else "") + "."
                    + (f" Other agencies: {', '.join(others)}; the call uses the lowest current one, to be safe." if others else ""))
     serious = facts["warnings"]
-    if w.get("date") and (date.today() - date.fromisoformat(w["date"])).days > 548:
+    if w.get("date") and (date.today() - date.fromisoformat(w["date"])).days > 365:
+        return {"call": "Not enough to judge", "colour": "gray",
+                "reasons": reasons + [f"That rating is from {w['date']}, over a year old: ratings of NBFCs can fall fast. Find the latest "
+                                      "rating rationale before deciding."]}
+    if False:
         reasons.append(f"That rating is from {w['date'][:4]}: look for a newer rating rationale before buying.")
     if serious or w["outlook"] == "Negative":
         reasons.append("The documents mention " + (f"'{serious[0]['word']}'" if serious else "a negative outlook") + ": a warning sign.")
@@ -271,17 +275,18 @@ def verdict(facts: dict, terms: dict | None, gsec: float | None) -> dict:
                        "and the extra interest does not change that.")
         return {"call": "Do not buy", "colour": "red", "reasons": reasons}
     if step <= SCALE.index("AA-"):
-        if spread is not None and spread < 0.005:
-            reasons.append("It pays too little over the government bond for a company's risk.")
+        need = 0.0 if step <= SCALE.index("AAA") else 0.01        # AAA needs no extra; AA+ to AA- at least 1 point
+        if spread is not None and spread < need:
+            reasons.append("It pays too little over the government bond for a company's risk (AA-rated bonds should pay at least 1 point more).")
             return {"call": "Do not buy", "colour": "orange", "reasons": reasons}
         return {"call": "Buy", "colour": "green", "reasons": reasons + ([] if spread is not None else ["Its yield was not found: check the price before buying."])}
     if spread is None:
         reasons.append("Its yield was not found, so the extra pay for the risk cannot be checked.")
         return {"call": "Only a small part, after checking the yield", "colour": "orange", "reasons": reasons}
-    if spread >= 0.02:
+    if spread >= 0.03:                                          # the A range needs at least 3 points for its extra risk
         reasons.append("A-range ratings carry more risk; the extra pay covers it, so keep it to a small part of your money.")
         return {"call": "Buy a small part", "colour": "orange", "reasons": reasons}
-    reasons.append("For an A-range rating it should pay at least 2 points over the government bond; it does not.")
+    reasons.append("For an A-range rating it should pay at least 3 points over the government bond; it does not.")
     return {"call": "Do not buy", "colour": "red", "reasons": reasons}
 
 

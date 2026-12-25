@@ -18,7 +18,7 @@ def card(score=80, flags=(), margin=0.30, growth=0.18, roe=0.20, trend="uptrend"
 @pytest.mark.parametrize("kw, call, hold", [
     (dict(score=80, margin=0.30, growth=0.18, roe=0.20), "Invest", "5+ years"),
     (dict(score=70, margin=0.0, growth=0.10, roe=0.12, implied=0.08), "Invest", "3-5 years"),
-    (dict(score=55, margin=0.30), "Invest small", "until it reaches about ₹130"),
+    (dict(score=55, margin=0.50), "Invest small", "until it reaches about ₹150"),
 ])
 def test_a_good_business_at_a_good_price_is_an_invest_with_a_duration(kw, call, hold):
     v = verdict.decide(card(**kw))
@@ -48,7 +48,7 @@ def test_no_fair_price_is_judged_on_the_business_and_said_so():
 
 def test_a_worth_far_above_the_price_is_treated_as_fair_with_a_data_note():
     v = verdict.decide(card(score=55, margin=1.5))
-    assert v["call"] == "Wait" and any("too good to be true" in r for r in v["reasons"])        # average + fair, not average + cheap
+    assert v["call"] == "Wait" and any("too good to trust" in r for r in v["reasons"])        # average + fair, not average + cheap
 
 
 def test_the_chart_only_sets_the_timing():

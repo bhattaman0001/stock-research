@@ -447,6 +447,11 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
             steps.append({"step": "investor checklists", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     from stock_research import verdict                  # the calls: long run (business + price) and up to 6 months (recent strength)
     try:
+        from stock_research import valuation as _v
+        card["industry"] = _v._nse_industry(symbol)
+    except Exception:
+        card["industry"] = ""
+    try:
         card["verdict"] = verdict.decide(card)
     except Exception as exc:
         card["verdict"] = None

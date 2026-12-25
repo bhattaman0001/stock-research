@@ -102,7 +102,8 @@ def check(m: dict, refresh: bool = True) -> dict:
                    return_1y=float(price / df["close"].iloc[-252] - 1) if len(df) > 252 else None,
                    return_6m=float(price / df["close"].iloc[-verdict.DAYS_6M - 1] - 1) if len(df) > verdict.DAYS_6M else None)
         metrics = {r["metric"]: r["value"] for r in res.get("metrics", [])}
-        long_run = verdict.decide({"kind": "stock", "quality": {"score": score}, "flags": flags, "value": val, "snap": snap, "metrics": metrics})
+        long_run = verdict.decide({"kind": "bank" if pb else "stock", "quality": {"score": score}, "flags": flags, "value": val, "snap": snap,
+                                   "metrics": metrics, "sector": sector, "industry": m.get("industry", "")})
         row.update(long_call=long_run["call"] if long_run else None, long_hold=long_run["hold"] if long_run else "",
                    debt_equity=metrics.get("debt_equity"), lender=pb)
     except Exception as exc:
