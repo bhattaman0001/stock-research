@@ -13,6 +13,22 @@ buy calls were followed by a rise 50% of the time against 69% on any day). Busin
 """
 
 import re
+from typing import TypedDict
+
+
+class Decision(TypedDict, total=False):
+    """The one shape every call in this module returns (shares, funds, schemes, ETFs, REITs; bonds use the same keys).
+    call: the word shown big (Invest, Invest small, Wait, Don't invest, Not enough data); colour: its colour;
+    hold: how long ('5+ years', '' when not investing); reasons: plain sentences; the rest depend on the type."""
+    call: str
+    colour: str
+    hold: str
+    reasons: list[str]
+    timing: str | None
+    business: str | None
+    price: str | None
+    type: str
+
 
 from stock_research import valuation
 
@@ -282,7 +298,7 @@ FUND_HOLD = {"Small Cap": "7+ years", "Aggressive Hybrid": "3-5 years", "Balance
              "Short Duration Debt": "1-3 years", "Corporate Bond": "3+ years"}
 
 
-def fund_decide(f: dict) -> dict:
+def fund_decide(f: dict) -> Decision:
     """Invest or not in a mutual fund, from its place in its category (fund_rank: SIP return, Sortino, worst fall, consistency)."""
     def out(call, reasons, hold=""):
         return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": None, "reasons": reasons, "business": None, "price": None}
@@ -312,7 +328,7 @@ def fund_decide(f: dict) -> dict:
     return out("Don't invest", [place, f"In the bottom half: {rk['best']['name']} ranks first in the same category."])
 
 
-def scheme_decide(s, slab: float, gsec: float | None) -> dict:
+def scheme_decide(s, slab: float, gsec: float | None) -> Decision:
     """Invest or wait in a government savings scheme: its return after your tax against the 10-year government bond's."""
     tax = slab / 100 * 1.04
     after = s.rate * (1 if s.tax_free else 1 - tax)
@@ -367,7 +383,7 @@ def etf_type(name: str, kind: str) -> str:
 MAX_PREMIUM = 0.03                     # paying more than 3% above what an ETF holds is paying for nothing
 
 
-def etf_decide(card: dict, universe: list[float]) -> dict:
+def etf_decide(card: dict, universe: list[float]) -> Decision:
     """Invest or not in an ETF, from what it holds (its name and the index it tracks), whether it trades enough to buy and sell at a
     fair price, and whether its price is far above the value of what it holds."""
     nav = card.get("etf") or {}
@@ -395,7 +411,7 @@ def etf_decide(card: dict, universe: list[float]) -> dict:
     return out(call, hold, [why] + ([f"About ₹{turnover / 1e7:,.0f} crore trades a day: easy to buy and sell."] if turnover else []))
 
 
-def reit_decide(card: dict, gsec: float | None) -> dict:
+def reit_decide(card: dict, gsec: float | None) -> Decision:
     """Invest or not in a REIT or InvIT: its payout against the government bond, whether its cash covers the payout, and its debt."""
     m, score = card.get("metrics") or {}, (card.get("quality") or {}).get("score")
     # payouts against operating cash, not cash after building new properties: REITs fund construction with loans
