@@ -58,17 +58,23 @@ def test_a_limit_smaller_than_one_share_says_you_cannot_buy_it():
             "line": "Put in up to ₹375 (2.5% of your ₹15,000)"}
     out = allocation.in_shares(size, 464.0)
     assert out["shares"] == 0 and out["amount"] == 0
-    assert out["line"] == ("Worth buying, but one share at ₹464 costs more than your limit of ₹375 (2.5% of your ₹15,000): "
-                           "put in nothing for now")
+    assert out["line"] == "Buy 0 shares: one share costs more than your limit of ₹375 (2.5% of your ₹15,000)"
 
 
 def test_a_limit_is_turned_into_whole_shares():
     size = {"pct": 0.08, "amount": 1200, "reasons": [], "line": "Put in up to ₹1,200 (8% of your ₹15,000)"}
     out = allocation.in_shares(size, 464.0)
     assert out["shares"] == 2 and out["amount"] == 928
-    assert out["line"] == "Buy up to 2 shares at ₹464 (₹928) · your limit is ₹1,200 (8% of your ₹15,000)"
+    assert out["line"] == "Buy up to 2 shares · your limit is ₹1,200 (8% of your ₹15,000)"
     one = allocation.in_shares({**size, "amount": 1200}, 779.0)
-    assert one["line"] == "Buy up to 1 share at ₹779 (₹779) · your limit is ₹1,200 (8% of your ₹15,000)"
+    assert one["line"] == "Buy up to 1 share · your limit is ₹1,200 (8% of your ₹15,000)"
+
+
+def test_one_share_just_over_the_limit_is_allowed_and_said_so():
+    size = {"pct": 0.025, "amount": 90, "reasons": [], "line": "Put in up to ₹90 (2.5% of your ₹3,600 for shares)"}
+    out = allocation.in_shares(size, 92.0)
+    assert out["shares"] == 1 and out["amount"] == 92
+    assert out["line"] == "Buy 1 share · a little over your limit of ₹90 (2.5% of your ₹3,600 for shares)"
     assert allocation.in_shares({**size, "amount": None, "line": "x"}, 464.0)["line"] == "x"      # no money set: unchanged
 
 

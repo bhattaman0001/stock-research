@@ -240,16 +240,25 @@ def size_etf(symbol: str, v: dict, prof: dict, kind: str = "etf", holdings_fn=No
     return _result(pct, pct * total - in_it, total, reasons, of)
 
 
+ONE_SHARE_LEEWAY = 0.10                     # one share up to 10% over your limit is still allowed: a ₹2 gap should not stop you
+
+
 def in_shares(size: dict | None, price: float | None) -> dict | None:
-    """A rupee limit turned into whole shares (or units) at today's price: you cannot buy part of one."""
+    """A rupee limit turned into a number of whole shares (or units) at today's price: you cannot buy part of one."""
     if not size or not size.get("amount") or not price:
         return size
     n = int(size["amount"] // price)
     limit = size["line"].removeprefix("Put in up to ")
+    if n == 0 and price <= size["amount"] * (1 + ONE_SHARE_LEEWAY):
+        return {**size, "shares": 1, "amount": round(price),
+                "line": f"Buy 1 share · a little over your limit of {limit}",
+                "reasons": size["reasons"] + [f"One share costs {indian(price)}, a little over your limit: within {ONE_SHARE_LEEWAY:.0%}, "
+                                              "so one share is fine."]}
     if n == 0:
         return {**size, "shares": 0, "amount": 0,
-                "line": f"Worth buying, but one share at {indian(price)} costs more than your limit of {limit}: put in nothing for now",
-                "reasons": size["reasons"] + [f"One share costs {indian(price)}, more than your limit for it. Skip it, or raise your "
-                                              "investable money if you want this share."]}
+                "line": f"Buy 0 shares: one share costs more than your limit of {limit}",
+                "reasons": size["reasons"] + [f"One share costs {indian(price)}, more than your limit for it. Skip it, or put more money "
+                                              "against shares under My money."]}
     return {**size, "shares": n, "amount": round(n * price),
-            "line": f"Buy up to {n} share{'s' if n > 1 else ''} at {indian(price)} ({indian(round(n * price))}) · your limit is {limit}"}
+            "line": f"Buy up to {n} share{'s' if n > 1 else ''} · your limit is {limit}",
+            "reasons": size["reasons"] + [f"{n} share{'s' if n > 1 else ''} at {indian(price)} = {indian(round(n * price))}."]}
