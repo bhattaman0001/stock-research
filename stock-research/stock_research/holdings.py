@@ -102,6 +102,10 @@ def lot_tax(lot: dict, price: float, today: date | None = None, slab: float = 30
     gain = (price - lot["buy_price"]) * lot["qty"]
     cess = 1 + assistant.TAX["cess"]
     out = {"days": days, "value": price * lot["qty"], "cost": lot["buy_price"] * lot["qty"], "gain": gain, "equity": is_equity(lot)}
+    if lot["kind"] == "bond" and days > LONG_TERM_DAYS:       # a listed bond held over 12 months: 12.5% on the gain (2024 rules)
+        rate = assistant.TAX["equity_long"] * cess
+        out.update(term="long", rate=rate, tax=max(gain, 0) * rate, days_to_long=0, saving_if_wait=0.0)
+        return out
     if not out["equity"]:
         out.update(term="slab", rate=slab / 100 * cess, tax=max(gain, 0) * slab / 100 * cess, days_to_long=None, saving_if_wait=0.0)
         return out

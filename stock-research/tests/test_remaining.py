@@ -48,3 +48,55 @@ def test_five_years_needs_returns_and_cash_not_profit_growth_again():
                       "inputs": {"growth_seen": 0.1}}}
     assert verdict.decide(base | {"metrics": {"roe": 0.2, "fcf_conversion": 0.9, "profit_cagr_all": 0.02}})["hold"] == "5+ years"
     assert verdict.decide(base | {"metrics": {"roe": 0.2, "fcf_conversion": 0.5, "profit_cagr_all": 0.30}})["hold"] == "3-5 years"
+
+
+def test_a_bond_is_compared_with_ppf_after_tax():
+    from stock_research import bond_research as br
+    r = {"facts": {"ratings": {}, "worst": None, "secured": []}, "picked": {"ytm": 10.5, "maturity": "May 2028", "years": 1.4}, "gsec": 0.0725}
+    rows = {x["Fact"]: x["Value"] for x in br.fact_rows(r, 30.0)}
+    assert rows["vs tax-free PPF"] == "PPF pays 7.1% tax-free; this pays 7.2% after your tax"
+
+
+def test_an_agency_that_withdrew_its_rating_does_not_count():
+    from stock_research import bond_research as br
+    docs = [{"title": "Keertana Finserv Limited:Rating reaffirmed at 'Crisil BBB/Stable'", "source": "CRISIL (rating agency)", "url": "a",
+             "text": "Rating Rationale August 04, 2025 Keertana Finserv Limited Crisil BBB/Stable reaffirmed"},
+            {"title": "Keertana Finserv Limited:Rating Reaffirmed and Withdrawn", "source": "CRISIL (rating agency)", "url": "b",
+             "text": "Rating Rationale August 14, 2025 Keertana Finserv Limited Crisil BBB/Stable reaffirmed and withdrawn"},
+            {"title": "Keertana Finserv Limited: Ratings reaffirmed", "source": "ICRA (rating agency)", "url": "c",
+             "text": "Keertana Finserv Limited: Ratings reaffirmed November 30, 2026 NCDs [ICRA]BBB+ (Stable)"}]
+    assert br.withdrawn_agencies(docs) == {"CRISIL"}
+    f = br.read_facts([d for d in docs if "Withdrawn" not in d["title"]], skip={"CRISIL"})
+    assert set(f["ratings"]) == {"ICRA"}
+
+
+def test_a_listed_bond_held_over_a_year_is_taxed_at_12_5_percent():
+    from stock_research import holdings
+    lot = {"kind": "bond", "category": "AA", "buy_price": 1000.0, "qty": 10, "buy_date": "2025-01-01", "ident": "x", "name": "x"}
+    assert holdings.lot_tax(lot, 1100.0, date(2026, 6, 1), slab=30.0)["term"] == "long"
+    assert holdings.lot_tax(lot, 1100.0, date(2025, 6, 1), slab=30.0)["term"] == "slab"
+
+
+def test_the_journal_shows_average_returns_of_your_calls_and_the_apps(tmp_path, monkeypatch):
+    from stock_research import config, journal
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    idx = pd.to_datetime(["2026-01-05", "2026-07-06", "2027-01-05"])
+    journal.note("share", "A", "A", "Bought", 100.0, app_call="Avoid", made=date(2026, 1, 5))
+    journal.check_due(today=date(2027, 1, 10), price_fn=lambda k, i: pd.Series([100, 110, 120], index=idx))
+    card = journal.scorecard()
+    assert round(card["you"]["avg"], 2) == 0.15 and round(card["app"]["avg"], 2) == -0.15    # you gained the rise; following 'avoid' missed it
+
+
+def test_the_comparison_group_is_kept_per_price_date_not_per_calendar_day(tmp_path, monkeypatch):
+    import sqlite3
+    from stock_research import config
+    db = tmp_path / "p.db"
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE prices (symbol TEXT, date TEXT, close REAL)")
+        for i in range(60):
+            c.executemany("INSERT INTO prices VALUES (?,?,?)", [(f"S{i}", f"2026-{1 + d // 28:02d}-{1 + d % 28:02d}", 100 + d) for d in range(127)])
+    monkeypatch.setattr(config, "DB_PATH", db)
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": f"S{i}"} for i in range(60)])
+    verdict._universe.clear()
+    verdict.universe_returns("nifty200", today="2026-05-20")
+    assert ("nifty200", "2026-05-15") in verdict._universe             # keyed by the newest price date in the store

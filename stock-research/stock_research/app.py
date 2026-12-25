@@ -832,8 +832,9 @@ def _my_journal() -> None:
             st.caption("Nothing noted yet. Use **Note my decision** on any result: what you did, and why.")
             return
         if card["you"]["of"]:
-            st.markdown(f"**You:** right {card['you']['right']} of {card['you']['of']} · **the app's call:** right "
-                        f"{card['app']['right']} of {card['app']['of']}")
+            avg = lambda x: f" (average {x:+.1%})" if x is not None else ""
+            st.markdown(f"**You:** right {card['you']['right']} of {card['you']['of']}{avg(card['you']['avg'])} · **the app's call:** right "
+                        f"{card['app']['right']} of {card['app']['of']}{avg(card['app']['avg'])}")
         st.caption(f"{card['waiting']} waiting for their 6- or 12-month check" + (f" · {card['unscored']} bonds or schemes noted, not scored "
                    "(their return is fixed)" if card["unscored"] else ""))
         st.markdown("\n".join(f"- {e['made']} · **{e['action']}** {e['name']}" + (f" · {portfolio.indian(e['amount'])}" if e["amount"] else "")

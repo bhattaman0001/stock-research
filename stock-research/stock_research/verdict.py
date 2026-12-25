@@ -179,13 +179,14 @@ def universe_returns(key: str = "nifty200", today: str | None = None) -> list[fl
     from datetime import date
     from stock_research import config, scanner
     today = today or date.today().isoformat()
-    if (key, today) in _universe:
-        return _universe[(key, today)]
     try:
+        with closing(sqlite3.connect(config.DB_PATH)) as conn:       # kept per newest price date: new prices mean a new ranking
+            newest = (conn.execute("SELECT MAX(date) FROM prices").fetchone()[0] or "")[:10]
+        if (key, newest) in _universe:
+            return _universe[(key, newest)]
         syms = [m["symbol"] for m in scanner.members(key)]
         out = []
         with closing(sqlite3.connect(config.DB_PATH)) as conn:
-            newest = (conn.execute("SELECT MAX(date) FROM prices").fetchone()[0] or "")[:10]
             if not newest or newest < _days_before(today, 10):
                 return []
             for s in syms:
@@ -197,7 +198,7 @@ def universe_returns(key: str = "nifty200", today: str | None = None) -> list[fl
         return []
     LAST_ERROR.pop(key, None)
     if len(out) >= MIN_RANKED:
-        _universe[(key, today)] = out
+        _universe[(key, newest)] = out
         ASOF[key] = newest
     return out
 

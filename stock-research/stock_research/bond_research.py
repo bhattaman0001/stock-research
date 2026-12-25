@@ -208,7 +208,20 @@ def dated(text: str) -> str:
     return datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%B %d %Y").date().isoformat()
 
 
-def read_facts(docs: list[dict]) -> dict:
+def withdrawn_agencies(docs: list[dict]) -> set[str]:
+    """Agencies whose newest rationale for the borrower withdraws its rating: their older ratings no longer apply."""
+    newest: dict = {}
+    for d in docs:
+        if "(rating agency)" not in d["source"] or re.search(r"\bPTCs?\b|securiti[sz]ation", d["title"], re.I):
+            continue
+        a = d["source"].split(" (")[0]
+        when = dated(d["text"])
+        if a not in newest or when > newest[a][0]:
+            newest[a] = (when, d["title"])
+    return {a for a, (_, title) in newest.items() if re.search(r"withdrawn", title, re.I)}
+
+
+def read_facts(docs: list[dict], skip: set[str] = frozenset()) -> dict:
     """What fixed rules can read from the documents: each agency's rating, warning events, secured or not.
 
     A rationale opens with its date and the current rating (its history table repeats old ones), so each agency's rating is the first
@@ -222,6 +235,8 @@ def read_facts(docs: list[dict]) -> dict:
         for r in ratings_in(d["text"]):
             firsts.setdefault(r["agency"], r)
         for a, r in firsts.items():
+            if a in skip:                               # that agency has since withdrawn its rating
+                continue
             by_agency.setdefault(a, {"rating": r["rating"], "outlook": r["outlook"], "source": d["source"], "url": d["url"], "date": dated(d["text"])})
     for d in docs:
         for m in WARN_RE.finditer(d["text"]):
@@ -363,8 +378,9 @@ def research(name: str, progress=None, *, get=None, embed=None, search=None, ter
     gsec = gsec[0] if gsec else None
     known = {d["url"] for d in docs}
     every = docs + [d for d in _safe(lambda: stored_docs(key), []) if d["url"] not in known and about(d)]
+    gone = withdrawn_agencies(every)                                 # an agency whose newest word is a withdrawal no longer rates it
     every = [d for d in every if agencies._own(d["title"])]          # pooled-loan (PTC) and withdrawn ratings are not the borrower's own
-    facts = read_facts(every)
+    facts = read_facts(every, skip=gone)
     facts["from_docs"] = len(every)
     say("decide", f"reading {len(every)} documents about {issuer} ({len(every) - len(docs)} kept from earlier searches)")
     from_reports = doc_terms(every)
@@ -461,6 +477,9 @@ def fact_rows(r: dict, slab: float = 30.0) -> list[dict]:
         if r.get("gsec"):
             gap = tm["ytm"] - r["gsec"] * 100
             rows.append({"Fact": "vs govt bond", "Value": f"{gap:+.1f} points before tax · {after_tax(gap, slab):+.1f} after"})
+        from stock_research import fixed_income
+        ppf = fixed_income.SCHEMES["ppf"].rate
+        rows.append({"Fact": "vs tax-free PPF", "Value": f"PPF pays {ppf:g}% tax-free; this pays {after_tax(tm['ytm'], slab):.1f}% after your tax"})
     if f.get("secured"):
         rows.append({"Fact": "Security", "Value": "secured" if "secured" in f["secured"] else ", ".join(f["secured"])})
     rows.append({"Fact": "Selling early", "Value": "listed NCDs often trade little: it may be hard to sell before maturity, or only at a discount"})

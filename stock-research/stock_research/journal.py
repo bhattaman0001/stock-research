@@ -102,12 +102,17 @@ def scorecard() -> dict:
     with closing(_connect()) as conn:
         rows = conn.execute("SELECT j.name, j.action, j.app_call, c.horizon, c.ret FROM journal_checks c JOIN journal j ON j.id = c.entry_id "
                             "ORDER BY j.made DESC").fetchall()
-    you = {"right": sum(right(a, r) for _, a, _, _, r in rows), "of": len(rows)}
-    app_scored = [app_right(c, r) for _, _, c, _, r in rows if app_right(c, r) is not None]
+    signed = lambda a, r: r if a == "Bought" else -r                # what the decision earned (or avoided): a sale or skip gains a fall
+    you = {"right": sum(right(a, r) for _, a, _, _, r in rows), "of": len(rows),
+           "avg": sum(signed(a, r) for _, a, _, _, r in rows) / len(rows) if rows else None}
+    app_rows = [(c, r) for _, _, c, _, r in rows if app_right(c, r) is not None]
+    app_scored = [app_right(c, r) for c, r in app_rows]
+    is_buy = lambda c: (c or "").lower().startswith(("buy", "invest", "short-term"))
+    app_avg = sum(r if is_buy(c) else -r for c, r in app_rows) / len(app_rows) if app_rows else None
     all_entries = entries()
     with closing(_connect()) as conn:
         fully = {i for (i,) in conn.execute("SELECT entry_id FROM journal_checks GROUP BY entry_id HAVING COUNT(*) = ?", (len(HORIZONS),))}
-    return {"you": you, "app": {"right": sum(app_scored), "of": len(app_scored)},
+    return {"you": you, "app": {"right": sum(app_scored), "of": len(app_scored), "avg": app_avg},
             "unscored": sum(e["kind"] not in PRICED for e in all_entries),
             "waiting": sum(e["kind"] in PRICED and e["id"] not in fully for e in all_entries),
             "recent": [{"name": n, "action": a, "app_call": c, "horizon": h, "ret": r} for n, a, c, h, r in rows[:5]]}
