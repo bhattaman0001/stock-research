@@ -174,3 +174,67 @@ def universe_returns(key: str = "nifty200", today: str | None = None) -> list[fl
 def _days_before(day: str, n: int) -> str:
     from datetime import date, timedelta
     return (date.fromisoformat(day[:10]) - timedelta(days=n)).isoformat() if day else ""
+
+
+# ---------------------------------------------------------------- one action, the scorecard, the ruler
+
+ACTION_COLOUR = {"Buy now": "green", "Buy in parts over 3 months": "green", "Buy a little now": "green", "Buy a little, in parts": "green",
+                 "Short-term buy only (up to 6 months)": "orange", "Wait": "gray", "Avoid": "red", "Not enough data": "gray"}
+
+
+def action(short_call: str | None, long_call: str | None) -> dict:
+    """One thing to do, from the two calls: the long run decides whether, the 6 months decides how fast."""
+    short_in = short_call == "Invest"
+    if long_call == "Not enough data" or long_call is None:
+        act = "Short-term buy only (up to 6 months)" if short_in else "Not enough data"
+    elif long_call == "Don't invest":
+        act = "Avoid"
+    elif long_call == "Invest":
+        act = "Buy now" if short_in else "Buy in parts over 3 months"
+    elif long_call == "Invest small":
+        act = "Buy a little now" if short_in else "Buy a little, in parts"
+    else:
+        act = "Short-term buy only (up to 6 months)" if short_in else "Wait"
+    return {"action": act, "colour": ACTION_COLOUR[act]}
+
+
+def _pct(x):
+    return f"{x:.0%}"
+
+
+def scorecard(card: dict) -> list[dict]:
+    """The reasons as rows: what was measured, its value, a mark (✅ good · ⚠️ watch · ❌ bad) and what good looks like."""
+    m, rows = card.get("metrics") or {}, []
+    add = lambda label, value, mark, note: rows.append({"label": label, "value": value, "mark": mark, "note": note})
+    score = (card.get("quality") or {}).get("score")
+    if score is not None:
+        add("Business health", f"{score:.0f}/100", "✅" if score >= STRONG else "⚠️" if score >= AVERAGE else "❌", "65+ is strong, under 45 weak")
+    if (g := m.get("profit_cagr_all")) is not None:
+        add("Profit growth", f"{_pct(g)} a year", "✅" if g >= 0.12 else "⚠️" if g >= 0 else "❌", "12%+ a year is good")
+    if (roe := m.get("roe")) is not None:
+        add("Return on equity", _pct(roe), "✅" if roe >= 0.15 else "⚠️" if roe >= 0.10 else "❌", "15%+ is good")
+    if (de := m.get("debt_equity")) is not None and card.get("kind") != "bank":
+        add("Debt", f"{de:.1f}× its equity", "✅" if de < 0.5 else "⚠️" if de < 1 else "❌", "under 1× is safe")
+    v = card.get("value") or {}
+    if v.get("ok") and v.get("margin") is not None:
+        price, base = v["price"], v["cases"]["base"]
+        mark = "✅" if v["margin"] >= CHEAP else "⚠️" if valuation.is_fair(v) else "❌"
+        seen, implied = (v.get("inputs") or {}).get("growth_seen"), v.get("implied_growth")
+        note = (f"pays for {_pct(implied)} growth, has {_pct(seen)}" if implied is not None and seen is not None else "worth 20%+ above price is cheap")
+        add("Price vs worth", f"{_rs(price)} vs {_rs(base)}", mark, note)
+    if (r6 := card.get("return_6m")) is not None:
+        rank = (card.get("short") or {}).get("rank")
+        add("Last 6 months", f"{'Up' if r6 >= 0 else 'Down'} {abs(r6):.0%}", "✅" if rank is not None and rank >= TOP else "⚠️",
+            f"better than {rank:.0%} of Nifty 200" if rank is not None else "not ranked")
+    return rows
+
+
+def ruler(v: dict | None, width: int = 17) -> str:
+    """One text line placing the price in the worth range: bad case · likely · good case."""
+    if not v or not v.get("ok"):
+        return ""
+    lo, mid, hi, price = v["cases"]["bear"], v["cases"]["base"], v["cases"]["bull"], v["price"]
+    bar = ["━"] * width
+    bar[round((mid - lo) / (hi - lo) * (width - 1)) if hi > lo else width // 2] = "●"
+    where = "▶ above the range" if price > hi else "◀ below the range" if price < lo else "inside the range"
+    return f"worth {_rs(lo)} {''.join(bar)} {_rs(hi)}   price {_rs(price)} {where}   (bad case · likely ● · good case)"

@@ -432,3 +432,33 @@ def subject(r: dict, name: str) -> dict:
         lines.append("No documents about this bond could be read online.")
     return {"symbol": None, "name": name, "sector": "Bond", "kind": "bond", "notes": lines, "format": BOND_FORMAT, "required": BOND_REQUIRED,
             "own_facts_only": True}
+
+
+TAX_CESS = 0.04
+
+
+def after_tax(rate_pct: float, slab: float) -> float:
+    """A yearly rate after income tax at your slab plus 4% cess (bond and NCD interest is taxed at the slab)."""
+    return rate_pct * (1 - slab / 100 * (1 + TAX_CESS))
+
+
+def fact_rows(r: dict, slab: float = 30.0) -> list[dict]:
+    """The bond in five facts: rating, what it pays (before and after your tax), until when, against the government bond, selling."""
+    f, tm, w = r["facts"], r.get("picked"), (r["facts"] or {}).get("worst")
+    rows = []
+    if w:
+        same = [a for a, x in f["ratings"].items() if x["rating"] == w["rating"]]
+        rows.append({"Fact": "Rating", "Value": f"{w['rating']}" + (f" {w['outlook'].lower()}" if w.get("outlook") else "")
+                     + (f" · {', '.join(same)} agree" if len(same) > 1 else f" · {w['source'].replace(' (rating agency)', '')}")})
+    if tm and tm.get("ytm") is not None:
+        rows.append({"Fact": "Pays", "Value": f"{tm['ytm']:g}% a year · {after_tax(tm['ytm'], slab):.1f}% after your {slab:g}% tax"
+                     + (f" · {tm['freq_text']}" if tm.get("freq_text") and "not shown" not in tm["freq_text"] else "")})
+        years = tm.get("years")
+        rows.append({"Fact": "Until", "Value": f"{tm['maturity']}" + (f" (about {years:.1f} years)" if years else "")})
+        if r.get("gsec"):
+            gap = tm["ytm"] - r["gsec"] * 100
+            rows.append({"Fact": "vs govt bond", "Value": f"{gap:+.1f} points before tax · {after_tax(gap, slab):+.1f} after"})
+    if f.get("secured"):
+        rows.append({"Fact": "Security", "Value": "secured" if "secured" in f["secured"] else ", ".join(f["secured"])})
+    rows.append({"Fact": "Selling early", "Value": "listed NCDs often trade little: it may be hard to sell before maturity, or only at a discount"})
+    return rows

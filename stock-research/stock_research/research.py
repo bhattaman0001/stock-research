@@ -494,14 +494,19 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
             except Exception:
                 quote = None
             card["quote"] = {k: v for k, v in quote.items() if k != "bars"} if quote else None
-            card["setup"] = portfolio.share_setup(card, df=df, quote=quote)
+            if not card.get("verdict"):                 # company shares are decided by verdict.py; the chart engine only serves funds and trusts
+                card["setup"] = portfolio.share_setup(card, df=df, quote=quote)
         except Exception as exc:                        # the card still works without it
             steps.append({"step": "decision panel", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
         from stock_research import ledger
         t0 = time.time()
-        try:                                            # the call goes into the ledger; the same rules are replayed on this share's past
-            ledger.record_share(card.get("setup"))
-            card["backtest"] = ledger.backtest_cached(symbol, df)
+        try:                                            # the calls shown go into the ledger, to be checked when they fall due
+            if card.get("verdict"):
+                ledger.record_calls(symbol, float(df["close"].iloc[-1]), card.get("short"), card["verdict"])
+                card["backtest"] = None
+            else:                                       # funds and trusts: the chart engine's calls, and its replay on this one's past
+                ledger.record_share(card.get("setup"))
+                card["backtest"] = ledger.backtest_cached(symbol, df)
             steps.append({"step": "track record", "ok": True, "detail": "", "seconds": round(time.time() - t0, 3)})
         except Exception as exc:
             card["backtest"] = None

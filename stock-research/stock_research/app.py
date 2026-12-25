@@ -486,30 +486,41 @@ def _giving_back(card: dict) -> str:
     return f"₹{paid:,.2f} a share in dividends over the last year ({paid / price:.1%} of the price)"
 
 
+def _call_box(title: str, icon: str, v: dict, hold_label: str = "Hold") -> None:
+    st.markdown(f"##### {icon} {title}: :{v['colour']}[{v['call']}]")
+    if when := "  \n".join(x for x in (f"**{hold_label}:** {v['hold']}" if v.get("hold") else "", f"**When:** {v['timing']}" if v.get("timing") else "",
+                                        f"**Exit:** {v['exit']}" if v.get("exit") else "") if x):
+        st.markdown(when)
+    st.markdown("\n".join(f"- {r}" for r in v["reasons"]))
+
+
 def _verdict_box(card: dict) -> None:
-    """Two calls first: for up to 6 months (recent strength against other large shares) and for the long run (business and price),
-    each with its hold and reasons; then the business in three lines."""
+    """The decision first, in one strip: what to do, how long, how much, and the two calls behind it. Then the reasons as a
+    scorecard, where the price sits against its worth, and the full reasons folded away."""
+    from stock_research import verdict
     v, m, s = card["verdict"], card.get("metrics") or {}, card.get("short")
     pct = lambda x: "not known" if x is None else f"{x:.0%}"
-    if s:
-        with st.container(border=True):
-            st.markdown("##### :material/timer: Up to 6 months")
-            st.markdown(f"### :{s['colour']}[{s['call']}]")
-            if when := "  \n".join(x for x in (f"**Hold:** {s['hold']}" if s.get("hold") else "", f"**Exit:** {s['exit']}" if s.get("exit") else "") if x):
-                st.markdown(when)
-            st.markdown("\n".join(f"- {r}" for r in s["reasons"]))
-    if size := card.get("size"):
-        st.markdown(f"**:material/payments: {size['line']}**", help=" ".join(size["reasons"]))
+    act = verdict.action((s or {}).get("call"), v["call"])
+    hold = v.get("hold") or ("6 months" if act["action"].startswith("Short-term") else "")
     with st.container(border=True):
-        st.markdown("##### :material/forest: Long run")
-        st.markdown(f"### :{v['colour']}[{v['call']}]")
-        if when := "  \n".join(x for x in (f"**Hold:** {v['hold']}" if v.get("hold") else "", f"**When:** {v['timing']}" if v.get("timing") else "") if x):
-            st.markdown(when)
-        st.markdown("\n".join(f"- {r}" for r in v["reasons"]))
-    st.markdown("\n".join([
-        f"- **Business:** {card.get('sector') or 'sector not known'}",
-        f"- **Giving back:** {_giving_back(card)}",
-        f"- **Owners:** founders and insiders {pct(m.get('promoter_holding'))} · institutions {pct(m.get('institutional_holding'))}"]))
+        st.markdown(f"### :{act['colour']}[{act['action']}]")
+        line = " · ".join(x for x in (f"Hold {hold}" if hold else "", (card.get("size") or {}).get("line", "")) if x)
+        if line:
+            st.markdown(f"**{line}**", help=" ".join((card.get("size") or {}).get("reasons", [])) or None)
+        st.caption(" · ".join(x for x in (f"6 months: :{s['colour']}[{s['call']}]" if s else "", f"Long run: :{v['colour']}[{v['call']}]")
+                              if x) + " · long run is a rule of thumb, not tested on past data")
+    rows = verdict.scorecard(card)
+    if rows:
+        st.dataframe(pd.DataFrame([{"": r["mark"], "Measure": r["label"], "Value": r["value"], "Good looks like": r["note"]} for r in rows]),
+                     hide_index=True, width="stretch", alt="Each measure behind the decision with its value, a mark and what good looks like")
+    if ruler := verdict.ruler(card.get("value")):
+        st.code(ruler, language=None)
+    st.caption(" · ".join([card.get("sector") or "sector not known", f"giving back: {_giving_back(card)}",
+                           f"owners: founders {pct(m.get('promoter_holding'))}, institutions {pct(m.get('institutional_holding'))}"]))
+    with st.expander("Why: the two calls in full", icon=":material/help:"):
+        if s:
+            _call_box("Up to 6 months", ":material/timer:", s)
+        _call_box("Long run", ":material/forest:", v)
 
 
 def _at_a_glance(card: dict) -> None:
@@ -1243,21 +1254,12 @@ def _bond_research_view(t: dict, model: str) -> None:
     if not r:
         return
     v, f, tm, w = r["verdict"], r["facts"], r["picked"], r["facts"]["worst"]
-    when = lambda d: pd.Timestamp(d).strftime("%b %Y") if d else ""
-    bits = []
-    if w:
-        bits.append(f"**{w['rating']}**" + (f" {w['outlook'].lower()}" if w["outlook"] else "") + f" ({w['source'].replace(' (rating agency)', '')}"
-                    + (f", {when(w['date'])}" if w.get("date") else "") + ")")
-    if tm:
-        mat = tm["maturity"] if not re.match(r"\d{4}-\d{2}-\d{2}$", str(tm["maturity"])) else when(tm["maturity"])
-        bits.append(f"**{tm['ytm']:g}% a year** till {mat}" + (f" ({(tm['ytm'] / 100 - r['gsec']) * 100:+.1f} vs govt bond)" if r.get("gsec") else ""))
-    if f["secured"]:
-        bits.append("secured" if "secured" in f["secured"] else ", ".join(f["secured"]))
     watch = (f"{f['warnings'][0]['word'].capitalize()} in {f['warnings'][0]['source']}" if f["warnings"] else v["reasons"][-1])
     with st.container(border=True):
         st.markdown(f"### :{v['colour']}[{v['call']}]")
-        if bits:
-            st.markdown(" · ".join(bits))
+        from stock_research import allocation
+        st.dataframe(pd.DataFrame(bond_research.fact_rows(r, allocation.profile()["slab"])), hide_index=True, width="stretch",
+                     alt="The bond's rating, what it pays before and after tax, until when, against the government bond, and selling early")
         st.markdown(f":orange[:material/warning:] {watch}")
         if r.get("size"):
             st.markdown(f"**:material/payments: {r['size']['line']}**", help=" ".join(r["size"]["reasons"]))
@@ -1560,23 +1562,19 @@ def _scanner_dialog() -> None:
     show_all = st.toggle("Show every share, not only those passing all tests", key="scan_all")
     rows = ok if show_all else [r for r in ok if r["passed"] == r["out_of"]]
     st.caption(f"{scanner.INDEXES[key]} · {len(ok)} checked on {res['as_of']}" + (f", {res['failed']} could not be read" if res["failed"] else "")
-               + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test. Strong business: health 60/100+, at most one warning. "
-               "Fair price: within 15% of fair value, or the price assumes little more than the business shows (growth for companies, return on "
-               "equity for banks and NBFCs; skipped for insurers). "
-               "Rising: above its 50- and 200-day averages. **6 months:** Invest when its last 6 months beat 80% of Nifty 200 shares, the same as the share card (and the "
-               "business is not weak); **Long run:** from business health and price against worth. — means scan again to see them.")
-    mark = {True: "✅", False: "—", None: "n/a"}
-    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "6 months": r.get("short_call") or "—",
-                                "Long run": (f"{r['long_call']} · {r['long_hold']}" if r.get("long_hold") else r.get("long_call")) or "—",
-                                "Industry": r["industry"], "Passed": f"{r['passed']}/{r['out_of']}",
-                                "Strong": mark[r["strong"]], "Fair price": mark[r["fair"]], "Rising": mark[r["rising"]], "Health": health_text(r["score"]),
-                                "Price": r["price"], "Fair value": r["fair_value"], "Valued on": r.get("method"),
-                                "Price assumes": r.get("implied"), "Business shows": r.get("actual"),
-                                "Of": {"roe": "return on equity", "growth": "growth a year"}.get(r.get("measure"), ""),
-                                "1 year": r["return_1y"]} for r in rows]),
+               + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test (strong business, fair price, rising)")
+    with st.expander("How to read this", icon=":material/help:"):
+        st.markdown("- **Action** combines the two calls, the same as the share card: the long run (business health and price against worth) "
+                    "decides whether; the 6 months (last 6 months better than 80% of Nifty 200 shares) decides how fast. "
+                    "— means scan again to see it.\n"
+                    "- **Strong business:** health 65/100+, at most one warning sign. **Fair price:** within 15% of its worth, or the price expects "
+                    "little more growth than the business has shown (return on equity for banks and NBFCs). **Rising:** above its 50- and "
+                    "200-day averages.\n- **Health:** 🟢 70+ · 🟡 40-69 · 🔴 under 40.")
+    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r), "Health": health_text(r["score"]),
+                                "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]} for r in rows]),
                  hide_index=True, width="stretch", height=380,
-                 column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Fair value": st.column_config.NumberColumn(format="₹%.0f"),
-                                **{k: st.column_config.NumberColumn(format="percent") for k in ("Price assumes", "Business shows", "1 year")},
+                 column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Worth": st.column_config.NumberColumn(format="₹%.0f"),
+                                "1 year": st.column_config.NumberColumn(format="percent"),
                                 "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40")})
     if rows:
         c = st.columns([2, 1], vertical_alignment="bottom")
@@ -1586,6 +1584,19 @@ def _scanner_dialog() -> None:
             st.rerun()
 
 
+COLOUR_DOT = {"green": "🟢", "orange": "🟠", "gray": "⚪", "red": "🔴"}
+
+
+def _action_text(r: dict) -> str:
+    """'🟢 Buy now · 5+ years' for a scanned share, from its two calls; — when the scan predates them."""
+    from stock_research import verdict
+    if not r.get("long_call") and not r.get("short_call"):
+        return "—"
+    a = verdict.action(r.get("short_call"), r.get("long_call"))
+    hold = f" · {r['long_hold']}" if r.get("long_hold") and a["action"].startswith("Buy") else ""
+    return f"{COLOUR_DOT[a['colour']]} {a['action']}{hold}"
+
+
 def _industry_view(scanner, rows: list[dict], key: str) -> None:
     """Industries ranked for the long run, then each one's best safe shares: strong (health 65+, at most one warning) and low debt."""
     groups = scanner.by_industry(rows)
@@ -1593,21 +1604,14 @@ def _industry_view(scanner, rows: list[dict], key: str) -> None:
                "**Safe** = a strong, low-debt business: health 65+, at most one warning sign, debt below its own equity "
                "(banks and lenders skip the debt test). Industries with fewer than 3 shares come last: a rough guide."
                + (" Some shares have no debt figure yet: scan again to include them." if any("debt_equity" not in r for r in rows) else ""))
-    pct = lambda x: None if x is None else round(x * 100, 1)
-    st.dataframe(pd.DataFrame([{"Industry": g["industry"], "Shares": g["shares"], "Long run: Invest": pct(g["long_invest"]),
-                                "Safe": f"{g['safe']} of {g['shares']}", "Typical health": health_text(g["health"]), "Typical 1 year": pct(g["return_1y"]),
-                                "Guide": "rough guide" if g["thin"] else ""} for g in groups]),
-                 hide_index=True, width="stretch", height=300,
-                 column_config={"Long run: Invest": st.column_config.NumberColumn(format="%.0f%%"),
-                                "Typical 1 year": st.column_config.NumberColumn(format="%+.0f%%"),
-                                })
-    st.markdown("**Best safe shares in each industry** (by 1-year return)")
-    for g in groups:
-        if not g["top"]:
-            continue
-        shown = " · ".join(f"**{r['symbol']}** {r['return_1y']:+.0%} (6 months: {r.get('short_call') or '—'}, long run: {r.get('long_call') or '—'})"
-                           if r.get("return_1y") is not None else f"**{r['symbol']}**" for r in g["top"])
-        st.markdown(f"- {g['industry']}" + (" :gray[(rough guide)]" if g["thin"] else "") + f": {shown}")
+    cols = st.columns(2, gap="small")
+    for n, g in enumerate(groups):
+        with cols[n % 2], st.container(border=True):
+            st.markdown(f"#### {g['industry']}" + (" :gray[· rough guide]" if g["thin"] else ""))
+            st.caption(f"{g['long_invest']:.0%} long-run Invest · {g['safe']} of {g['shares']} safe · health {health_text(g['health'])}"
+                       + (f" · 1 year {g['return_1y']:+.0%}" if g["return_1y"] is not None else ""))
+            st.markdown(" · ".join(f"**{r['symbol']}** {r['return_1y']:+.0%} {_action_text(r).split(' ')[0]}" if r.get("return_1y") is not None
+                                   else f"**{r['symbol']}**" for r in g["top"]) or ":gray[no safe shares]")
 
 
 @st.cache_data(ttl=600, show_spinner=False)

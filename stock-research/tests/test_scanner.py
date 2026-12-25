@@ -112,7 +112,7 @@ def test_find_shares_shows_both_calls_and_old_scans_still_open(monkeypatch):
     at = AppTest.from_string("from stock_research import app\napp._scanner_dialog.__wrapped__() if hasattr(app._scanner_dialog, '__wrapped__') else app._scanner_dialog()").run()
     assert not at.exception
     df = at.dataframe[0].value
-    assert list(df["6 months"]) == ["Invest", "—"] and list(df["Long run"]) == ["Invest · 5+ years", "—"]
+    assert list(df["Action"]) == ["🟢 Buy now · 5+ years", "—"] and "Passed" not in df.columns and "6 months" not in df.columns
 
 
 def test_find_shares_ranks_against_nifty_200_like_the_card(monkeypatch):
@@ -158,7 +158,6 @@ def test_the_by_industry_view_lists_industries_and_their_safe_shares(monkeypatch
     at.session_state["scan_view"] = "By industry"
     at.run()
     assert not at.exception
-    ind = at.dataframe[0].value
-    assert list(ind["Industry"]) == ["IT", "Power"] and list(ind["Safe"]) == ["2 of 3", "1 of 1"]
     text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
+    assert text.index("#### IT") < text.index("#### Power") and "2 of 3 safe" in text and "1 of 1 safe" in text
     assert "IT1" in text and "IT3" not in text and "rough guide" in text

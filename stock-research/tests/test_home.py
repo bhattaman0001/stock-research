@@ -338,7 +338,8 @@ def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(a
     monkeypatch.setattr(bond_research, "research", lambda name, progress=None: progress("search", "“x”: 3 results") or result)
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** Buy a small part.\n\n**Key numbers:**\n\n**Watch out:**"]))
     app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
-    assert not app.exception and "Buy a small part" in md(app) and "**A+** stable (CARE, Oct 2026) · secured" in md(app) and not app.metric
+    facts = {x["Fact"]: x["Value"] for x in app.main.dataframe[0].value.to_dict("records")}
+    assert not app.exception and "Buy a small part" in md(app) and facts["Rating"] == "A+ stable · CARE" and facts["Security"] == "secured"
     assert "From 1 document (1 official)" in md(app) and [e.label for e in app.main.expander][-1].startswith("More")        # details folded away
 
 
@@ -357,7 +358,7 @@ def test_a_share_opens_with_one_verdict_and_no_time_frames(monkeypatch):
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
     text = md(at)
-    assert not at.exception and "### :green[Invest]" in text and "5+ years" in text and "Buy now" in text and "30% above it" in text
+    assert not at.exception and "### :green[Buy in parts over 3 months]" in text and "Hold 5+ years" in text and "30% above it" in text
     assert "52%" in text and "no dividend in the last year" in text and " ".join(m.value for m in at.markdown).count("80/100") == 1   # said once on the card
     assert not any((s.key or "").startswith("hz_") for s in at.get("segmented_control"))
     labels = [e.label for e in at.expander]
@@ -392,3 +393,23 @@ def test_the_6_month_verdict_comes_before_the_long_run_one(monkeypatch):
     text = " ".join(m.value for m in at.markdown)
     assert not at.exception and text.index("Up to 6 months") < text.index("Long run")
     assert ":red[Don't invest]" in text and ":green[Invest]" in text and "better than 40%" in text
+
+
+def test_a_bond_shows_a_fact_table_with_after_tax_pay_and_maturity(app, monkeypatch):
+    from stock_research import allocation, bond_research
+    monkeypatch.setattr(allocation, "profile", lambda: {"investable": 800_000.0, "slab": 30.0})
+    w = {"rating": "A+", "outlook": "Stable", "source": "CARE (rating agency)", "url": "x", "date": "2026-10-09"}
+    result = {"issuer": "Navi Finserv", "key": "K", "docs": [], "failed": [], "passages": [], "terms": [], "gsec": 0.0725,
+              "picked": {"name": "Navi Finserv", "coupon": 10.3, "ytm": 10.5, "maturity": "May 2028", "years": 1.4, "price": 10035.1,
+                         "face": 10000.0, "freq_text": "Monthly"},
+              "facts": {"ratings": {"CARE": w, "India Ratings": w | {"source": "India Ratings (rating agency)"}}, "worst": w, "warnings": [],
+                        "secured": ["secured"]},
+              "verdict": {"call": "Buy a small part", "colour": "orange", "reasons": ["Rating A+."]},
+              "size": {"pct": 0.025, "amount": 20000, "reasons": [], "line": "Put in up to ₹20,000 (2.5% of your ₹8,00,000)"}}
+    monkeypatch.setattr(bond_research, "research", lambda name, progress=None: result)
+    monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
+    app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
+    facts = {r["Fact"]: r["Value"] for r in app.main.dataframe[0].value.to_dict("records")}
+    assert facts["Rating"] == "A+ stable · CARE, India Ratings agree" and facts["Pays"] == "10.5% a year · 7.2% after your 30% tax · Monthly"
+    assert facts["Until"] == "May 2028 (about 1.4 years)" and facts["vs govt bond"].startswith("+3.3 points before tax · +2.2 after")
+    assert "hard to sell" in facts["Selling early"] and "Put in up to ₹20,000" in md(app)
