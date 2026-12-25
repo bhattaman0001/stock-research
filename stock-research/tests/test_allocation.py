@@ -101,3 +101,15 @@ def test_money_is_entered_in_rupees_for_each_type(tmp_path, monkeypatch):
     assert allocation.pot(prof, "share") == 6000 and allocation.pot(prof, "etf") == 4000 and allocation.pot(prof, "bond") == 0
     with pytest.raises(ValueError, match="at least one"):
         allocation.save_amounts({t: 0 for t in allocation.TYPES}, slab=20.0)
+
+
+def test_a_type_set_to_zero_says_you_chose_to_put_nothing_there(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    allocation.save_amounts({"share": 10000, "fund": 5000, "bond": 0, "etf": 0, "reit": 0, "scheme": 0}, slab=20.0)
+    prof = allocation.profile()
+    out = allocation.size_bond("Some Finance", "Buy", "AAA", prof, holdings_fn=lambda: [])
+    assert out["amount"] == 0 and out["line"] == "Put in nothing: you set ₹0 for bonds under My money"
+    etf = allocation.size_etf("NIFTYBEES", {"call": "Invest", "type": "broad"}, prof, holdings_fn=lambda: [])
+    assert etf["line"] == "Put in nothing: you set ₹0 for ETFs under My money"
+    assert allocation.size_share("ABC", "Tech", "Invest", "Invest", prof, holdings_fn=lambda: [])["amount"] == 800

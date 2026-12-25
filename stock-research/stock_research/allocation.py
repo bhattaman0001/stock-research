@@ -90,6 +90,9 @@ def holdings_now() -> list[dict]:
 
 
 def _result(pct: float, limit_money: float | None, investable: float | None, reasons: list[str], of: str = "") -> dict:
+    if investable == 0 and of:                      # you set ₹0 for this type: nothing, on purpose
+        return {"pct": 0.0, "amount": 0, "reasons": reasons + [f"You set ₹0{of} under My money, so nothing goes there for now."],
+                "line": f"Put in nothing: you set ₹0{of} under My money"}
     if pct == 0:
         return {"pct": 0.0, "amount": 0 if investable else None, "reasons": reasons, "line": "Put in nothing for now"}
     if not investable:
@@ -118,7 +121,7 @@ def size_share(symbol: str, sector: str, short_call: str | None, long_call: str 
     reasons = [{"both": "Invest on both the 6-month and the long-run call", "one": "Invest on one of the two calls",
                 "small": "Long run says Invest small"}[key] + f": up to {pct * 100:g}% of your {'shares ' if of else ''}money."]
     if not total:
-        return _result(pct, None, None, reasons, of)
+        return _result(pct, None, total, reasons, of)
     owned = (holdings_fn or holdings_now)()
     in_it = sum(h["value"] for h in owned if h["symbol"] == symbol)
     known = bool(sector) and sector != "Unknown"                 # an unknown sector is not one shared industry
@@ -157,7 +160,7 @@ def size_bond(issuer: str, call: str, rating: str | None, prof: dict, holdings_f
     reasons = [f"{call} at {rating}: up to {pct * 100:g}% of your {'bond ' if of else ''}money with one borrower."]
     total = pot(prof, "bond")
     if not total:
-        return _result(pct, None, None, reasons, of)
+        return _result(pct, None, total, reasons, of)
     owned = (holdings_fn or holdings_now)()
     in_it = sum(h["value"] for h in owned if h["symbol"].lower() == issuer.lower())
     if in_it:
@@ -186,7 +189,7 @@ def size_fund(code: int, category: str, call: str, prof: dict, holdings_fn=None)
     reasons = [f"{call} in a {category} fund: up to {pct * 100:g}% of your {'fund ' if of else ''}money."]
     total = pot(prof, "fund")
     if not total:
-        return _result(pct, None, None, reasons, of)
+        return _result(pct, None, total, reasons, of)
     in_it = sum(h["value"] for h in (holdings_fn or holdings_now)() if h["symbol"] == str(code))
     if in_it:
         reasons.append(f"You already hold {indian(in_it)} of it.")
@@ -202,6 +205,8 @@ def size_scheme(s, call: str, prof: dict) -> dict:
     total = pot(prof, "scheme")
     reasons = [f"Locked for {s.years:g} years, so at most {cap:.0%} of your {'scheme ' if of else ''}money across such schemes"
                + (f", and its own limit of {indian(s.max_amount)}" + (" a year" if s.how == "yearly" else "") if s.max_amount else "") + "."]
+    if total == 0 and of:
+        return _result(cap, None, 0, reasons, of)
     if not total:
         out = _result(cap, None, None, reasons, of)
         if s.max_amount:
@@ -228,7 +233,7 @@ def size_etf(symbol: str, v: dict, prof: dict, kind: str = "etf", holdings_fn=No
                f"{('REIT ' if t == 'reit' else 'ETF ') if of else ''}money."]
     total = pot(prof, potk)
     if not total:
-        return _result(pct, None, None, reasons, of)
+        return _result(pct, None, total, reasons, of)
     in_it = sum(h["value"] for h in (holdings_fn or holdings_now)() if h["symbol"] == symbol)
     if in_it:
         reasons.append(f"You already hold {indian(in_it)} of it.")
