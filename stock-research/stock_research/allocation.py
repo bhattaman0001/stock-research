@@ -40,10 +40,19 @@ def profile() -> dict:
 
 def save_split(percent: dict) -> None:
     """Your money's split across the investment types, in % (whole numbers adding up to 100)."""
-    if round(sum(percent.get(t, 0) for t in TYPES), 6) != 100:
+    if round(sum(percent.get(t, 0) for t in TYPES), 6) != 100:          # whole % from the form, or exact shares worked out from rupees
         raise ValueError(f"The split must add up to 100%; it adds up to {sum(percent.values()):g}%.")
     with closing(_connect()) as conn, conn:
         conn.executemany("INSERT OR REPLACE INTO investor_profile VALUES (?, ?)", [(f"split_{t}", percent.get(t, 0) / 100) for t in TYPES])
+
+
+def save_amounts(amounts: dict, slab: float) -> None:
+    """The rupees you set aside for each type: their total is your investable money, and each type's part of it is its pot."""
+    total = sum(max(amounts.get(t, 0) or 0, 0) for t in TYPES)
+    if total <= 0:
+        raise ValueError("Put an amount against at least one type.")
+    save_split({t: (amounts.get(t, 0) or 0) / total * 100 for t in TYPES})
+    save_profile(total, slab)
 
 
 def pot(prof: dict, kind: str) -> float | None:

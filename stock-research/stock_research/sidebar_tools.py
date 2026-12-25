@@ -503,27 +503,21 @@ def _my_money() -> None:
     label = f"My money · {portfolio.indian(prof['investable'])}" if prof["investable"] else "My money · not set"
     with st.expander(label, icon=":material/savings:"):
         with st.form("my_money", border=False):
-            money = st.number_input("Investable money (₹)", min_value=0.0, value=float(prof["investable"] or 0), step=50_000.0, format="%.0f",
-                                    help="What you can invest, after keeping about 6 months of expenses aside as an emergency fund.")
+            st.markdown("**Money for each type (₹)**")
+            st.caption("What you can invest in each, after keeping about 6 months of expenses aside. Each type only ever uses its own "
+                       "amount; the total is your investable money.")
+            amounts, cols = {}, st.columns(2)
+            for n, (t, name) in enumerate(allocation.TYPES.items()):
+                amounts[t] = cols[n % 2].number_input(name[0].upper() + name[1:], min_value=0, step=1_000, key=f"money_{t}",
+                                                      value=int(round((prof["investable"] or 0) * prof["split"].get(t, 0))))
+            st.caption(f"Total {portfolio.indian(sum(amounts.values()))}")
             slab = _slab(st, "Interest from bonds and deposits is taxed at your slab.", key="my_slab", value=prof["slab"])
-            st.markdown("**How it is split** (% of your money for each type; each type only ever uses its own part)")
-            split = {}
-            cols = st.columns(2)
-            for n, (t, label) in enumerate(allocation.TYPES.items()):
-                split[t] = cols[n % 2].number_input(label[0].upper() + label[1:], min_value=0, max_value=100, step=5, key=f"split_{t}",
-                                                    value=int(round(prof["split"].get(t, 0) * 100)))
-            total = sum(split.values())
-            st.caption(f"Adds up to {total}%" + ("" if total == 100 else " · it must add up to 100% to save"))
             if st.form_submit_button("Save", icon=":material/check:"):
                 try:
-                    allocation.save_split(split)
-                    allocation.save_profile(money or None, slab)
+                    allocation.save_amounts(amounts, slab)
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-        if prof["investable"]:
-            st.caption(" · ".join(f"{label[0].upper() + label[1:]} {portfolio.indian(prof['investable'] * prof['split'].get(t, 0))}"
-                                  for t, label in allocation.TYPES.items()))
         st.caption("Each verdict then says how much to put in, from that type's own part: up to 8% of it on a strong share, 2.5-20% "
                    "on a bond by its rating, never more than 25% of the shares part in one industry, counting what you already hold.")
 

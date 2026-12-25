@@ -90,3 +90,14 @@ def test_each_type_takes_only_from_its_own_pot(tmp_path, monkeypatch):
 def test_a_split_must_add_up_to_100():
     with pytest.raises(ValueError, match="add up to 100"):
         allocation.save_split({"share": 50, "fund": 30, "bond": 10, "etf": 5, "reit": 0, "scheme": 0})
+
+
+def test_money_is_entered_in_rupees_for_each_type(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    allocation.save_amounts({"share": 6000, "fund": 5000, "bond": 0, "etf": 4000, "reit": 0, "scheme": 0}, slab=20.0)
+    prof = allocation.profile()
+    assert prof["investable"] == 15_000 and prof["slab"] == 20.0
+    assert allocation.pot(prof, "share") == 6000 and allocation.pot(prof, "etf") == 4000 and allocation.pot(prof, "bond") == 0
+    with pytest.raises(ValueError, match="at least one"):
+        allocation.save_amounts({t: 0 for t in allocation.TYPES}, slab=20.0)
