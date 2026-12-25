@@ -169,8 +169,8 @@ def short_decide(card: dict, universe: list[float], asof: str | None = None, tod
         reasons.append(long_run["reasons"][0] + " A weak business can fall hard, whatever its recent run.")
     elif rank >= TOP and card.get("in_universe") is False:
         call = "Wait"
-        reasons.append("In the top fifth, but this share is not in Nifty 200: the 10-year test only covered Nifty 200 shares, so the edge is "
-                       "not proven for it.")
+        reasons.append("Rising faster than 80% of large companies, but this is a smaller company (not in Nifty 200). The 6-month rule was "
+                       "only tested on the largest 250 companies, so the edge is not proven for it: Wait.")
     elif rank >= TOP:
         call, hold = "Invest", "6 months"
         from datetime import date as _date, timedelta
