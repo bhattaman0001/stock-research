@@ -1311,11 +1311,14 @@ def _new_message(prompt: str, model: str, turns: list[dict]) -> None:
 
 def _bond_research_view(t: dict, model: str) -> None:
     if "result" not in t:
-        with st.status(f"Researching “{t['text']}” online…", expanded=True) as status:
+        with st.status(f"Researching “{t['text']}” online…", expanded=False) as status:
             icon = {"search": ":material/search:", "found": ":material/list:", "read": ":material/description:", "index": ":material/database:",
                     "retrieve": ":material/manage_search:", "decide": ":material/gavel:"}
             try:
-                t["result"] = bond_research.research(t["text"], progress=lambda step, detail="": st.write(f"{icon.get(step, '')} {detail}"))
+                def show(step, detail=""):
+                    st.write(f"{icon.get(step, '')} {detail}")
+                    status.update(label=f"Researching “{t['text']}”: {detail[:70]}")
+                t["result"] = bond_research.research(t["text"], progress=show)
             except ValueError as exc:
                 status.update(label=str(exc), state="error")
                 t["result"] = None
@@ -1500,9 +1503,8 @@ def _track_record() -> None:
     right = sum(s["right"] for s in card["shares"].values())
     label = f"Track record · {right}/{scored} right" if scored else f"Track record · {card['open']} waiting"
     with st.popover(label, icon=":material/fact_check:", width="stretch"):
-        st.caption(f"Every decision is written down with its price and checked when its time is up: {card['total']} so far, "
-                   f"{card['open']} not due yet. A buy call is right if the price was higher by then, an avoid call if it was not; "
-                   "'wait' is not scored.")
+        st.caption(f"{card['total']} calls written down, {card['open']} not due yet. A buy call is right if the price was higher by "
+                   "then, an avoid call if it was not; 'wait' is not scored.")
         if card["shares"]:
             st.dataframe(pd.DataFrame([{"Time frame": horizon_label(h), "Calls checked": s["calls"], "Right": s["right_share"],
                                         "Average return after": s["avg_ret"]} for h, s in card["shares"].items()]),
@@ -1513,8 +1515,8 @@ def _track_record() -> None:
             st.caption("Latest checked: " + " · ".join(f"{r['subject']} {r['decision'].lower()} → {r['ret']:+.1%} ({r['verdict']})"
                                                         for r in card["recent"][:3]))
         elif not scored:
-            st.caption("Nothing has fallen due yet: share calls are checked 6 months (and 3 years) after they were made; "
-                       "fund and trust calls after 1 month.")
+            first = ledger.next_due()
+            st.caption(f"First results on **{pd.Timestamp(first):%d %b %Y}**." if first else "Nothing to check yet.")
 
 
 SLABS = [0, 5, 10, 15, 20, 25, 30]
@@ -2076,14 +2078,14 @@ def page_home() -> None:
     st.session_state["_sig_n"] = 0
     st.html(SIGNAL_CSS)
     st.html(SIDEBAR_CSS)
-    head = st.columns([3, 3.2, 1.5], vertical_alignment="top")
+    head = st.columns([3, 3.2], vertical_alignment="top")
     with head[0]:
         st.title("Stock helper", icon=":material/candlestick_chart:")
         st.caption("Type a share, fund, bond or scheme: invest or not, for how long, and how much")
     model = ""
     with head[1], st.container(key="hdr-time"):
         market_status()
-    with head[2]:
+    with st.sidebar.expander("Settings", icon=":material/settings:"):
         models = _models()
         if models:
             model = st.selectbox("Local model", models, index=models.index(config.ASK_MODEL) if config.ASK_MODEL in models else 0, key="ask_model",

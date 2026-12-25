@@ -72,3 +72,12 @@ def test_final_review_fixes(monkeypatch):
     # 9. the part-buy-after-checking call is sized like a small part
     assert allocation.size_bond("X", "Only a small part, after checking the yield", "A+", {"investable": 100_000.0, "slab": 30.0},
                                 holdings_fn=lambda: [])["pct"] == 0.025
+
+
+def test_the_track_record_says_when_its_first_results_come(tmp_path, monkeypatch):
+    from datetime import date
+    from stock_research import config, ledger
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    assert ledger.next_due() is None
+    ledger.record_calls("TCS", 100.0, {"call": "Invest"}, {"call": "Invest"}, made=date(2026, 12, 25))
+    assert ledger.next_due() == "2027-06-25"

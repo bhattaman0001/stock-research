@@ -230,3 +230,10 @@ def record_calls(symbol: str, price: float, short: dict | None, long: dict | Non
                               (row_id, datetime.now().isoformat(timespec="seconds"), "share", symbol, horizon, made.isoformat(), due,
                                float(price), call["call"], CALL_LEVEL[call["call"]], json.dumps({"hold": call.get("hold", "")}))).rowcount
     return n
+
+
+def next_due() -> str | None:
+    """The date the next unchecked decision falls due, or None if none are waiting."""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT MIN(d.due) FROM decisions d LEFT JOIN outcomes o ON o.id = d.id WHERE o.id IS NULL").fetchone()
+    return row[0] if row and row[0] else None
