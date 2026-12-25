@@ -65,5 +65,7 @@ def test_a_limit_is_turned_into_whole_shares():
     size = {"pct": 0.08, "amount": 1200, "reasons": [], "line": "Put in up to ₹1,200 (8% of your ₹15,000)"}
     out = allocation.in_shares(size, 464.0)
     assert out["shares"] == 2 and out["amount"] == 928
-    assert out["line"] == "Put in up to ₹1,200 (8% of your ₹15,000): 2 shares at ₹464 = ₹928"
+    assert out["line"] == "Buy up to 2 shares at ₹464 (₹928) · your limit is ₹1,200 (8% of your ₹15,000)"
+    one = allocation.in_shares({**size, "amount": 1200}, 779.0)
+    assert one["line"] == "Buy up to 1 share at ₹779 (₹779) · your limit is ₹1,200 (8% of your ₹15,000)"
     assert allocation.in_shares({**size, "amount": None, "line": "x"}, 464.0)["line"] == "x"      # no money set: unchanged

@@ -202,4 +202,4 @@ def in_shares(size: dict | None, price: float | None) -> dict | None:
                 "reasons": size["reasons"] + [f"One share costs {indian(price)}, more than your limit for it. Skip it, or raise your "
                                               "investable money if you want this share."]}
     return {**size, "shares": n, "amount": round(n * price),
-            "line": f"{size['line']}: {n} share{'s' if n > 1 else ''} at {indian(price)} = {indian(round(n * price))}"}
+            "line": f"Buy up to {n} share{'s' if n > 1 else ''} at {indian(price)} ({indian(round(n * price))}) · your limit is {limit}"}
