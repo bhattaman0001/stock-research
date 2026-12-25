@@ -42,9 +42,9 @@ def test_without_your_investable_money_it_gives_the_share_only_and_asks_for_it()
 def test_the_profile_is_kept(tmp_path, monkeypatch):
     from stock_research import config
     monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
-    assert allocation.profile() == {"investable": None, "slab": 30.0}
+    assert allocation.profile() == {"investable": None, "slab": 30.0, "split": allocation.DEFAULT_SPLIT}
     allocation.save_profile(500_000, 20.0)
-    assert allocation.profile() == {"investable": 500_000.0, "slab": 20.0}
+    assert allocation.profile() == {"investable": 500_000.0, "slab": 20.0, "split": allocation.DEFAULT_SPLIT}
 
 
 def test_the_line_shown_says_the_amount_and_the_share():
@@ -70,3 +70,23 @@ def test_a_limit_is_turned_into_whole_shares():
     one = allocation.in_shares({**size, "amount": 1200}, 779.0)
     assert one["line"] == "Buy up to 1 share at ₹779 (₹779) · your limit is ₹1,200 (8% of your ₹15,000)"
     assert allocation.in_shares({**size, "amount": None, "line": "x"}, 464.0)["line"] == "x"      # no money set: unchanged
+
+
+def test_each_type_takes_only_from_its_own_pot(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    allocation.save_profile(100_000, 30.0)
+    prof = allocation.profile()
+    assert sum(prof["split"].values()) == pytest.approx(1.0) and prof["split"]["share"] == 0.35       # defaults until you change them
+    allocation.save_split({"share": 40, "fund": 30, "bond": 20, "etf": 5, "reit": 5, "scheme": 0})
+    prof = allocation.profile()
+    assert allocation.pot(prof, "share") == 40_000 and allocation.pot(prof, "scheme") == 0
+    out = allocation.size_share("ABC", "Tech", "Invest", "Invest", prof, holdings_fn=lambda: [])
+    assert out["amount"] == 3_200 and out["line"] == "Put in up to ₹3,200 (8% of your ₹40,000 for shares)"
+    bond = allocation.size_bond("Some Finance", "Buy", "AAA", prof, holdings_fn=lambda: [])
+    assert bond["amount"] == 4_000                                   # 20% of the ₹20,000 bond pot, not of all ₹1 lakh
+
+
+def test_a_split_must_add_up_to_100():
+    with pytest.raises(ValueError, match="add up to 100"):
+        allocation.save_split({"share": 50, "fund": 30, "bond": 10, "etf": 5, "reit": 0, "scheme": 0})

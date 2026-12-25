@@ -231,7 +231,7 @@ def _scanner_dialog() -> None:
                                 "3 months": _call_cell(r.get("short_call")), "6 months": _call_cell(r.get("short_call")),
                                 "Long run": _call_cell(r.get("long_call")), "Health": health_text(r["score"]),
                                 "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]} for r in rows]),
-                 f"scan_table_{len(rows)}", lambda i: (rows[i]["symbol"], "share"), height=380,
+                 f"scan_table_{len(rows)}", lambda i: (rows[i]["symbol"], "share"), names=("Share", "Company"), height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Worth": st.column_config.NumberColumn(format="₹%.0f"),
                                 "1 year": st.column_config.NumberColumn(format="percent"),
                                 "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40"),
@@ -242,7 +242,7 @@ def _scanner_dialog() -> None:
 
 
 COLOUR_DOT = {"green": "🟢", "orange": "🟠", "gray": "⚪", "red": "🔴"}
-CLICK_HINT = "Click a row to open its full analysis."
+CLICK_HINT = "Click a name to open its full analysis."
 
 
 def _open_full(query: str, kind: str, exact: tuple | None = None) -> None:
@@ -256,12 +256,15 @@ def _open_full(query: str, kind: str, exact: tuple | None = None) -> None:
     st.rerun()
 
 
-def _clickable(df: pd.DataFrame, key: str, pick, **kw) -> None:
-    """A table where clicking a row opens that row's full analysis: pick(row_number) -> (query, type)."""
-    ev = st.dataframe(df, key=f"{key}_{st.session_state.get('pick_round', 0)}", on_select="rerun", selection_mode="single-row", hide_index=True, width="stretch", **kw)
-    rows = getattr(getattr(ev, "selection", None), "rows", None) or []
-    if rows:
-        _open_full(*pick(rows[0]))
+def _clickable(df: pd.DataFrame, key: str, pick, names: tuple = (), **kw) -> None:
+    """A table where clicking a name opens its full analysis: pick(row_number) -> (query, type[, exact]). `names`: the columns that
+    open it (default: the first)."""
+    name_cols = names or (df.columns[0],)
+    ev = st.dataframe(df, key=f"{key}_{st.session_state.get('pick_round', 0)}", on_select="rerun", selection_mode="single-cell",
+                      hide_index=True, width="stretch", **kw)
+    cells = getattr(getattr(ev, "selection", None), "cells", None) or []
+    if cells and cells[0][1] in name_cols:                 # only a click on the name opens it; other cells just show their value
+        _open_full(*pick(cells[0][0]))
 
 
 def _action_text(r: dict) -> str:
@@ -496,17 +499,33 @@ def _my_money() -> None:
     """Your investable money and tax slab, set once: every verdict then says how much to put in."""
     from stock_research import allocation
     prof = allocation.profile()
+    prof["split"] = prof.get("split") or dict(allocation.DEFAULT_SPLIT)
     label = f"My money · {portfolio.indian(prof['investable'])}" if prof["investable"] else "My money · not set"
     with st.expander(label, icon=":material/savings:"):
         with st.form("my_money", border=False):
             money = st.number_input("Investable money (₹)", min_value=0.0, value=float(prof["investable"] or 0), step=50_000.0, format="%.0f",
                                     help="What you can invest, after keeping about 6 months of expenses aside as an emergency fund.")
             slab = _slab(st, "Interest from bonds and deposits is taxed at your slab.", key="my_slab", value=prof["slab"])
+            st.markdown("**How it is split** (% of your money for each type; each type only ever uses its own part)")
+            split = {}
+            cols = st.columns(2)
+            for n, (t, label) in enumerate(allocation.TYPES.items()):
+                split[t] = cols[n % 2].number_input(label[0].upper() + label[1:], min_value=0, max_value=100, step=5, key=f"split_{t}",
+                                                    value=int(round(prof["split"].get(t, 0) * 100)))
+            total = sum(split.values())
+            st.caption(f"Adds up to {total}%" + ("" if total == 100 else " · it must add up to 100% to save"))
             if st.form_submit_button("Save", icon=":material/check:"):
-                allocation.save_profile(money or None, slab)
-                st.rerun()
-        st.caption("Each verdict then says how much to put in: up to 8% on a strong share, 2.5-20% on a bond by its rating, "
-                   "never more than 25% in one industry, counting what you already hold.")
+                try:
+                    allocation.save_split(split)
+                    allocation.save_profile(money or None, slab)
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+        if prof["investable"]:
+            st.caption(" · ".join(f"{label[0].upper() + label[1:]} {portfolio.indian(prof['investable'] * prof['split'].get(t, 0))}"
+                                  for t, label in allocation.TYPES.items()))
+        st.caption("Each verdict then says how much to put in, from that type's own part: up to 8% of it on a strong share, 2.5-20% "
+                   "on a bond by its rating, never more than 25% of the shares part in one industry, counting what you already hold.")
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -535,7 +554,7 @@ def _scan_again(label: str, key: str) -> bool:
 @st.dialog("Find investments", width="large")
 def _discover_dialog() -> None:
     """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
-    a single search would give. Click a row for its full analysis; each tab can be scanned again for the latest data."""
+    a single search would give. Click a name for its full analysis; each tab can be scanned again for the latest data."""
     from stock_research import allocation, discover, fixed_income, fund_rank, market_data
     slab = allocation.profile()["slab"]
     g = fixed_income.gsec_yield()
@@ -566,6 +585,7 @@ def _discover_dialog() -> None:
             _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": f"{b['matures']:%b %Y}",
                                              "Yield": f"{b['ytm']:.2%}", "After your tax": f"{b['after_tax']:.2f}%",
                                              "Over govt bond": f"{b['spread'] * 100:+.2f} pts" if b["spread"] is not None else "—",
+                                             "Minimum (1 bond)": _amt(b["minimum"]),
                                              "Traded today": _amt(b["traded"]), "Call": b["call"]} for b in rows])),
                        f"disc_bond_{sr}", lambda i, rows=rows: (rows[i]["name"], "bond"))
     with t_funds:

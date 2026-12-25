@@ -83,11 +83,11 @@ def test_fund_and_scheme_screens_open_with_the_verdict(monkeypatch):
     at.selectbox(key="inv_type").set_value("fund"); at.chat_input(key="chat_input").set_value("abc flexi").run()
     at.button(key="choice_0_0").click().run()
     text = " ".join(m.value for m in at.main.markdown)
-    assert not at.exception and "### :green[Invest small]" in text and "Hold 5+ years" in text and "Put in up to ₹1,00,000" in text
+    assert not at.exception and "### :green[Invest small]" in text and "Hold 5+ years" in text and "Put in up to ₹30,000 (10% of your ₹3,00,000 for mutual funds)" in text
     at.selectbox(key="inv_type").set_value("scheme"); at.chat_input(key="chat_input").set_value("PPF").run()
     at.button(key="choice_1_0").click().run()
     text = " ".join(m.value for m in at.main.markdown)
-    assert not at.exception and "Hold 15 years" in text and "Put in up to ₹1,50,000" in text
+    assert not at.exception and "Hold 15 years" in text and "Put in up to ₹50,000 (100% of your ₹50,000 for government schemes)" in text
 
 
 def test_a_scheme_limit_shows_even_without_your_money_set():

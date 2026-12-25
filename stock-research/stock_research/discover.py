@@ -229,6 +229,7 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
         groups[series].append({"symbol": r["symbol"], "name": names.get(r["symbol"], r["symbol"]), "rating": rating,
                                "agencies": r.get("rating_agency") or "", "coupon": coupon / 100, "ytm": y, "after_tax": after_tax(y * 100, slab),
                                "spread": spread, "matures": matures, "years": years, "price": price, "face": face, "traded": traded,
+                               "minimum": price + accrued,          # the smallest buy on the exchange: one bond, with built-up interest
                                "call": call})
     best: dict = {}
     for k, g in groups.items():                         # one bond per borrower, so the list shows different borrowers

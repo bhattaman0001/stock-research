@@ -58,6 +58,7 @@ def test_bonds_are_kept_only_in_the_a_aa_and_aaa_series_with_python_worked_yield
     assert aa["name"] == "Some Finance Ltd" and aa["rating"] == "AA-" and abs(aa["ytm"] - 0.10) < 0.002   # the lowest rating counts; at face value it yields its coupon
     assert abs(aa["after_tax"] - aa["ytm"] * 100 * (1 - 0.3 * 1.04)) < 1e-9
     assert [r["symbol"] for r in out["AA"]] == ["AA1"]                                 # one bond per borrower: its best
+    assert round(aa["minimum"]) == 1050      # one bond: ₹1,000 plus half a year of 10% interest built up since its last coupon
     assert out["AAA"][0]["call"] == "Buy" and out["A"][0]["call"] == "Buy a small part"
 
 
