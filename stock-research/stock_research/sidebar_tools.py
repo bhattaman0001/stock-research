@@ -226,11 +226,12 @@ def _scanner_dialog() -> None:
                     "- **Strong business:** health 65/100+, at most one warning sign. **Fair price:** within 15% of its worth, or the price expects "
                     "little more growth than the business has shown (return on equity for banks and NBFCs). **Rising:** above its 50- and "
                     "200-day averages.\n- **Health:** 🟢 70+ · 🟡 40-69 · 🔴 under 40.")
-    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
+    st.caption(CLICK_HINT)
+    _clickable(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
                                 "3 months": _call_cell(r.get("short_call")), "6 months": _call_cell(r.get("short_call")),
                                 "Long run": _call_cell(r.get("long_call")), "Health": health_text(r["score"]),
                                 "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]} for r in rows]),
-                 hide_index=True, width="stretch", height=380,
+                 f"scan_table_{len(rows)}", lambda i: (rows[i]["symbol"], "share"), height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Worth": st.column_config.NumberColumn(format="₹%.0f"),
                                 "1 year": st.column_config.NumberColumn(format="percent"),
                                 "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40"),
@@ -238,15 +239,29 @@ def _scanner_dialog() -> None:
                                                                       "the 6 months how fast"),
                                 "3 months": st.column_config.TextColumn(help="Follows the 6-month ranking, held 3 months: a weaker "
                                                                         "edge (about 1% over 3 months, ahead 61% of the time)")})
-    if rows:
-        c = st.columns([2, 1], vertical_alignment="bottom")
-        pick = c[0].selectbox("Open one as a full card", [r["symbol"] for r in rows], key="scan_pick")
-        if c[1].button("Open", icon=":material/open_in_new:", type="primary", key="scan_open"):
-            st.session_state["pending_question"] = pick
-            st.rerun()
 
 
 COLOUR_DOT = {"green": "🟢", "orange": "🟠", "gray": "⚪", "red": "🔴"}
+CLICK_HINT = "Click a row to open its full analysis."
+
+
+def _open_full(query: str, kind: str, exact: tuple | None = None) -> None:
+    """Run the full analysis for one name, as if typed with that type picked, and close the window. `exact` (a match field and
+    its value, e.g. ('code', 150797)) opens that very fund or scheme instead of asking which one was meant."""
+    st.session_state["pending_question"] = query
+    st.session_state["type_override"] = kind
+    if exact:
+        st.session_state["open_exact"] = exact
+    st.session_state["pick_round"] = st.session_state.get("pick_round", 0) + 1    # fresh tables next time: no row left selected
+    st.rerun()
+
+
+def _clickable(df: pd.DataFrame, key: str, pick, **kw) -> None:
+    """A table where clicking a row opens that row's full analysis: pick(row_number) -> (query, type)."""
+    ev = st.dataframe(df, key=f"{key}_{st.session_state.get('pick_round', 0)}", on_select="rerun", selection_mode="single-row", hide_index=True, width="stretch", **kw)
+    rows = getattr(getattr(ev, "selection", None), "rows", None) or []
+    if rows:
+        _open_full(*pick(rows[0]))
 
 
 def _action_text(r: dict) -> str:
@@ -277,8 +292,13 @@ def _industry_view(scanner, rows: list[dict], key: str) -> None:
             st.markdown(f"#### {g['industry']}" + (" :gray[· rough guide]" if g["thin"] else ""))
             st.caption(f"{g['long_invest']:.0%} long-run Invest · {g['safe']} of {g['shares']} safe · health {health_text(g['health'])}"
                        + (f" · 1 year {g['return_1y']:+.0%}" if g["return_1y"] is not None else ""))
-            st.markdown(" · ".join(f"**{r['symbol']}** {r['return_1y']:+.0%} {_action_text(r).split(' ')[0]}" if r.get("return_1y") is not None
-                                   else f"**{r['symbol']}**" for r in g["top"]) or ":gray[no safe shares]")
+            if not g["top"]:
+                st.markdown(":gray[no safe shares]")
+            with st.container(horizontal=True):
+                for r in g["top"]:
+                    label = f"{_action_text(r).split(' ')[0]} {r['symbol']}" + (f" {r['return_1y']:+.0%}" if r.get("return_1y") is not None else "")
+                    if st.button(label, key=f"ind_{key}_{n}_{r['symbol']}", help=f"Open {r['name']} as a full analysis"):
+                        _open_full(r["symbol"], "share")
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -490,15 +510,15 @@ def _my_money() -> None:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _bond_list(slab: float, gsec: float | None) -> dict:
+def _bond_list(slab: float, gsec: float | None) -> tuple[dict, str]:
     from stock_research import discover
-    return discover.bonds(slab, gsec)
+    return discover.bonds(slab, gsec), datetime.now().strftime("%H:%M")
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _etf_list() -> dict:
+def _etf_list() -> tuple[dict, str]:
     from stock_research import discover
-    return discover.etfs()
+    return discover.etfs(), datetime.now().strftime("%H:%M")
 
 
 def _calls(df: pd.DataFrame, col: str = "Call") -> pd.DataFrame:
@@ -508,87 +528,119 @@ def _calls(df: pd.DataFrame, col: str = "Call") -> pd.DataFrame:
     return df
 
 
+def _scan_again(label: str, key: str) -> bool:
+    return st.button(label, icon=":material/refresh:", key=key)
+
+
 @st.dialog("Find investments", width="large")
 def _discover_dialog() -> None:
     """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
-    a single search would give. Every figure is worked out by Python from AMFI, NSE and Yahoo data (discover.py)."""
-    from stock_research import allocation, discover, fixed_income, fund_rank
+    a single search would give. Click a row for its full analysis; each tab can be scanned again for the latest data."""
+    from stock_research import allocation, discover, fixed_income, fund_rank, market_data
     slab = allocation.profile()["slab"]
     g = fixed_income.gsec_yield()
     gsec = g[0] if g else None
-    st.caption(f"Worked out from live data · your tax slab {slab:g}% · 10-year government bond {gsec:.2%}" if gsec else
-               f"Worked out from live data · your tax slab {slab:g}% · government bond yield not available")
+    st.caption((f"Worked out from live data · your tax slab {slab:g}% · 10-year government bond {gsec:.2%}" if gsec else
+                f"Worked out from live data · your tax slab {slab:g}% · government bond yield not available") + f" · {CLICK_HINT}")
     t_bonds, t_funds, t_etfs, t_reits, t_schemes = st.tabs(["Bonds", "Mutual funds", "ETFs", "REITs & InvITs", "Government schemes"])
     with t_bonds:
-        st.caption("Bonds traded on NSE today, A series and above. Yield if held to maturity, worked out from today's price, coupon and "
-                   "maturity; after your tax; one bond per borrower. Search a bond's name above for the full rating check before buying.")
+        c = st.columns([4, 1], vertical_alignment="center")
+        c[0].caption("Bonds traded on NSE today, A series and above. Yield if held to maturity, worked out from today's price, coupon and "
+                     "maturity; after your tax; one bond per borrower. The full analysis checks the rating with the agencies.")
+        with c[1]:
+            if _scan_again("Scan again", "disc_bonds_again"):
+                _bond_list.clear()
         try:
-            groups = _bond_list(slab, gsec)
+            groups, at = _bond_list(slab, gsec)
+            st.caption(f"Read at {at}")
         except Exception as exc:
             st.warning(f"NSE's bond list could not be read: {type(exc).__name__}. Try again in a few minutes.")
             groups = {}
         names = {"AAA": "AAA-rated series", "AA": "AA-rated series (AA+, AA, AA-)", "A": "A-rated series (A+, A, A-)"}
-        for s in discover.SERIES:
-            st.markdown(f"**{names[s]}**")
-            rows = groups.get(s) or []
+        for sr in discover.SERIES:
+            st.markdown(f"**{names[sr]}**")
+            rows = groups.get(sr) or []
             if not rows:
                 st.caption("None traded enough today.")
                 continue
-            st.table(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": f"{b['matures']:%b %Y}",
-                                           "Yield": f"{b['ytm']:.2%}", "After your tax": f"{b['after_tax']:.2f}%",
-                                           "Over govt bond": f"{b['spread'] * 100:+.2f} pts" if b["spread"] is not None else "—",
-                                           "Traded today": _amt(b["traded"]), "Call": b["call"]} for b in rows])),
-                     hide_index=True, border="horizontal")
+            _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": f"{b['matures']:%b %Y}",
+                                             "Yield": f"{b['ytm']:.2%}", "After your tax": f"{b['after_tax']:.2f}%",
+                                             "Over govt bond": f"{b['spread'] * 100:+.2f} pts" if b["spread"] is not None else "—",
+                                             "Traded today": _amt(b["traded"]), "Call": b["call"]} for b in rows])),
+                       f"disc_bond_{sr}", lambda i, rows=rows: (rows[i]["name"], "bond"))
     with t_funds:
-        cat = st.selectbox("Category", list(fund_rank.CATEGORIES), key="disc_cat")
+        c = st.columns([4, 1], vertical_alignment="bottom")
+        cat = c[0].selectbox("Category", list(fund_rank.CATEGORIES), key="disc_cat")
+        again = c[1].button("Scan again", icon=":material/refresh:", key="disc_funds_again", help="Download every fund's NAV again "
+                            "and re-rank the category: about a minute")
         st.caption("Ranked on the last 3 years of daily NAVs: SIP return, steadiness, worst fall. Only Direct-Growth plans.")
         try:
-            rows = discover.funds(cat)
-            st.table(_calls(pd.DataFrame([{"Fund": f["name"], "Rank": f"{f['rank']} of {f['of']}", "Score": f"{f['score']:.0f}/100",
-                                           "3-year return": f"{f['return_3y']:.1%} a year" if f["return_3y"] is not None else "—",
-                                           "Worst fall": f"{f['worst_fall']:.0%}" if f["worst_fall"] is not None else "—",
-                                           "Call": f["call"]} for f in rows])), hide_index=True, border="horizontal")
+            if again:
+                with st.spinner("Downloading every fund's NAV in this category…"):
+                    fund_rank.rank_category(cat, force=True)
+            r = fund_rank.rank_category(cat)
+            st.caption(f"Ranked {r['computed_at'][:16].replace('T', ' ')}")
+            rows = discover.funds(cat, rank_fn=lambda _c: r)
+            _clickable(_calls(pd.DataFrame([{"Fund": f["name"], "Rank": f"{f['rank']} of {f['of']}", "Score": f"{f['score']:.0f}/100",
+                                             "3-year return": f"{f['return_3y']:.1%} a year" if f["return_3y"] is not None else "—",
+                                             "Worst fall": f"{f['worst_fall']:.0%}" if f["worst_fall"] is not None else "—",
+                                             "Call": f["call"]} for f in rows])),
+                       f"disc_fund_{cat}", lambda i, rows=rows: (rows[i]["name"], "fund", ("code", rows[i]["code"])))
         except Exception as exc:
             st.warning(f"This category could not be ranked: {type(exc).__name__}.")
     with t_etfs:
-        st.caption("Every ETF on NSE trading ₹1 crore+ a day, grouped by what it holds, best 1-year return first. Price above its real "
-                   "value (NAV) by more than 3% is a Wait.")
+        c = st.columns([4, 1], vertical_alignment="center")
+        c[0].caption("Every ETF on NSE trading ₹1 crore+ a day, grouped by what it holds, best 1-year return first. Price above its real "
+                     "value (NAV) by more than 3% is a Wait.")
+        with c[1]:
+            if _scan_again("Scan again", "disc_etfs_again"):
+                _etf_list.clear()
+                market_data._etf_rows.clear()
         try:
-            groups = _etf_list()
+            groups, at = _etf_list()
+            st.caption(f"Read at {at}")
         except Exception as exc:
             st.warning(f"NSE's ETF list could not be read: {type(exc).__name__}.")
             groups = {}
         for t in ("broad", "sector", "international", "gold", "silver", "debt"):
             if rows := groups.get(t):
                 st.markdown(f"**{t.title() if t != 'debt' else 'Debt and liquid'}**")
-                st.table(_calls(pd.DataFrame([{"ETF": e["symbol"], "Tracks": e["tracks"], "Price": _money(e["price"]),
-                                               "vs real value": f"{e['premium']:+.1%}" if e["premium"] is not None else "—",
-                                               "1-year return": f"{e['return_1y']:+.1%}" if e["return_1y"] is not None else "—",
-                                               "Call": e["call"]} for e in rows])), hide_index=True, border="horizontal")
+                _clickable(_calls(pd.DataFrame([{"ETF": e["symbol"], "Tracks": e["tracks"], "Price": _money(e["price"]),
+                                                 "vs real value": f"{e['premium']:+.1%}" if e["premium"] is not None else "—",
+                                                 "1-year return": f"{e['return_1y']:+.1%}" if e["return_1y"] is not None else "—",
+                                                 "Call": e["call"]} for e in rows])),
+                           f"disc_etf_{t}", lambda i, rows=rows: (rows[i]["symbol"], "share"))
     with t_reits:
         st.caption("Every REIT and InvIT listed on NSE, judged on payout yield against the government bond, whether its cash covers the "
-                   "payout, and its debt. Reads each trust's statements, about a minute.")
+                   "payout, and its debt. Reads each trust's figures, about a minute.")
         done = st.session_state.get("disc_reits")
-        if st.button("Work it out" if not done else "Work it out again", key="disc_reits_go", icon=":material/calculate:"):
-            bar = st.progress(0.0)
-            done = {"day": date.today().isoformat(), "rows": discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))}
-            st.session_state["disc_reits"] = done
-            bar.empty()
         if done and done.get("day") != date.today().isoformat():
             done = None                                  # yesterday's list: work it out again
+        if st.button("Scan again" if done else "Work it out", key="disc_reits_go", icon=":material/refresh:" if done else ":material/calculate:"):
+            bar = st.progress(0.0)
+            done = {"day": date.today().isoformat(), "at": datetime.now().strftime("%H:%M"),
+                    "rows": discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))}
+            st.session_state["disc_reits"] = done
+            bar.empty()
         if done:
-            st.caption(f"Worked out {done['day']}")
-            st.table(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
-                                           "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
-                                           "Payout of its cash": f"{r['payout_of_cash']:.0%}" if r["payout_of_cash"] is not None else "—",
-                                           "Debt to assets": f"{r['debt_to_assets']:.0%}" if r["debt_to_assets"] is not None else "—",
-                                           "Traded today": _amt(r["traded"]) if r.get("traded") else "—",
-                                           "Call": r["call"]} for r in done["rows"]])), hide_index=True, border="horizontal")
-            st.caption("Payout yield is the last 12 months' payouts over today's price. A trust trading under ₹1 crore a day is a Wait: you may not get a fair price. Where Yahoo has no statements, the price and payouts "
-                       "come from NSE and cash cover and debt show —: those trusts cannot get more than Invest small.")
+            st.caption(f"Worked out at {done.get('at', done['day'])}")
+            rows = done["rows"]
+            _clickable(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
+                                             "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
+                                             "Payout of its cash": f"{r['payout_of_cash']:.0%}" if r["payout_of_cash"] is not None else "—",
+                                             "Debt to assets": f"{r['debt_to_assets']:.0%}" if r["debt_to_assets"] is not None else "—",
+                                             "Traded today": _amt(r["traded"]) if r.get("traded") else "—",
+                                             "Call": r["call"]} for r in rows])),
+                       "disc_reit", lambda i: (rows[i]["symbol"], "share"))
+            st.caption("Payout yield is the last 12 months' payouts over today's price. A trust trading under ₹1 crore a day is a Wait: you "
+                       "may not get a fair price. Where Yahoo has no statements, the price and payouts come from NSE and cash cover and debt "
+                       "show —: those trusts cannot get more than Invest small.")
     with t_schemes:
-        st.caption("Government savings schemes at this quarter's rates, by what they pay after your tax.")
-        st.table(_calls(pd.DataFrame([{"Scheme": s["name"], "Rate": f"{s['rate']:g}%",
-                                       "After your tax": f"{s['after_tax']:.2f}%" + (" (tax-free)" if s["tax_free"] else ""),
-                                       "Locked for": discover.years_text(s["years"]), "Who can open it": s["who"], "Call": s["call"]}
-                                      for s in discover.schemes(slab, gsec)])), hide_index=True, border="horizontal")
+        st.caption("Government savings schemes at this quarter's rates, by what they pay after your tax. The government sets these rates "
+                   "each quarter, so there is nothing to scan again.")
+        rows = discover.schemes(slab, gsec)
+        _clickable(_calls(pd.DataFrame([{"Scheme": x["name"], "Rate": f"{x['rate']:g}%",
+                                         "After your tax": f"{x['after_tax']:.2f}%" + (" (tax-free)" if x["tax_free"] else ""),
+                                         "Locked for": discover.years_text(x["years"]), "Who can open it": x["who"], "Call": x["call"]}
+                                        for x in rows])),
+                   "disc_scheme", lambda i: (rows[i]["name"], "scheme", ("key", rows[i]["key"])))

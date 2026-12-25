@@ -160,4 +160,17 @@ def test_the_by_industry_view_lists_industries_and_their_safe_shares(monkeypatch
     assert not at.exception
     text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
     assert text.index("#### IT") < text.index("#### Power") and "2 of 3 safe" in text and "1 of 1 safe" in text
-    assert "IT1" in text and "IT3" not in text and "rough guide" in text
+    buttons = " ".join(b.label for b in at.button)                    # each safe share is a button that opens its full analysis
+    assert "IT1" in buttons and "IT3" not in buttons and "rough guide" in text
+
+
+def test_clicking_a_row_opens_that_name_as_a_full_analysis(monkeypatch):
+    from stock_research import sidebar_tools
+    import streamlit as st
+    st.session_state.clear()
+    monkeypatch.setattr(sidebar_tools.st, "rerun", lambda: None)
+    sidebar_tools._open_full("Navi Finserv Limited", "bond")
+    assert st.session_state["pending_question"] == "Navi Finserv Limited" and st.session_state["type_override"] == "bond"
+    assert st.session_state["pick_round"] == 1                       # tables start fresh next time, with no row still selected
+    sidebar_tools._open_full("Some Fund", "fund", ("code", 150797))
+    assert st.session_state["open_exact"] == ("code", 150797)       # that very fund opens, with no 'pick the one you mean'

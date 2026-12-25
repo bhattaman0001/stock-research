@@ -156,7 +156,11 @@ def _lookup(text: str, found: dict | None = None, question: str = "", only: tupl
     online = [m for m in matches if m["category"] in ("scheme", "listed", "fund")]
     t["choices"] = matches
     _log("lookup", text, "\n".join(f"{m['label']} · {m['detail']}" for m in matches), notice=t["notice"], errors=t["errors"], matches=len(matches))
-    if online and online[0]["category"] == "listed" and online[0]["payload"]["symbol"].upper() == text.strip().upper():
+    exact = st.session_state.pop("open_exact", None)          # clicked in a list: that very fund or scheme, no question
+    hit = next((m for m in online if exact and m["payload"].get(exact[0]) == exact[1]), None)
+    if hit:
+        _choose(t["id"], hit)
+    elif online and online[0]["category"] == "listed" and online[0]["payload"]["symbol"].upper() == text.strip().upper():
         _choose(t["id"], online[0])                                         # an exact ticker needs no question
     elif online and question:
         _choose(t["id"], online[0])                                         # a question about a name: take the closest match and say so
