@@ -475,7 +475,8 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     if card.get("verdict"):                             # how much: a share of your investable money, capped by what you hold
         from stock_research import allocation
         try:
-            card["size"] = allocation.size_share(symbol, sector, (card.get("short") or {}).get("call"), card["verdict"]["call"],
+            raw_sector = fundamentals.load_info(symbol).get("sector") or ""   # the same sector My holdings is grouped by
+            card["size"] = allocation.size_share(symbol, raw_sector, (card.get("short") or {}).get("call"), card["verdict"]["call"],
                                                  allocation.profile())
         except Exception as exc:
             card["size"] = None

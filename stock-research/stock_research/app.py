@@ -1430,7 +1430,7 @@ def _track_record() -> None:
                    f"{card['open']} not due yet. A buy call is right if the price was higher by then, an avoid call if it was not; "
                    "'wait' is not scored.")
         if card["shares"]:
-            st.dataframe(pd.DataFrame([{"Time frame": portfolio.HORIZONS[h], "Calls checked": s["calls"], "Right": s["right_share"],
+            st.dataframe(pd.DataFrame([{"Time frame": horizon_label(h), "Calls checked": s["calls"], "Right": s["right_share"],
                                         "Average return after": s["avg_ret"]} for h, s in card["shares"].items()]),
                          hide_index=True, width="stretch",
                          column_config={"Right": st.column_config.NumberColumn(format="percent"),
@@ -1439,7 +1439,8 @@ def _track_record() -> None:
             st.caption("Latest checked: " + " · ".join(f"{r['subject']} {r['decision'].lower()} → {r['ret']:+.1%} ({r['verdict']})"
                                                         for r in card["recent"][:3]))
         elif not scored:
-            st.caption("Nothing has fallen due yet: the first 1-month calls are checked 30 days after they were made.")
+            st.caption("Nothing has fallen due yet: share calls are checked 6 months (and 3 years) after they were made; "
+                       "fund and trust calls after 1 month.")
 
 
 SLABS = [0, 5, 10, 15, 20, 25, 30]
@@ -1799,6 +1800,11 @@ def _scan_status(key: str, res: dict | None, fresh: bool, running: bool) -> None
             st.info(f"{scanner.INDEXES[key]} has not been scanned yet. The first scan downloads prices and statements for every member "
                     "(a few minutes for Nifty 100, longer for 500); it runs in the background.", icon=":material/info:")
     _line()
+
+
+def horizon_label(h: str) -> str:
+    """The track record's time frames: the share card's '6 months' and 'long run', and the funds' chart-engine time frames."""
+    return {"6 months": "6 months", "long run": "Long run"}.get(h) or portfolio.HORIZONS.get(h, h)
 
 
 def _my_money() -> None:

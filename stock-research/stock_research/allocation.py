@@ -58,7 +58,7 @@ def _result(pct: float, limit_money: float | None, investable: float | None, rea
         return {"pct": 0.0, "amount": 0 if investable else None, "reasons": reasons, "line": "Put in nothing for now"}
     if not investable:
         return {"pct": pct, "amount": None, "reasons": reasons,
-                "line": f"Put in up to {pct:.0%} of your investable money (set your investable money in the sidebar to see rupees)"}
+                "line": f"Put in up to {pct * 100:g}% of your investable money (set your investable money in the sidebar to see rupees)"}
     amount = max(0, round(limit_money))
     line = f"Put in up to {indian(amount)} ({pct * 100:g}% of your {indian(investable)})" if amount else \
         "Put in nothing more: you already hold your limit"
@@ -84,12 +84,13 @@ def size_share(symbol: str, sector: str, short_call: str | None, long_call: str 
         return _result(pct, None, None, reasons)
     owned = (holdings_fn or holdings_now)()
     in_it = sum(h["value"] for h in owned if h["symbol"] == symbol)
-    in_sector = sum(h["value"] for h in owned if sector and h["sector"] == sector)
+    known = bool(sector) and sector != "Unknown"                 # an unknown sector is not one shared industry
+    in_sector = sum(h["value"] for h in owned if known and h["sector"] == sector)
     room = pct * total - in_it
     if in_it:
         reasons.append(f"You already hold {indian(in_it)} of it.")
     sector_room = INDUSTRY_CAP * total - in_sector
-    if sector and sector_room < room:
+    if known and sector_room < room:
         reasons.append(f"You hold {indian(in_sector)} in {sector}; one industry is kept under 25% of your money.")
         room = sector_room
     return _result(pct, room, total, reasons)
@@ -111,9 +112,9 @@ def _band(rating: str | None) -> str | None:
 def size_bond(issuer: str, call: str, rating: str | None, prof: dict, holdings_fn=None) -> dict:
     """{'pct', 'amount', 'reasons', 'line'} for a bond, by its call and its rating band."""
     band = _band(rating)
-    if call not in ("Buy", "Buy a small part") or band is None:
+    if call not in ("Buy", "Buy a small part", "Only a small part, after checking the yield") or band is None:
         return _result(0.0, None, prof.get("investable"), ["No buy call, so nothing to put in."])
-    pct = BOND_PCT["A"] if call == "Buy a small part" else BOND_PCT[band]
+    pct = BOND_PCT["A"] if call != "Buy" else BOND_PCT[band]
     reasons = [f"{call} at {rating}: up to {pct * 100:g}% of your money with one borrower."]
     total = prof.get("investable")
     if not total:

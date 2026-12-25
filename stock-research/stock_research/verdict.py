@@ -28,6 +28,11 @@ def _rs(x: float) -> str:
     return f"₹{x:,.0f}"
 
 
+def _lender(card: dict) -> bool:
+    """A bank or NBFC: labelled so, or valued on book value and return on equity."""
+    return card.get("kind") == "bank" or (card.get("value") or {}).get("method") == "pb"
+
+
 def _price(v: dict | None) -> tuple[str | None, list[str]]:
     """('cheap' | 'fair' | 'expensive' | None, reasons). Banks and lenders are valued on book value and return on equity (method 'pb')."""
     if not v or not v.get("ok") or v.get("margin") is None or not v.get("price"):
@@ -96,7 +101,7 @@ def decide(card: dict) -> dict | None:
         call = "Invest small"
         reasons.append("A cyclical business (metals, oil, power, cement, chemicals): its profits peak and fall with prices, and it looks "
                        "cheapest at the top of the cycle, so at most a small part of your money.")
-    if call == "Invest" and card.get("kind") == "bank" and not {"gross_npa", "capital_adequacy"} <= set(m):
+    if call == "Invest" and _lender(card) and not {"gross_npa", "capital_adequacy"} <= set(m):
         call = "Invest small"
         reasons.append("A lender without its bad-loan (NPA) and capital figures entered: those are 25 of its 100 health points, "
                        "so at most a small part until they are added (data/manual csv).")
@@ -234,25 +239,28 @@ def scorecard(card: dict) -> list[dict]:
         add("Profit growth", f"{_pct(g)} a year", "✅" if g >= 0.12 else "⚠️" if g >= 0 else "❌", "12%+ a year is good")
     if (roe := m.get("roe")) is not None:
         add("Return on equity", _pct(roe), "✅" if roe >= 0.15 else "⚠️" if roe >= 0.10 else "❌", "15%+ is good")
-    if (de := m.get("debt_equity")) is not None and card.get("kind") != "bank":
+    if (de := m.get("debt_equity")) is not None and not _lender(card):
         add("Debt", f"{de:.1f}× its equity", "✅" if de < 0.5 else "⚠️" if de < 1 else "❌", "under 1× is safe")
     v = card.get("value") or {}
     if v.get("ok") and v.get("margin") is not None:
         price, base = v["price"], v["cases"]["base"]
-        mark = "✅" if v["margin"] >= CHEAP else "⚠️" if valuation.is_fair(v) else "❌"
+        price_call = _price(v)[0]                        # the same reading the decision uses
+        mark = {"cheap": "✅", "fair": "⚠️", "expensive": "❌"}.get(price_call, "⚠️")
         seen, implied = (v.get("inputs") or {}).get("growth_seen"), v.get("implied_growth")
-        note = (f"pays for {_pct(implied)} growth, has {_pct(seen)}" if implied is not None and seen is not None else "worth 20%+ above price is cheap")
+        note = ("too good to trust: left out of the decision" if price_call is None else
+                f"pays for {_pct(implied)} growth, has {_pct(seen)}" if implied is not None and seen is not None else "worth 20%+ above price is cheap")
         add("Price vs worth", f"{_rs(price)} vs {_rs(base)}", mark, note)
     if (r6 := card.get("return_6m")) is not None:
         rank = (card.get("short") or {}).get("rank")
-        add("Last 6 months", f"{'Up' if r6 >= 0 else 'Down'} {abs(r6):.0%}", "✅" if rank is not None and rank >= TOP else "⚠️",
+        add("Last 6 months", f"{'Up' if r6 >= 0 else 'Down'} {abs(r6):.0%}",
+            "✅" if rank is not None and rank >= TOP else "❌" if rank is not None and rank < 0.3 else "⚠️",
             f"better than {rank:.0%} of Nifty 200" if rank is not None else "not ranked")
     return rows
 
 
 def ruler(v: dict | None, width: int = 17) -> str:
     """One text line placing the price in the worth range: bad case · likely · good case."""
-    if not v or not v.get("ok"):
+    if not v or not v.get("ok") or v.get("price") is None:
         return ""
     lo, mid, hi, price = v["cases"]["bear"], v["cases"]["base"], v["cases"]["bull"], v["price"]
     bar = ["━"] * width

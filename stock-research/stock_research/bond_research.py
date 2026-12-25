@@ -255,15 +255,13 @@ def verdict(facts: dict, terms: dict | None, gsec: float | None) -> dict:
                    + (f", dated {w['date']}" if w.get("date") else "") + "."
                    + (f" Other agencies: {', '.join(others)}; the call uses the lowest current one, to be safe." if others else ""))
     serious = facts["warnings"]
+    if serious or w["outlook"] == "Negative":                   # a warning counts even when the rating is old
+        reasons.append("The documents mention " + (f"'{serious[0]['word']}'" if serious else "a negative outlook") + ": a warning sign.")
+        return {"call": "Do not buy", "colour": "red", "reasons": reasons}
     if w.get("date") and (date.today() - date.fromisoformat(w["date"])).days > 365:
         return {"call": "Not enough to judge", "colour": "gray",
                 "reasons": reasons + [f"That rating is from {w['date']}, over a year old: ratings of NBFCs can fall fast. Find the latest "
                                       "rating rationale before deciding."]}
-    if False:
-        reasons.append(f"That rating is from {w['date'][:4]}: look for a newer rating rationale before buying.")
-    if serious or w["outlook"] == "Negative":
-        reasons.append("The documents mention " + (f"'{serious[0]['word']}'" if serious else "a negative outlook") + ": a warning sign.")
-        return {"call": "Do not buy", "colour": "red", "reasons": reasons}
     weaker = bool(set(facts["secured"]) & {"unsecured", "subordinated"}) and "secured" not in facts["secured"]
     if weaker:
         step += 1
