@@ -27,7 +27,9 @@ class Decision(TypedDict, total=False):
     timing: str | None
     business: str | None
     price: str | None
-    type: str
+    type: str                         # ETFs: broad, gold, silver, debt, international, sector
+    exit: str                         # 6-month call: when to review it
+    rank: float | None                # 6-month call: share of Nifty 200 it beat
 
 
 from stock_research import valuation
@@ -80,7 +82,7 @@ def _price(v: dict | None) -> tuple[str | None, list[str]]:
     return "expensive", [gap + f": it becomes fair below {_rs(base)}."]
 
 
-def decide(card: dict) -> dict | None:
+def decide(card: dict) -> Decision | None:
     """{'call', 'colour', 'hold', 'timing', 'reasons', 'business', 'price'} for a company share, None for funds and trusts."""
     if card.get("kind") not in KINDS:
         return None
@@ -149,7 +151,7 @@ MIN_RANKED = 50
 SHORT_COLOUR = {"Invest": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
 
 
-def short_decide(card: dict, universe: list[float], asof: str | None = None, today=None) -> dict | None:
+def short_decide(card: dict, universe: list[float], asof: str | None = None, today=None) -> Decision | None:
     """{'call', 'colour', 'hold', 'exit', 'reasons', 'rank'} for holding at most 6 months, None for funds and trusts."""
     if card.get("kind") not in KINDS:
         return None
