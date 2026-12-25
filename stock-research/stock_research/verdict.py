@@ -44,8 +44,8 @@ def _price(v: dict | None) -> tuple[str | None, list[str]]:
     if valuation.is_fair(v):
         if m >= valuation.DEAR or not known:
             return "fair", [f"Price {_rs(price)} is close to its worth of about {_rs(base)} ({m:+.0%})."]
-        return "fair", [f"Price {_rs(price)} is above its {'book-based' if pb else 'cash-flow'} worth of about {_rs(base)}, but only assumes about "
-                        f"{implied:.0%} {what}, close to the {actual:.0%} it {'earns' if pb else 'has shown'}: a fair price for this business."]
+        return "fair", [f"Price {_rs(price)} is above its worth of about {_rs(base)}, but you pay for about {implied:.0%} {what}; "
+                        f"it {'earns' if pb else 'has grown'} {actual:.0%}: a fair price for this business."]
     gap = f"Price {_rs(price)} is {price / base - 1:.0%} above its worth of about {_rs(base)}"
     if known:
         gap += f" and assumes {implied:.0%} {what}; it {'earns' if pb else 'has shown'} {actual:.0%}"
@@ -102,7 +102,7 @@ MIN_RANKED = 50
 SHORT_COLOUR = {"Invest": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
 
 
-def short_decide(card: dict, universe: list[float], asof: str | None = None) -> dict | None:
+def short_decide(card: dict, universe: list[float], asof: str | None = None, today=None) -> dict | None:
     """{'call', 'colour', 'hold', 'exit', 'reasons', 'rank'} for holding at most 6 months, None for funds and trusts."""
     if card.get("kind") not in KINDS:
         return None
@@ -112,7 +112,7 @@ def short_decide(card: dict, universe: list[float], asof: str | None = None) -> 
         return {"call": "Not enough data", "colour": SHORT_COLOUR["Not enough data"], "hold": "", "exit": "", "reasons": [why], "rank": None}
     rank = sum(r < ret for r in universe) / len(universe)
     long_run = decide(card) or {}
-    reasons = [f"Up {ret:+.0%} in the last 6 months: better than {rank:.0%} of {len(universe)} Nifty 200 shares"
+    reasons = [f"{'Up' if ret >= 0 else 'Down'} {abs(ret):.0%} in the last 6 months: better than {rank:.0%} of {len(universe)} Nifty 200 shares"
                + (f" (prices to {asof})" if asof else "") + "."]
     hold = exit_ = ""
     if long_run.get("business") == "weak":
@@ -124,8 +124,9 @@ def short_decide(card: dict, universe: list[float], asof: str | None = None) -> 
                        "not proven for it.")
     elif rank >= TOP:
         call, hold = "Invest", "6 months"
-        exit_ = ("Hold the full 6 months, then check it again in 6 months. An early exit on a dip did not help: since 2017, top-fifth shares "
-                 "already below their 50-day average did +19% over 6 months, about the same as the rest (+17%).")
+        from datetime import date as _date, timedelta
+        exit_ = (f"Review on {(today or _date.today()) + timedelta(days=182):%d %b %Y}. Don't sell on dips before then: since 2017 that "
+                 "did not help (top-fifth shares already below their 50-day average did +19% over 6 months, the rest +17%).")
         reasons.append("Since 2017, shares in the top fifth like this did 4.3% better than the average share over the next 6 months, "
                        "in 8 of 9 years. They still rose only 64% of the time, so expect about 1 in 3 to fall.")
     elif rank >= NEAR:

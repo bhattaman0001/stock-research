@@ -1298,8 +1298,22 @@ def _when(ts: str) -> str:
 
 
 def _tone(decision: str) -> str:
+    low = decision.lower()
+    if low.startswith(("don't invest", "do not buy")):
+        return "red"
+    if low.startswith(("invest", "buy")):
+        return "green"
     return "red" if AVOID_WORDS.search(decision) or "not good" in decision.lower() or "poor" in decision.lower() else \
            "green" if BUY_WORDS.search(decision) or "good for" in decision.lower() or "strong buy" in decision.lower() else "gray"
+
+
+def health_text(score) -> str:
+    """A health score with a colour that reads as good or bad: green 70+, amber 40-69, red under 40."""
+    return "—" if score is None else f"{'🟢' if score >= 70 else '🟡' if score >= 40 else '🔴'} {score:.0f}"
+
+
+VERDICT_LINE = re.compile(r"^(6-month verdict|Verdict) \(Python rules\): ([^,;.]+)(?:, hold ([^;.]+))?")
+BOND_LINE = re.compile(r"The call, decided by fixed Python rules: ([^.]+)\.")
 
 
 def history_summary(r: dict, rows: list[dict]) -> tuple[str, str]:
@@ -1315,6 +1329,16 @@ def history_summary(r: dict, rows: list[dict]) -> tuple[str, str]:
     if after:
         a = min(after, key=lambda x: x["ts"])
         name = a["meta"].get("picked") or r["query"]
+        calls = {}
+        for line in a["response"].splitlines():
+            if m_ := VERDICT_LINE.match(line):
+                short = m_.group(1).startswith("6")              # a 6-month call always holds 6 months: no need to say it
+                calls["6 months" if short else "Long run"] = m_.group(2).strip() + (f" · {m_.group(3).strip()}" if m_.group(3) and not short else "")
+        if calls:
+            return (f":material/show_chart: {name}", " · ".join(f"{k}: :{_tone(v.split(' · ')[0])}[{v}]" for k, v in
+                                                               sorted(calls.items(), key=lambda kv: kv[0] != "6 months")))
+        if b := BOND_LINE.search(a["response"]):
+            return f":material/receipt_long: {name}", f":{_tone(b.group(1))}[{b.group(1)}]"
         found = []
         for line in a["response"].splitlines():
             hit = re.match(r"^(Intraday) \([^)]*\): ([^(;]+)|^(A few days to 1 month|About 3 months|1 year or more): ([^(;]+)", line)
@@ -1397,7 +1421,7 @@ def _track_record() -> None:
     with st.popover(label, icon=":material/fact_check:", width="stretch"):
         st.caption(f"Every decision is written down with its price and checked when its time is up: {card['total']} so far, "
                    f"{card['open']} not due yet. A buy call is right if the price was higher by then, an avoid call if it was not; "
-                   "'wait' is not scored. Plans are checked against their own range.")
+                   "'wait' is not scored.")
         if card["shares"]:
             st.dataframe(pd.DataFrame([{"Time frame": portfolio.HORIZONS[h], "Calls checked": s["calls"], "Right": s["right_share"],
                                         "Average return after": s["avg_ret"]} for h, s in card["shares"].items()]),
@@ -1541,7 +1565,7 @@ def _scanner_dialog() -> None:
     st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "6 months": r.get("short_call") or "—",
                                 "Long run": (f"{r['long_call']} · {r['long_hold']}" if r.get("long_hold") else r.get("long_call")) or "—",
                                 "Industry": r["industry"], "Passed": f"{r['passed']}/{r['out_of']}",
-                                "Strong": mark[r["strong"]], "Fair price": mark[r["fair"]], "Rising": mark[r["rising"]], "Health": r["score"],
+                                "Strong": mark[r["strong"]], "Fair price": mark[r["fair"]], "Rising": mark[r["rising"]], "Health": health_text(r["score"]),
                                 "Price": r["price"], "Fair value": r["fair_value"], "Valued on": r.get("method"),
                                 "Price assumes": r.get("implied"), "Business shows": r.get("actual"),
                                 "Of": {"roe": "return on equity", "growth": "growth a year"}.get(r.get("measure"), ""),
@@ -1549,7 +1573,7 @@ def _scanner_dialog() -> None:
                  hide_index=True, width="stretch", height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Fair value": st.column_config.NumberColumn(format="₹%.0f"),
                                 **{k: st.column_config.NumberColumn(format="percent") for k in ("Price assumes", "Business shows", "1 year")},
-                                "Health": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
+                                "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40")})
     if rows:
         c = st.columns([2, 1], vertical_alignment="bottom")
         pick = c[0].selectbox("Open one as a full card", [r["symbol"] for r in rows], key="scan_pick")
@@ -1567,12 +1591,12 @@ def _industry_view(scanner, rows: list[dict], key: str) -> None:
                + (" Some shares have no debt figure yet: scan again to include them." if any("debt_equity" not in r for r in rows) else ""))
     pct = lambda x: None if x is None else round(x * 100, 1)
     st.dataframe(pd.DataFrame([{"Industry": g["industry"], "Shares": g["shares"], "Long run: Invest": pct(g["long_invest"]),
-                                "Safe": f"{g['safe']} of {g['shares']}", "Typical health": g["health"], "Typical 1 year": pct(g["return_1y"]),
+                                "Safe": f"{g['safe']} of {g['shares']}", "Typical health": health_text(g["health"]), "Typical 1 year": pct(g["return_1y"]),
                                 "Guide": "rough guide" if g["thin"] else ""} for g in groups]),
                  hide_index=True, width="stretch", height=300,
                  column_config={"Long run: Invest": st.column_config.NumberColumn(format="%.0f%%"),
                                 "Typical 1 year": st.column_config.NumberColumn(format="%+.0f%%"),
-                                "Typical health": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
+                                })
     st.markdown("**Best safe shares in each industry** (by 1-year return)")
     for g in groups:
         if not g["top"]:
@@ -1935,7 +1959,7 @@ def page_home() -> None:
     head = st.columns([3, 3.2, 1.5], vertical_alignment="top")
     with head[0]:
         st.title("Stock helper", icon=":material/candlestick_chart:")
-        st.caption("Research for Indian investments · Python does the numbers, a local model writes them up")
+        st.caption("Type a share, fund, bond or scheme: invest or not, for how long, and how much")
     model = ""
     with head[1], st.container(key="hdr-time"):
         market_status()

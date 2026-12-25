@@ -75,7 +75,7 @@ def test_card_lines_start_with_the_verdict():
 
 def test_a_fair_price_by_growth_says_why_it_is_fair():
     v = verdict.decide(card(score=85, margin=-0.24, growth=0.05, implied=0.06))
-    assert v["call"] == "Invest" and any("only assumes about 6% growth a year, close to the 5% it has shown" in r for r in v["reasons"])
+    assert v["call"] == "Invest" and any("you pay for about 6% growth a year; it has grown 5%" in r for r in v["reasons"])
 
 
 def bank(margin, implied_roe, roe):
@@ -88,7 +88,7 @@ def bank(margin, implied_roe, roe):
 
 def test_a_bank_fair_on_return_on_equity_says_so_not_close_to_its_worth():
     r = " ".join(verdict.decide(bank(-0.25, 0.16, 0.15))["reasons"])
-    assert "close to its worth" not in r and "assumes about 16% return on equity, close to the 15% it earns" in r
+    assert "close to its worth" not in r and "you pay for about 16% return on equity; it earns 15%" in r
 
 
 def test_an_expensive_bank_states_the_gap_correctly():
@@ -119,7 +119,7 @@ def short_card(ret, score=80, kind="stock"):
 
 def test_the_top_fifth_by_6_month_return_is_an_invest_for_6_months():
     v = verdict.short_decide(short_card(0.45), UNIVERSE)
-    assert v["call"] == "Invest" and v["hold"] == "6 months" and "Sell sooner" not in v["exit"] and "check it again in 6 months" in v["exit"]
+    assert v["call"] == "Invest" and v["hold"] == "6 months" and "Sell sooner" not in v["exit"] and v["exit"].startswith("Review on ")
     assert v["rank"] >= 0.8 and any("64%" in r for r in v["reasons"])
 
 
