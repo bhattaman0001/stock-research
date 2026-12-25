@@ -463,10 +463,11 @@ def _verdict_box(card: dict) -> None:
                               if x) + " · long run is a rule of thumb, not tested on past data" + (f" · prices as of {asof}" if asof else ""))
     rows = verdict.scorecard(card)
     if rows:
-        st.dataframe(pd.DataFrame([{"": r["mark"], "Measure": r["label"], "Value": r["value"], "Good looks like": r["note"]} for r in rows]),
-                     hide_index=True, width="stretch", alt="Each measure behind the decision with its value, a mark and what good looks like")
+        st.table(pd.DataFrame([{"": r["mark"], "Measure": r["label"], "Value": r["value"], "Good looks like": r["note"]} for r in rows]),
+                 hide_index=True, width="stretch", border="horizontal",        # a static table: every word shown, long notes wrap
+                 alt="Each measure behind the decision with its value, a mark and what good looks like")
     if ruler := verdict.ruler(card.get("value")):
-        st.code(ruler, language=None)
+        st.code(ruler, language=None, wrap_lines=True)          # the whole line, wrapped on narrow screens
     st.caption(" · ".join([card.get("sector") or "sector not known", f"giving back: {_giving_back(card)}",
                            f"owners: founders {pct(m.get('promoter_holding'))}, institutions {pct(m.get('institutional_holding'))}"]))
     with st.expander("Why: the two calls in full", icon=":material/help:"):
