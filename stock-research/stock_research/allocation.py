@@ -188,3 +188,18 @@ def size_etf(symbol: str, v: dict, prof: dict, kind: str = "etf", holdings_fn=No
     if in_it:
         reasons.append(f"You already hold {indian(in_it)} of it.")
     return _result(pct, pct * total - in_it, total, reasons)
+
+
+def in_shares(size: dict | None, price: float | None) -> dict | None:
+    """A rupee limit turned into whole shares (or units) at today's price: you cannot buy part of one."""
+    if not size or not size.get("amount") or not price:
+        return size
+    n = int(size["amount"] // price)
+    limit = size["line"].removeprefix("Put in up to ")
+    if n == 0:
+        return {**size, "shares": 0, "amount": 0,
+                "line": f"Put in nothing: your limit of {limit} is less than one share at {indian(price)}",
+                "reasons": size["reasons"] + [f"One share costs {indian(price)}, more than your limit for it. Skip it, or raise your "
+                                              "investable money if you want this share."]}
+    return {**size, "shares": n, "amount": round(n * price),
+            "line": f"{size['line']}: {n} share{'s' if n > 1 else ''} at {indian(price)} = {indian(round(n * price))}"}

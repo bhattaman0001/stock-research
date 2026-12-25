@@ -494,7 +494,8 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
                 card["verdict"] = verdict.reit_decide(card, g[0] if g else None)
             else:
                 card["verdict"] = verdict.etf_decide(card, verdict.universe_returns())
-            card["size"] = allocation.size_etf(symbol, card["verdict"], allocation.profile(), kind=kind)
+            card["size"] = allocation.in_shares(allocation.size_etf(symbol, card["verdict"], allocation.profile(), kind=kind),
+                                                float(df["close"].iloc[-1]))
         except Exception as exc:
             card["verdict"] = card["size"] = None
             steps.append({"step": "verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
@@ -502,8 +503,9 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         from stock_research import allocation
         try:
             raw_sector = fundamentals.load_info(symbol).get("sector") or ""   # the same sector My holdings is grouped by
-            card["size"] = allocation.size_share(symbol, raw_sector, (card.get("short") or {}).get("call"), card["verdict"]["call"],
-                                                 allocation.profile())
+            card["size"] = allocation.in_shares(allocation.size_share(symbol, raw_sector, (card.get("short") or {}).get("call"),
+                                                                      card["verdict"]["call"], allocation.profile()),
+                                                float(df["close"].iloc[-1]))              # whole shares: you cannot buy part of one
         except Exception as exc:
             card["size"] = None
             steps.append({"step": "how much", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})

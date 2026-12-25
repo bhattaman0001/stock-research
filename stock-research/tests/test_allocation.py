@@ -51,3 +51,19 @@ def test_the_line_shown_says_the_amount_and_the_share():
     s = allocation.size_share("TCS", "Technology", "Wait", "Invest", PROFILE, holdings_fn=held())
     assert s["line"] == "Put in up to ₹40,000 (5% of your ₹8,00,000)"
     assert allocation.size_share("TCS", "Technology", "Wait", "Wait", PROFILE, holdings_fn=held())["line"] == "Put in nothing for now"
+
+
+def test_a_limit_smaller_than_one_share_says_you_cannot_buy_it():
+    size = {"pct": 0.025, "amount": 375, "reasons": ["Long run says Invest small: up to 2.5% of your money."],
+            "line": "Put in up to ₹375 (2.5% of your ₹15,000)"}
+    out = allocation.in_shares(size, 464.0)
+    assert out["shares"] == 0 and out["amount"] == 0
+    assert out["line"] == "Put in nothing: your limit of ₹375 (2.5% of your ₹15,000) is less than one share at ₹464"
+
+
+def test_a_limit_is_turned_into_whole_shares():
+    size = {"pct": 0.08, "amount": 1200, "reasons": [], "line": "Put in up to ₹1,200 (8% of your ₹15,000)"}
+    out = allocation.in_shares(size, 464.0)
+    assert out["shares"] == 2 and out["amount"] == 928
+    assert out["line"] == "Put in up to ₹1,200 (8% of your ₹15,000): 2 shares at ₹464 = ₹928"
+    assert allocation.in_shares({**size, "amount": None, "line": "x"}, 464.0)["line"] == "x"      # no money set: unchanged
