@@ -12,7 +12,7 @@ def card(score=80, flags=(), margin=0.30, growth=0.18, roe=0.20, trend="uptrend"
         v = {"ok": True, "margin": margin, "price": 100.0, "cases": {"bear": base * 0.7, "base": base, "bull": base * 1.4},
              "implied_growth": implied, "inputs": {"growth_seen": growth}}
     return {"symbol": "ABC", "kind": kind, "sector": "Industrials", "quality": {"score": score}, "flags": list(flags), "value": v,
-            "snap": {"trend": trend}, "metrics": {"profit_cagr_all": growth, "roe": roe}}
+            "snap": {"trend": trend}, "metrics": {"profit_cagr_all": growth, "roe": roe, "fcf_conversion": 0.9}}
 
 
 @pytest.mark.parametrize("kw, call, hold", [

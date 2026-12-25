@@ -435,7 +435,9 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     if kind in FUNDAMENTAL_KINDS:                       # fair value from cash flows (valuation.py), before the decision panel uses it
         from stock_research import valuation
         try:
-            card["value"] = valuation.fair_value(symbol, float(df["close"].iloc[-1]), kind)
+            from stock_research import verdict as _vd
+            cyc = bool(_vd.CYCLICAL.search(f"{sector} {valuation._nse_industry(symbol)}"))     # valued mid-cycle, not on its peak years
+            card["value"] = valuation.fair_value(symbol, float(df["close"].iloc[-1]), kind, cyclical=cyc)
         except Exception as exc:
             card["value"] = None
             steps.append({"step": "fair value", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})

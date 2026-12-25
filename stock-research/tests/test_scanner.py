@@ -27,12 +27,12 @@ def test_a_share_is_checked_on_three_tests(monkeypatch):
     monkeypatch.setattr(fundamentals, "load_info", lambda s: {"sector": "Industrials"})
     monkeypatch.setattr(fundamentals, "analyse_stock", lambda s, sec, man: {"quality": {"score": 72}, "red_flags": [],
                                                                              "metrics": [{"metric": "debt_equity", "value": 0.4}]})
-    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k: {"ok": True, "margin": -0.40, "cases": {"base": 80.0}, "implied_growth": 0.14,
+    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k, **kw: {"ok": True, "margin": -0.40, "cases": {"base": 80.0}, "implied_growth": 0.14,
                                                                   "inputs": {"growth_seen": 0.12}})
     r = scanner.check({"symbol": "ABC", "name": "Abc", "industry": "x"}, refresh=False)
     assert r["error"] is None and r["strong"] and r["fair"] and r["rising"] and (r["passed"], r["out_of"]) == (3, 3)
     assert r["debt_equity"] == 0.4 and r["lender"] is False
-    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k: {"ok": False, "why": "lender"})
+    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k, **kw: {"ok": False, "why": "lender"})
     r = scanner.check({"symbol": "ABC", "name": "Abc", "industry": "x"}, refresh=False)
     assert r["fair"] is None and (r["passed"], r["out_of"]) == (2, 2)
     monkeypatch.setattr(market_data, "load_prices", lambda s: rising_prices(50))
@@ -136,7 +136,7 @@ def share(sym, industry, score=80, flags=0, de=0.3, r1=0.10, long="Invest", lend
 
 def test_industries_are_ranked_for_the_long_run_with_their_best_safe_shares():
     rows = [share("IT1", "IT", r1=0.10), share("IT2", "IT", r1=0.30), share("IT3", "IT", r1=0.20), share("IT4", "IT", r1=0.50, de=1.5),
-            share("BK1", "Financial Services", lender=True, de=6.0, r1=0.25), share("BK2", "Financial Services", long="Wait", r1=0.05),
+            share("BK1", "Financial Services", lender=True, de=6.0, r1=0.25) | {"equity_to_assets": 0.12}, share("BK2", "Financial Services", long="Wait", r1=0.05),
             share("BK3", "Financial Services", long="Don't invest", score=50),
             share("PW1", "Power", long="Don't invest", score=40, r1=0.60), share("PW2", "Power", de=None),
             share("ERR", "Power", error="boom")]

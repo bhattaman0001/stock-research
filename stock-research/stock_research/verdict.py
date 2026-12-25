@@ -6,8 +6,8 @@ buy calls were followed by a rise 50% of the time against 69% on any day). Busin
   business : health score 65+ strong, 45-64 average, under 45 weak; 2+ warning signs count as weak
   price    : worth at least 20% above the price = cheap; valuation.is_fair = fair; else expensive. Worth over twice the price is
              treated as fair (usually a data effect). No worth worked out = judged on the business alone, said so.
-  verdict  : weak -> Don't invest | strong + cheap/fair -> Invest (5+ years if profit growth and return on equity are both 15%+,
-             else 3-5 years) | strong + expensive -> Wait | average + cheap -> Invest small, until it reaches its worth |
+  verdict  : weak -> Don't invest | strong + cheap/fair -> Invest (5+ years if return on equity is 15%+ and 80%+ of profit turns into
+             cash, else 3-5 years) | strong + expensive -> Wait | average + cheap -> Invest small, until it reaches its worth |
              average + fair -> Wait | average + expensive -> Don't invest
   timing   : for Invest calls only: in a downtrend, buy in 3 parts over 3 months; else buy now
 """
@@ -72,6 +72,10 @@ def decide(card: dict) -> dict | None:
     if score is None:
         return {"call": "Not enough data", "colour": COLOUR["Not enough data"], "hold": "", "timing": None, "business": None, "price": None,
                 "reasons": ["Its financial statements could not be read, so the business cannot be judged."]}
+    why_no_value = (card.get("value") or {}).get("why") or ""
+    if why_no_value.startswith("Insurers"):
+        return {"call": "Not enough data", "colour": COLOUR["Not enough data"], "hold": "", "timing": None, "business": None, "price": None,
+                "reasons": ["An insurer: its worth depends on embedded value (what its policies will earn), which free data does not publish."]}
     business = "weak" if score < AVERAGE or len(flags) >= 2 else "strong" if score >= STRONG else "average"
     reasons = [f"Business health {score:.0f}/100 ({business})" + (f", {len(flags)} warning sign{'s' if len(flags) > 1 else ''}: {'; '.join(flags[:2])}"
                                                                   if flags else "") + "."]
@@ -87,7 +91,8 @@ def decide(card: dict) -> dict | None:
         call = "Don't invest"
     elif business == "strong" and price in ("cheap", "fair", None):
         call = "Invest"
-        hold = "5+ years" if (growth or 0) >= LONG_GROWTH and (roe or 0) >= LONG_ROE else "3-5 years"
+        cash = m.get("fcf_conversion")                  # high returns that turn into cash (growth is already in the worth)
+        hold = "5+ years" if (roe or 0) >= LONG_ROE and (cash is None and _lender(card) or (cash or 0) >= 0.8) else "3-5 years"
     elif business == "strong":
         call = "Wait"
     elif price == "cheap":

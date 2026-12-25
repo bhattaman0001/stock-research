@@ -34,6 +34,7 @@ ASSET_LIGHT = re.compile(r"asset management|capital markets|exchange|financial d
 BANK_COST = 0.13                       # yearly return an investor should want from an Indian lender (a bit above 12% for operating firms)
 BANK_CASES = {"bear": (0.85, 0.14), "base": (1.0, BANK_COST), "bull": (1.10, 0.12)}       # ROE multiple, cost of equity
 MIN_PB = 0.3
+CYCLICAL_GROWTH = 0.08                 # a cyclical's past growth is mostly the cycle: at most this a year is carried forward
 CHEAP, DEAR = 0.20, -0.15          # base value this far above / below the price: a margin of safety / priced above value
 
 
@@ -76,7 +77,7 @@ def _last(s, n=1):
     return [float(x) for x in s.tail(n)] if len(s) else []
 
 
-def inputs(symbol: str) -> dict | None:
+def inputs(symbol: str, cyclical: bool = False) -> dict | None:
     """What the DCF starts from, read from the stored statements. None when the basics are missing."""
     cf, inc, bal = (fundamentals.load_statement(symbol, k) for k in ("cashflow", "income", "balance"))
     if cf.empty and inc.empty:
@@ -92,9 +93,11 @@ def inputs(symbol: str) -> dict | None:
     cash = (_last(fundamentals.series(bal, "Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments")) or [0.0])[0]
     if not shares:
         return None
-    avg_fcf = sum(_last(fcf, 3)) / len(_last(fcf, 3)) if len(fcf) else 0.0
-    avg_profit = sum(_last(profit, 3)) / len(_last(profit, 3)) if len(profit) else 0.0
-    basis, start = ("free cash flow", avg_fcf) if avg_fcf > 0 else ("80% of profit", 0.8 * avg_profit)
+    n = len(fcf) if cyclical else 3                     # a cyclical: every year it has (mid-cycle), so one peak year cannot set its worth
+    avg_fcf = sum(_last(fcf, n)) / len(_last(fcf, n)) if len(fcf) else 0.0
+    avg_profit = sum(_last(profit, max(n, 1))) / len(_last(profit, max(n, 1))) if len(profit) else 0.0
+    span = f" averaged over all {len(fcf)} years (a cyclical business: mid-cycle, not its peak)" if cyclical else ""
+    basis, start = (f"free cash flow{span}", avg_fcf) if avg_fcf > 0 else (f"80% of profit{span}", 0.8 * avg_profit)
     if start <= 0:
         return {"ok": False, "why": "Its cash flow and profit over the last 3 years are not positive, so a cash-flow value cannot be worked out."}
     hist = fundamentals.cagr(profit) if len(profit) >= 3 else None          # profit growth: steadier than a few years of free cash flow
@@ -102,6 +105,8 @@ def inputs(symbol: str) -> dict | None:
         hist = fundamentals.cagr(fcf)
     growth_seen = hist
     growth = min(MAX_GROWTH, max(MIN_GROWTH, hist if hist is not None else 0.08))
+    if cyclical:
+        growth = min(growth, CYCLICAL_GROWTH)
     return {"ok": True, "basis": basis, "start": start, "growth_seen": growth_seen, "growth": growth, "shares": float(shares),
             "debt": float(debt or 0), "cash": float(cash or 0), "years_of_data": int(max(len(fcf), len(profit)))}
 
@@ -152,7 +157,13 @@ def lender_value(symbol: str, price: float) -> dict:
     roes = [x for x in (m.get("roe"), info.get("returnOnEquity")) if x is not None]
     if not pb or not roes:
         return {"ok": False, "why": "Price to book or return on equity is missing, so a lender's fair value cannot be worked out."}
-    roe = sum(roes) / len(roes)
+    roe, roe_basis = sum(roes) / len(roes), "this year"
+    inc, bal = fundamentals.load_statement(symbol, "income"), fundamentals.load_statement(symbol, "balance")
+    profit, equity = fundamentals.series(inc, "Net Income Common Stockholders", "Net Income"), fundamentals.series(bal, "Stockholders Equity", "Common Stock Equity")
+    if len(profit) and len(equity):
+        yearly = [p / e for p, e in zip(profit.tail(5), equity.tail(5)) if e and e > 0]
+        if len(yearly) >= 3:                            # a lender's average return over up to 5 years: one good year cannot set its worth
+            roe, roe_basis = sum(yearly) / len(yearly), f"average of the last {len(yearly)} years"
     seen = m.get("profit_cagr_all")
     g = min(max(seen if seen is not None else 0.08, 0.04), 0.10, 0.6 * roe)
     book = price / pb
@@ -162,7 +173,7 @@ def lender_value(symbol: str, price: float) -> dict:
     verdict = ("below its fair value: a margin of safety" if margin >= CHEAP else
                "above its fair value: the price asks for a higher return on equity than it earns" if margin <= DEAR else "around its fair value")
     return {"ok": True, "method": "pb", "cases": cases, "price": price, "margin": margin, "verdict": verdict, "implied_growth": None,
-            "implied_roe": implied_roe, "inputs": {"roe": roe, "growth": g, "growth_seen": seen, "pb": pb, "book": book,
+            "implied_roe": implied_roe, "inputs": {"roe": roe, "roe_basis": roe_basis, "growth": g, "growth_seen": seen, "pb": pb, "book": book,
                                                    "years_of_data": int(m.get("history_years") or 0) + 1}}
 
 
@@ -194,7 +205,7 @@ def is_stretched(v: dict | None) -> bool:
     return st_ is not None and st_[0] > STRETCHED_GAP[st_[1]]
 
 
-def fair_value(symbol: str, price: float, kind: str = "operating") -> dict | None:
+def fair_value(symbol: str, price: float, kind: str = "operating", cyclical: bool = False) -> dict | None:
     """{'cases': {bear, base, bull per share}, 'price', 'margin', 'verdict', 'implied_growth', 'inputs', 'notes'}, or None/'ok': False."""
     fin = financial_kind(symbol) if kind in ("stock", "bank", "operating") else None
     info = fundamentals.load_info(symbol)
@@ -205,7 +216,7 @@ def fair_value(symbol: str, price: float, kind: str = "operating") -> dict | Non
         return lender_value(symbol, price)
     if kind in ("reit", "etf", "bond_fund", "index"):
         return {"ok": False, "why": {"reit": "REITs and InvITs are valued on what they pay out: see the yield in the card."}.get(kind, "Not a company: no cash-flow value.")}
-    x = inputs(symbol)
+    x = inputs(symbol, cyclical)
     if not x or not x.get("ok"):
         return x
     cases = {}

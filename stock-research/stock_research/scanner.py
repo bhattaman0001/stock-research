@@ -85,7 +85,7 @@ def check(m: dict, refresh: bool = True) -> dict:
         sector = fundamentals.load_info(sym).get("sector") or ""
         res = fundamentals.analyse_stock(sym, sector, fundamentals.load_manual(fundamentals.MANUAL_CSV))   # same figures as the card
         score, flags = res["quality"].get("score"), res["red_flags"]
-        val = valuation.fair_value(sym, price, "stock")
+        val = valuation.fair_value(sym, price, "stock", cyclical=bool(verdict.CYCLICAL.search(f"{sector} {m.get('industry', '')}")))
         strong = score is not None and score >= STRONG_SCORE and len(flags) <= MAX_FLAGS
         fair = valuation.is_fair(val, FAIR_MARGIN)                   # None when no fair value could be worked out: test skipped
         gap = valuation.stretch(val)
@@ -105,7 +105,7 @@ def check(m: dict, refresh: bool = True) -> dict:
         long_run = verdict.decide({"kind": "bank" if pb else "stock", "quality": {"score": score}, "flags": flags, "value": val, "snap": snap,
                                    "metrics": metrics, "sector": sector, "industry": m.get("industry", "")})
         row.update(long_call=long_run["call"] if long_run else None, long_hold=long_run["hold"] if long_run else "",
-                   debt_equity=metrics.get("debt_equity"), lender=pb)
+                   debt_equity=metrics.get("debt_equity"), lender=pb, equity_to_assets=metrics.get("equity_to_assets"))
     except Exception as exc:
         row["error"] = f"{type(exc).__name__}: {str(exc)[:80]}"
     return row
@@ -233,10 +233,12 @@ if __name__ == "__main__":
 # then by their median 1-year return; an industry with fewer than THIN shares is only a rough guide and comes after the rest.
 
 SAFE_SCORE, SAFE_DEBT, THIN, TOP_SAFE = 65, 1.0, 3, 3
+LENDER_EQUITY = 0.08                   # a bank or NBFC's equity as a share of its assets: under 8% is thin
 
 
 def is_safe(r: dict) -> bool:
-    debt_ok = r.get("lender") or (r.get("debt_equity") is not None and r["debt_equity"] < SAFE_DEBT)
+    debt_ok = ((r.get("equity_to_assets") or 0) >= LENDER_EQUITY if r.get("lender") else       # a lender: enough of its own money
+               r.get("debt_equity") is not None and r["debt_equity"] < SAFE_DEBT)
     return (r.get("score") or 0) >= SAFE_SCORE and (r.get("flags") or 0) <= 1 and bool(debt_ok)
 
 

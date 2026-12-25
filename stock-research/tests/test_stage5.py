@@ -17,7 +17,7 @@ def test_find_shares_uses_the_same_manual_figures_as_the_share_card(monkeypatch)
     monkeypatch.setattr(fundamentals, "load_info", lambda s: {"sector": "Financial Services"})
     monkeypatch.setattr(fundamentals, "load_manual", lambda path: {"ABC": {"gross_npa": 0.02}})
     monkeypatch.setattr(fundamentals, "analyse_stock", lambda s, sec, man: seen.update(manual=man) or {"quality": {"score": 70}, "red_flags": [], "metrics": []})
-    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k: {"ok": False})
+    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k, **kw: {"ok": False})
     scanner.check({"symbol": "ABC", "name": "Abc", "industry": "Financial Services"}, refresh=False)
     assert seen["manual"] == {"ABC": {"gross_npa": 0.02}}
 
