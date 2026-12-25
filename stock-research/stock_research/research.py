@@ -417,7 +417,10 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     if kind in FUNDAMENTAL_KINDS:
         sector = {"reit": "REIT", "bank": "Banking"}.get(kind) or fundamentals.load_info(symbol).get("sector") or "Unknown"
         try:
-            res = fundamentals.analyse_stock(symbol, sector, fundamentals.load_manual(fundamentals.MANUAL_CSV))
+            manual = fundamentals.load_manual(fundamentals.MANUAL_CSV)
+            if kind == "bank" and not {"gross_npa", "capital_adequacy"} <= set(manual.get(symbol, {})):
+                manual.setdefault(symbol, {}).update(fundamentals.bank_quality(symbol))   # recent NSE figures; typed-in ones win
+            res = fundamentals.analyse_stock(symbol, sector, manual)
             rows, quality, flags = res["metrics"], res["quality"], res["red_flags"]
         except Exception as exc:
             steps.append({"step": "scores", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})

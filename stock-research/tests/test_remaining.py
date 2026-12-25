@@ -114,3 +114,13 @@ def test_an_etf_trading_well_above_its_real_value_waits():
     nifty = market_data.etf_nav("NIFTYBEES", rows_fn=lambda: rows)
     v2 = verdict.etf_decide({"name": "NIFTYBEES", "kind": "etf", "turnover": 2e9, "etf": nifty}, [])
     assert v2["call"] == "Invest" and v2["type"] == "broad"          # typed from the index it tracks even with a bare symbol
+
+
+def test_bank_bad_loan_figures_are_read_from_nse_and_used_only_when_recent():
+    feed = {"resCmpData": [{"re_to_dt": "30-SEP-2026", "re_per_grs_npa": "1.42", "re_grs_npa_per": "0.46", "re_cet_1_ret": "16.5"}]}
+    q = fundamentals.bank_quality("HDFCBANK", get=lambda path: feed, today=date(2026, 12, 25))
+    assert q == {"gross_npa": (0.0142, "2026-09-30", "NSE results"), "net_npa": (0.0046, "2026-09-30", "NSE results"),
+                 "capital_adequacy": (0.165, "2026-09-30", "NSE results (core capital, CET1)")}
+    old = {"resCmpData": [dict(feed["resCmpData"][0], re_to_dt="31-DEC-2024")]}
+    assert fundamentals.bank_quality("HDFCBANK", get=lambda path: old, today=date(2026, 12, 25)) == {}       # two years old: not used
+    assert fundamentals.bank_quality("BAJFINANCE", get=lambda path: {"resCmpData": [{"re_to_dt": "30-SEP-2026"}]}, today=date(2026, 12, 25)) == {}

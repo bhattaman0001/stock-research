@@ -523,3 +523,39 @@ def analyse_stock(symbol: str, sector: str, manual: dict) -> dict:
     kind = kind_of(sector)
     return {"symbol": symbol, "sector": sector, "kind": kind, "metrics": rows,
             "quality": quality_score(m, kind), "red_flags": red_flags(m, kind)}
+
+
+# ---------------------------------------------------------------- bank asset quality (NSE)
+# A bank's bad loans and capital are in its quarterly results; NSE's results-comparison feed carries them for banks (not NBFCs).
+# Field names are misleading: re_per_grs_npa is GROSS bad loans %, re_grs_npa_per is NET; re_cet_1_ret is core capital (CET1), used as
+# the capital figure (lower than total capital adequacy, so the reading is cautious). Figures older than BANK_QUALITY_DAYS are not used.
+
+BANK_QUALITY_DAYS = 270
+
+
+def bank_quality(symbol: str, get=None, today=None) -> dict:
+    """{'gross_npa', 'net_npa', 'capital_adequacy'} as (value, as_of, source), from NSE's latest quarter, or {} if missing or stale."""
+    from datetime import date as _date, datetime as _dt
+    today = today or _date.today()
+    try:
+        if get is None:
+            from stock_research import ipo
+            rows = ipo._get(f"/api/results-comparision?symbol={symbol}")["resCmpData"]
+        else:
+            rows = get(f"/api/results-comparision?symbol={symbol}")["resCmpData"]
+        r = max(rows, key=lambda x: _dt.strptime(x["re_to_dt"], "%d-%b-%Y"))
+        as_of = _dt.strptime(r["re_to_dt"], "%d-%b-%Y").date()
+    except Exception:
+        return {}
+    if (today - as_of).days > BANK_QUALITY_DAYS:
+        return {}
+    out, day = {}, as_of.isoformat()
+    for key, field, src in (("gross_npa", "re_per_grs_npa", "NSE results"), ("net_npa", "re_grs_npa_per", "NSE results"),
+                            ("capital_adequacy", "re_cet_1_ret", "NSE results (core capital, CET1)")):
+        try:
+            v = float(r.get(field))
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            out[key] = (round(v / 100, 6), day, src)
+    return out
