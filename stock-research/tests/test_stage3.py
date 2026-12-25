@@ -45,3 +45,16 @@ def test_the_track_record_grades_the_calls_shown(tmp_path, monkeypatch):
 def test_the_worth_line_names_the_likely_worth():
     line = verdict.ruler({"ok": True, "price": 465.0, "cases": {"bear": 88, "base": 120, "bull": 153}})
     assert line.endswith("(bad case · likely ● ₹120 · good case)") and line.startswith("worth ₹88 ")
+
+
+def _price_note(seen, implied, margin=-0.1):
+    c = {"metrics": {}, "value": {"ok": True, "margin": margin, "price": 100.0, "implied_growth": implied,
+                                  "cases": {"bear": 60, "base": 90, "bull": 120}, "inputs": {"growth_seen": seen}}}
+    return next(r["note"] for r in verdict.scorecard(c) if r["label"] == "Price vs worth")
+
+
+def test_the_price_note_says_what_the_price_needs_and_what_was_counted():
+    assert _price_note(0.37, 0.23) == ("the price needs 23% growth a year for 10 years; it grew 37% a year, "
+                                       "but the worth counts at most 20% because growth that fast rarely lasts")
+    assert _price_note(0.15, 0.10) == "the price needs 10% growth a year for 10 years; it grew 15% a year"
+    assert _price_note(0.08, 0.25) == "the price needs 25% growth a year for 10 years; it grew only 8% a year"

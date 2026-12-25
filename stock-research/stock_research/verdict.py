@@ -256,6 +256,15 @@ def _pct(x):
     return f"{x:.0%}"
 
 
+def _growth_note(implied: float, seen: float) -> str:
+    """What the price needs against how fast the company grew, and when the worth counts less than that."""
+    from stock_research.valuation import MAX_GROWTH
+    note = f"the price needs {_pct(implied)} growth a year for 10 years; it grew {'only ' if seen < implied else ''}{_pct(seen)} a year"
+    if seen > MAX_GROWTH:
+        note += f", but the worth counts at most {_pct(MAX_GROWTH)} because growth that fast rarely lasts"
+    return note
+
+
 def scorecard(card: dict) -> list[dict]:
     """The reasons as rows: what was measured, its value, a mark (✅ good · ⚠️ watch · ❌ bad) and what good looks like."""
     m, rows = card.get("metrics") or {}, []
@@ -276,7 +285,7 @@ def scorecard(card: dict) -> list[dict]:
         mark = {"cheap": "✅", "fair": "⚠️", "expensive": "❌"}.get(price_call, "⚠️")
         seen, implied = (v.get("inputs") or {}).get("growth_seen"), v.get("implied_growth")
         note = ("too good to trust: left out of the decision" if price_call is None else
-                f"pays for {_pct(implied)} growth, has {_pct(seen)}" if implied is not None and seen is not None else "worth 20%+ above price is cheap")
+                _growth_note(implied, seen) if implied is not None and seen is not None else "worth 20%+ above price is cheap")
         add("Price vs worth", f"{_rs(price)} vs {_rs(base)}", mark, note)
     if (r6 := card.get("return_6m")) is not None:
         rank = (card.get("short") or {}).get("rank")
