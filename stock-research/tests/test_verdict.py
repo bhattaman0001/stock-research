@@ -120,7 +120,7 @@ def short_card(ret, score=80, kind="stock"):
 def test_the_top_fifth_by_6_month_return_is_an_invest_for_6_months():
     v = verdict.short_decide(short_card(0.45), UNIVERSE)
     assert v["call"] == "Invest" and v["hold"] == "6 months" and "Sell sooner" not in v["exit"] and v["exit"].startswith("Review on ")
-    assert v["rank"] >= 0.8 and any("64%" in r for r in v["reasons"])
+    assert v["rank"] >= 0.8 and any("13 of 20 half-years" in r for r in v["reasons"])
 
 
 @pytest.mark.parametrize("ret, call", [(0.20, "Wait"), (-0.20, "Don't invest")])

@@ -95,7 +95,9 @@ Share cards say Invest with no amount; bonds say "a small part" with no number; 
 - **Funds (#6):** the app's own ranking replayed at each year end 2019-2025 (74 category-years). Top quarter vs bottom half the
   next year: +0.08% on average, ahead 55% of the time. Debt categories held up (6 of 7 years); equity did not. Fund calls now
   follow this: index fund Invest, active equity/hybrid Invest small whatever the rank, debt funds by rank.
-- **6-month rule on point-in-time index members (#2):** not possible with free data: NSE publishes only today's Nifty 200 list,
-  not past ones, so the survivorship gap stays and is stated on the card.
+- **6-month rule on point-in-time index members (#2):** done with marketcalls/india-index-pit-universe (Nifty 100 + Midcap 150 as
+  they stood on each date; Nifty 200 itself is not in the repo). 20 half-years 2016-2025: top fifth +2.2% vs the average member
+  (+1.8% after 0.5% costs and 20% tax), ahead 13 of 20, worst -8.2%. About half the earlier +4.3% was survivorship. The edge is
+  real but small; the card now says so.
 - **Long-run rule (#1):** not testable: free sources give only the last 4-5 years of statements, never what was known on a past
   date. It stays labelled a rule of thumb.

@@ -135,8 +135,10 @@ def decide(card: dict) -> dict | None:
 
 
 # ---------------------------------------------------------------- up to 6 months
-# Tested on Nifty 200 members every month since 2017 (next 126 trading days): the top fifth by their last 6 months' return did 4.3%
-# better than the average share over the next 6 months, ahead in 8 of 9 years, and rose 64% of the time against 62% for any share.
+# Re-tested 25 Dec 2026 on the index members as they really were on each date (Nifty 100 + Midcap 150 from the
+# marketcalls/india-index-pit-universe repo, MIT), every half-year 2016-2025, next 126 trading days: the top fifth beat the average
+# member by 2.2% (1.8% after 0.5% costs and 20% short-term tax), ahead in 13 of 20 half-years; worst -8.2%, best +12.4%.
+# The earlier test on today's members (+4.3%, 8 of 9 years) was flattered by leaving out shares that dropped out of the index.
 # So it adds return, not safety. The chart rules, closeness to the 52-week high, bounces and calm shares did not hold up.
 
 DAYS_6M = 126
@@ -170,9 +172,9 @@ def short_decide(card: dict, universe: list[float], asof: str | None = None, tod
         from datetime import date as _date, timedelta
         exit_ = (f"Review on {(today or _date.today()) + timedelta(days=182):%d %b %Y}. Don't sell on dips before then: since 2017 that "
                  "did not help (top-fifth shares already below their 50-day average did +19% over 6 months, the rest +17%).")
-        reasons.append("Since 2017, shares in the top fifth like this did 4.3% better than the average share over the next 6 months "
-                       "(about 3% after costs and 20% short-term tax), in 8 of 9 years. A small, noisy edge: they still rose only 64% of the "
-                       "time, so expect about 1 in 3 to fall.")
+        reasons.append("From 2016 to 2025, shares in the top fifth like this did about 2% better than the average large or mid-sized share "
+                       "over the next 6 months (under 2% after costs and tax), ahead in 13 of 20 half-years. A small, noisy edge: in a bad "
+                       "half-year they trailed by up to 8%.")
     elif rank >= NEAR:
         call = "Wait"
         reasons.append(f"Strong, but not in the top fifth (needs to beat {TOP:.0%} of them): no proven edge for 6 months yet.")

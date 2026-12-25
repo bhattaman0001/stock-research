@@ -40,7 +40,7 @@ def test_a_bank_without_its_bad_loan_figures_is_capped_at_invest_small():
 def test_the_6_month_reason_states_the_edge_after_costs_and_tax():
     u = [i / 100 for i in range(-50, 50)]
     c = card() | {"return_6m": 0.45, "in_universe": True}
-    assert any("about 3% after costs and 20% short-term tax" in r for r in verdict.short_decide(c, u)["reasons"])
+    assert any("under 2% after costs and tax" in r for r in verdict.short_decide(c, u)["reasons"])
 
 
 def facts(rating, days_old=30):
