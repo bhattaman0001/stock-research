@@ -182,6 +182,11 @@ def _download(symbol: str, start: date) -> pd.DataFrame:
     return df.dropna(subset=["close"])
 
 
+def refresh_prices(symbol: str) -> int:
+    """Download the full price history again and overwrite the saved days (Yahoo revises old prices for splits and dividends)."""
+    return upsert_prices(symbol, _download(symbol, date.today() - timedelta(days=365 * config.YEARS_OF_HISTORY)))
+
+
 def update_prices(symbol: str) -> int:
     """Fetch only candles after what we already hold."""
     last = last_date(symbol)

@@ -117,10 +117,9 @@ def test_fetch_runs_the_sources_at_the_same_time(monkeypatch):
     def source(*a):
         barrier.wait()
         return 1
-    monkeypatch.setattr(research.market_data, "update_prices", source)
+    monkeypatch.setattr(research.market_data, "refresh_prices", source)
     monkeypatch.setattr(research.news, "google_news", source)
     monkeypatch.setattr(research.fundamentals, "fetch_fundamentals", source)
-    monkeypatch.setattr(research, "_fundamentals_fresh", lambda s: False)
     seen_threads = []
     out = research.fetch("ABC", "Abc", "stock", progress=lambda r: seen_threads.append(threading.current_thread()))
     assert sorted(r["step"] for r in out) == ["fundamentals", "news", "prices"] and all(r["ok"] for r in out)
@@ -128,7 +127,7 @@ def test_fetch_runs_the_sources_at_the_same_time(monkeypatch):
 
 
 def test_one_failing_source_is_reported_and_the_others_still_finish(monkeypatch):
-    monkeypatch.setattr(research.market_data, "update_prices", lambda s: 3)
+    monkeypatch.setattr(research.market_data, "refresh_prices", lambda s: 3)
     monkeypatch.setattr(research.news, "google_news", lambda s, n: 1 / 0)
     monkeypatch.setattr(research, "RETRY_WAIT_S", 0)
     out = {r["step"]: r for r in research.fetch("ABC", "Abc", "etf")}
@@ -136,13 +135,15 @@ def test_one_failing_source_is_reported_and_the_others_still_finish(monkeypatch)
     assert "fundamentals" not in out                                    # an ETF has no company statements
 
 
-def test_fresh_fundamentals_are_not_fetched_again(monkeypatch):
-    monkeypatch.setattr(research.fundamentals, "load_metrics", lambda s: [{"computed_at": time.strftime("%Y-%m-%d")}])
-    assert research._fundamentals_fresh("ABC")
-    monkeypatch.setattr(research.fundamentals, "load_metrics", lambda s: [{"computed_at": "2020-01-01"}])
-    assert not research._fundamentals_fresh("ABC")
-    monkeypatch.setattr(research.fundamentals, "load_metrics", lambda s: [])
-    assert not research._fundamentals_fresh("ABC")
+def test_fundamentals_are_downloaded_on_every_search_and_say_so_when_they_fail(monkeypatch):
+    import pytest
+    calls = []
+    monkeypatch.setattr(research.fundamentals, "fetch_fundamentals", lambda s: calls.append(s))
+    monkeypatch.setattr(research.fundamentals, "load_metrics", lambda s: [{"computed_at": "2026-12-20"}])
+    assert research._fundamentals_step("ABC") == "downloaded fresh: statements and profile" and calls == ["ABC"]
+    monkeypatch.setattr(research.fundamentals, "fetch_fundamentals", lambda s: 1 / 0)
+    with pytest.raises(RuntimeError, match=r"download failed \(ZeroDivisionError.*\); using the copy saved on 2026-12-20"):
+        research._fundamentals_step("ABC")
 
 
 def test_analyse_builds_the_whole_card_for_an_etf(monkeypatch):

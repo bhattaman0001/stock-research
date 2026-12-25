@@ -57,16 +57,18 @@ def _offline(monkeypatch, context):
 
 
 
-def test_a_share_seen_before_is_worded_differently_from_a_new_one(monkeypatch):
+def test_prices_are_downloaded_fresh_on_every_search(monkeypatch):
     import pandas as pd
+    import pytest
     from stock_research import research
-    monkeypatch.setattr(market_data, "update_prices", lambda s: 0)
+    monkeypatch.setattr(market_data, "refresh_prices", lambda s: 2470)
     monkeypatch.setattr(market_data, "last_date", lambda s: None)
-    assert research._prices_step("X").startswith("first look")
-    monkeypatch.setattr(market_data, "last_date", lambda s: pd.Timestamp("2026-12-21"))
-    assert research._prices_step("X") == "saved before and already up to date (to 21 Dec)"
-    monkeypatch.setattr(market_data, "update_prices", lambda s: 1)
-    assert research._prices_step("X") == "saved before (to 21 Dec); added 1 newer day"
+    assert research._prices_step("X") == "first look: downloaded 2,470 days of prices"
+    monkeypatch.setattr(market_data, "last_date", lambda s: pd.Timestamp("2026-12-24"))
+    assert research._prices_step("X") == "downloaded fresh: 2,470 days, replacing the saved copy (now to 24 Dec)"
+    monkeypatch.setattr(market_data, "refresh_prices", lambda s: 1 / 0)
+    with pytest.raises(RuntimeError, match=r"download failed \(ZeroDivisionError.*\); using the copy saved to 24 Dec"):
+        research._prices_step("X")
 
 
 def test_clear_history_empties_the_database_and_the_log_file():

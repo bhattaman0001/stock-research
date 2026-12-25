@@ -70,7 +70,6 @@ def news_view(symbol: str, limit: int = 20) -> pd.DataFrame:
 # ====================================================================================================
 
 FUNDAMENTAL_KINDS = ("stock", "bank", "reit")            # etfs, bond funds and indices have no company statements
-FUNDAMENTALS_MAX_AGE_DAYS = 7                            # statements change quarterly: do not refetch them on every lookup
 NEWS_ONE_LINERS = 5
 HORIZONS = {"1 month": 21, "3 months": 63, "6 months": 126, "1 year": 252, "3 years": 756}      # trading days
 
@@ -96,23 +95,29 @@ def _attempt(fn, *args):
         return fn(*args)
 
 
-def _fundamentals_fresh(symbol: str) -> bool:
-    rows = fundamentals.load_metrics(symbol)
-    if not rows:
-        return False
-    newest = max(r["computed_at"] for r in rows)
-    return (date.today() - date.fromisoformat(newest)).days <= FUNDAMENTALS_MAX_AGE_DAYS
+def _fundamentals_step(symbol: str) -> str:
+    """Download the statements and profile on every search, overwriting the saved copy; if that fails, say so and which copy is used."""
+    try:
+        fundamentals.fetch_fundamentals(symbol)
+    except Exception as exc:
+        rows = fundamentals.load_metrics(symbol)
+        kept = f"using the copy saved on {max(r['computed_at'] for r in rows)[:10]}" if rows else "no saved copy to fall back on"
+        raise RuntimeError(f"download failed ({type(exc).__name__}: {str(exc)[:80]}); {kept}") from exc
+    return "downloaded fresh: statements and profile"
 
 
 def _prices_step(symbol: str) -> str:
-    """Wording depends on whether this share was looked up before: a first download, new days added, or already up to date."""
+    """Download the whole price history on every search, overwriting the saved days; if that fails, say so and which copy is used."""
     last = market_data.last_date(symbol)
-    n = market_data.update_prices(symbol)
+    try:
+        n = market_data.refresh_prices(symbol)
+    except Exception as exc:
+        kept = f"using the copy saved to {last:%d %b}" if last is not None else "no saved copy to fall back on"
+        raise RuntimeError(f"download failed ({type(exc).__name__}: {str(exc)[:80]}); {kept}") from exc
     if last is None:
         return f"first look: downloaded {n:,} days of prices"
-    if n:
-        return f"saved before (to {last:%d %b}); added {n} newer day{'s' if n != 1 else ''}"
-    return f"saved before and already up to date (to {last:%d %b})"
+    now = market_data.last_date(symbol)
+    return f"downloaded fresh: {n:,} days, replacing the saved copy (now to {now:%d %b})"
 
 
 def _news_step(symbol: str, name: str) -> str:
@@ -126,8 +131,7 @@ def fetch(symbol: str, name: str, kind: str, progress=None, workers: int = 3) ->
     import time as _time
     tasks = {"prices": lambda: _prices_step(symbol), "news": lambda: _news_step(symbol, name)}
     if kind in FUNDAMENTAL_KINDS:
-        tasks["fundamentals"] = (lambda: "kept (fetched in the last week)") if _fundamentals_fresh(symbol) else \
-            (lambda: (fundamentals.fetch_fundamentals(symbol), "statements and profile fetched")[1])
+        tasks["fundamentals"] = lambda: _fundamentals_step(symbol)           # fresh on every search: the saved copy is overwritten
 
     def run(label: str, fn):
         t0 = _time.time()
