@@ -35,7 +35,16 @@ def profile() -> dict:
     with closing(_connect()) as conn:
         kv = dict(conn.execute("SELECT key, value FROM investor_profile").fetchall())
     split = {t: kv[f"split_{t}"] for t in TYPES if f"split_{t}" in kv} or dict(DEFAULT_SPLIT)
-    return {"investable": kv.get("investable"), "slab": kv.get("slab", 30.0), "split": split}
+    share_pct = {k: kv.get(f"share_pct_{k}", v) for k, v in SHARE_PCT.items()}
+    return {"investable": kv.get("investable"), "slab": kv.get("slab", 30.0), "split": split, "share_pct": share_pct}
+
+
+def save_share_limits(percent: dict) -> None:
+    """Your own most-per-share limits, in % of your shares money: 'both' (Invest on both calls), 'one' (on one), 'small' (Invest small)."""
+    if any(not 1 <= percent.get(k, 0) <= 100 for k in SHARE_PCT):
+        raise ValueError("Each share limit must be between 1 and 100%.")
+    with closing(_connect()) as conn, conn:
+        conn.executemany("INSERT OR REPLACE INTO investor_profile VALUES (?, ?)", [(f"share_pct_{k}", percent[k] / 100) for k in SHARE_PCT])
 
 
 def save_split(percent: dict) -> None:
@@ -117,7 +126,7 @@ def size_share(symbol: str, sector: str, short_call: str | None, long_call: str 
         key = None
     if long_call == "Don't invest" or key is None:               # a long-run "Don't invest" outweighs a 6-month run
         return _result(0.0, None, prof.get("investable"), ["No Invest call, so nothing to put in."])
-    pct, total, of = SHARE_PCT[key], pot(prof, "share"), _of(prof, "share")
+    pct, total, of = (prof.get("share_pct") or SHARE_PCT)[key], pot(prof, "share"), _of(prof, "share")
     reasons = [{"both": "Invest on both the 6-month and the long-run call", "one": "Invest on one of the two calls",
                 "small": "Long run says Invest small"}[key] + f": up to {pct * 100:g}% of your {'shares ' if of else ''}money."]
     if not total:

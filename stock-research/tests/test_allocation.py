@@ -42,9 +42,9 @@ def test_without_your_investable_money_it_gives_the_share_only_and_asks_for_it()
 def test_the_profile_is_kept(tmp_path, monkeypatch):
     from stock_research import config
     monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
-    assert allocation.profile() == {"investable": None, "slab": 30.0, "split": allocation.DEFAULT_SPLIT}
+    assert allocation.profile() == {"investable": None, "slab": 30.0, "split": allocation.DEFAULT_SPLIT, "share_pct": allocation.SHARE_PCT}
     allocation.save_profile(500_000, 20.0)
-    assert allocation.profile() == {"investable": 500_000.0, "slab": 20.0, "split": allocation.DEFAULT_SPLIT}
+    assert allocation.profile() == {"investable": 500_000.0, "slab": 20.0, "split": allocation.DEFAULT_SPLIT, "share_pct": allocation.SHARE_PCT}
 
 
 def test_the_line_shown_says_the_amount_and_the_share():
@@ -119,3 +119,16 @@ def test_a_type_set_to_zero_says_you_chose_to_put_nothing_there(tmp_path, monkey
     etf = allocation.size_etf("NIFTYBEES", {"call": "Invest", "type": "broad"}, prof, holdings_fn=lambda: [])
     assert etf["line"] == "Put in nothing: you set ₹0 for ETFs under My money"
     assert allocation.size_share("ABC", "Tech", "Invest", "Invest", prof, holdings_fn=lambda: [])["amount"] == 800
+
+
+def test_you_can_set_your_own_share_limits(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    assert allocation.profile()["share_pct"] == allocation.SHARE_PCT                     # 8 / 5 / 2.5 until you change them
+    allocation.save_amounts({"share": 10000, "fund": 0, "bond": 0, "etf": 0, "reit": 0, "scheme": 0}, slab=20.0)
+    allocation.save_share_limits({"both": 20, "one": 15, "small": 10})
+    prof = allocation.profile()
+    out = allocation.size_share("ABC", "Tech", "Wait", "Invest small", prof, holdings_fn=lambda: [])
+    assert out["amount"] == 1000 and out["line"] == "Put in up to ₹1,000 (10% of your ₹10,000 for shares)"
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        allocation.save_share_limits({"both": 0, "one": 15, "small": 10})

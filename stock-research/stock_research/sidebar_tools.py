@@ -511,15 +511,25 @@ def _my_money() -> None:
                 amounts[t] = cols[n % 2].number_input(name[0].upper() + name[1:], min_value=0, step=1_000, key=f"money_{t}",
                                                       value=int(round((prof["investable"] or 0) * prof["split"].get(t, 0))))
             st.caption(f"Total {portfolio.indian(sum(amounts.values()))}")
+            st.markdown("**Most in one share (% of your shares money)**")
+            sp, limits, c3 = prof.get("share_pct") or allocation.SHARE_PCT, {}, st.columns(3)
+            for col, (k, label, why) in zip(c3, (("both", "Strong case", "Invest on both the 6-month and long-run calls"),
+                                                 ("one", "Medium case", "Invest on one of the two calls"),
+                                                 ("small", "Weak case", "The long run says Invest small"))):
+                limits[k] = col.number_input(label, min_value=1.0, max_value=100.0, step=0.5, format="%g", key=f"limit_{k}",
+                                             value=float(sp[k] * 100), help=why)
             slab = _slab(st, "Interest from bonds and deposits is taxed at your slab.", key="my_slab", value=prof["slab"])
             if st.form_submit_button("Save", icon=":material/check:"):
                 try:
+                    allocation.save_share_limits(limits)
                     allocation.save_amounts(amounts, slab)
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-        st.caption("Each verdict then says how much to put in, from that type's own part: up to 8% of it on a strong share, 2.5-20% "
-                   "on a bond by its rating, never more than 25% of the shares part in one industry, counting what you already hold.")
+        sp = prof.get("share_pct") or allocation.SHARE_PCT
+        st.caption(f"Each verdict then says how much to put in, from that type's own money: up to {sp['both'] * 100:g}% of it on a strong "
+                   f"share, {sp['small'] * 100:g}% on a weak case, 2.5-20% on a bond by its rating, never more than 25% of the shares money "
+                   "in one industry, counting what you already hold.")
 
 
 @st.cache_data(ttl=900, show_spinner=False)
