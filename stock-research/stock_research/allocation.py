@@ -123,3 +123,39 @@ def size_bond(issuer: str, call: str, rating: str | None, prof: dict, holdings_f
     if in_it:
         reasons.append(f"You already hold {indian(in_it)} with this borrower.")
     return _result(pct, pct * total - in_it, total, reasons)
+
+
+FUND_PCT = {"Mid Cap": 0.10, "Small Cap": 0.10}               # every other ranked category (diversified, hybrid, debt): 20%
+SCHEME_CAP = 0.30                                           # locked-in government schemes together
+
+
+def size_fund(code: int, category: str, call: str, prof: dict, holdings_fn=None) -> dict:
+    """{'pct', 'amount', 'reasons', 'line'} for a mutual fund: one fund holds many companies, so it can take more than one share."""
+    if call not in ("Invest", "Invest small"):
+        return _result(0.0, None, prof.get("investable"), ["No Invest call, so nothing to put in."])
+    pct = FUND_PCT.get(category, 0.20) * (0.5 if call == "Invest small" else 1)
+    reasons = [f"{call} in a {category} fund: up to {pct * 100:g}% of your money."]
+    total = prof.get("investable")
+    if not total:
+        return _result(pct, None, None, reasons)
+    in_it = sum(h["value"] for h in (holdings_fn or holdings_now)() if h["symbol"] == str(code))
+    if in_it:
+        reasons.append(f"You already hold {indian(in_it)} of it.")
+    return _result(pct, pct * total - in_it, total, reasons)
+
+
+def size_scheme(s, call: str, prof: dict) -> dict:
+    """{'pct', 'amount', 'reasons', 'line'} for a government scheme: up to its own limit, and 30% of your money across locked-in schemes."""
+    if call != "Invest":
+        return _result(0.0, None, prof.get("investable"), ["No Invest call, so nothing to put in."])
+    total = prof.get("investable")
+    reasons = [f"Locked for {s.years:g} years, so at most {SCHEME_CAP:.0%} of your money across such schemes"
+               + (f", and its own limit of {indian(s.max_amount)}" + (" a year" if s.how == "yearly" else "") if s.max_amount else "") + "."]
+    if not total:
+        out = _result(SCHEME_CAP, None, None, reasons)
+        if s.max_amount:
+            out["line"] = (f"Put in up to {indian(s.max_amount)}" + (" a year" if s.how == "yearly" else "") +
+                           f" (its limit), and at most {SCHEME_CAP:.0%} of your money in locked-in schemes")
+        return out
+    room = min(SCHEME_CAP * total, s.max_amount or float("inf"))
+    return _result(room / total, room, total, reasons)

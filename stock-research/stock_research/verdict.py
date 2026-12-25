@@ -267,3 +267,55 @@ def ruler(v: dict | None, width: int = 17) -> str:
     bar[round((mid - lo) / (hi - lo) * (width - 1)) if hi > lo else width // 2] = "●"
     where = "▶ above the range" if price > hi else "◀ below the range" if price < lo else "inside the range"
     return f"worth {_rs(lo)} {''.join(bar)} {_rs(hi)}   price {_rs(price)} {where}   (bad case · likely ● · good case)"
+
+
+# ---------------------------------------------------------------- mutual funds and government schemes
+
+FUND_HOLD = {"Small Cap": "7+ years", "Aggressive Hybrid": "3-5 years", "Balanced Advantage": "3-5 years",
+             "Short Duration Debt": "1-3 years", "Corporate Bond": "3+ years"}
+
+
+def fund_decide(f: dict) -> dict:
+    """Invest or not in a mutual fund, from its place in its category (fund_rank: SIP return, Sortino, worst fall, consistency)."""
+    def out(call, reasons, hold=""):
+        return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": None, "reasons": reasons, "business": None, "price": None}
+    if not f.get("direct"):
+        return out("Don't invest", ["This is the Regular plan: its yearly fee includes a distributor's commission (often 0.5-1% a year). "
+                                    "Buy the same fund's Direct plan instead: same holdings, lower fee."])
+    rk = f.get("rank")
+    if not rk or not rk.get("rank"):
+        return out("Not enough data", ["Its category is not one the app ranks (it ranks 11 main equity, hybrid and debt categories), "
+                                       "so it cannot be compared with its peers."])
+    if (f.get("returns") or {}).get("3 years") is None:
+        return out("Wait", ["Less than 3 years of returns: too new to judge against its category."])
+    share = rk["rank"] / rk["count"]
+    place = f"Ranked {rk['rank']} of {rk['count']} {rk['category']} funds (score {rk['score']:.0f}/100: SIP return, steadiness, worst fall)."
+    hold = FUND_HOLD.get(rk["category"], "5+ years")
+    if share <= 0.25:
+        return out("Invest", [place, "In the top quarter of its category."], hold)
+    if share <= 0.50:
+        return out("Invest small", [place, "In the second quarter: decent, but better funds exist in its category."], hold)
+    return out("Don't invest", [place, f"In the bottom half: {rk['best']['name']} ranks first in the same category."])
+
+
+def scheme_decide(s, slab: float, gsec: float | None) -> dict:
+    """Invest or wait in a government savings scheme: its return after your tax against the 10-year government bond's."""
+    tax = slab / 100 * 1.04
+    after = s.rate * (1 if s.tax_free else 1 - tax)
+    reasons = [f"Pays {s.rate:g}% a year" + (", tax-free" if s.tax_free else f": {after:.2f}% after your {slab:g}% tax") + "."]
+    if s.key == "scss":
+        reasons.append("Only for those aged 60 or over (55 for some retired employees).")
+    if s.key == "ssy":
+        reasons.append("Only in the name of a daughter under 10.")
+    hold = f"{s.years:g} years"
+    if gsec is None:
+        call = "Invest"
+        reasons.append("The government bond's yield could not be read, so it was not compared.")
+    else:
+        g_after = gsec * 100 * (1 - tax)
+        call = "Invest" if after >= g_after else "Wait"
+        reasons.append(f"The 10-year government bond pays {gsec * 100:.2f}% ({g_after:.2f}% after tax): this scheme pays "
+                       + ("more, with the government's guarantee." if call == "Invest" else "less, so a government bond or a debt fund keeps more for you."))
+    reasons.append(f"Money is locked for {s.years:g} years" + (" (early exit allowed with a charge)" if s.key in ("scss", "mis", "td5", "ppf") else "") + ".")
+    return {"call": call, "colour": COLOUR[call], "hold": hold if call == "Invest" else "", "timing": None, "reasons": reasons,
+            "business": None, "price": None}

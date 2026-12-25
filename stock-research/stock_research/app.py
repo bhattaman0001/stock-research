@@ -795,12 +795,29 @@ def _slab(col, help_: str, key: str, disabled: bool = False, value: float | None
                                help=help_ + " Pick the highest slab your income reaches: extra interest is taxed at that rate. A 4% cess is added on top."))
 
 
+def _simple_verdict(v: dict, size: dict | None) -> None:
+    """A fund's or scheme's call in the same short form as a share's: the call, how long, how much, and the reasons."""
+    with st.container(border=True):
+        st.markdown(f"### :{v['colour']}[{v['call']}]")
+        line = " · ".join(x for x in (f"Hold {v['hold']}" if v.get("hold") else "", (size or {}).get("line", "")) if x)
+        if line:
+            st.markdown(f"**{line}**", help=" ".join((size or {}).get("reasons", [])) or None)
+        st.markdown("\n".join(f"- {r}" for r in v["reasons"]))
+
+
 def _fund_view(t: dict) -> None:
     f = st.session_state.get("funds", {}).get(t.get("fund"))
     if not f:
         return
+    from stock_research import allocation, verdict
     example = config.MODEL_CAPITAL
     st.subheader(f["name"])
+    v = verdict.fund_decide(f)
+    size = allocation.size_fund(f["code"], (f.get("rank") or {}).get("category", ""), v["call"], allocation.profile())
+    _simple_verdict(v, size)
+    if not any(n.startswith("Verdict (Python rules)") for n in f["notes"]):     # the written answer says the same
+        f["notes"] = [f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v["hold"] else "") + ".",
+                      f"How much (Python rules): {size['line']}."] + [f"Verdict reason: {r}" for r in v["reasons"]] + f["notes"]
     st.caption(f"{f['house']} · {f['category']} · NAV history since {f['since']}")
     rets = {k: v for k, v in f["returns"].items() if v is not None}
     longest = list(rets)[-1] if rets else None
@@ -865,8 +882,16 @@ def _rank_block(rk: dict, code: int, key) -> None:
 
 
 def _scheme_view(t: dict) -> None:
+    from stock_research import allocation, verdict
     i, s = t["id"], fixed_income.SCHEMES[t["scheme"]]
     st.subheader(s.name)
+    prof = allocation.profile()
+    try:
+        g = fixed_income.gsec_yield()
+    except Exception:
+        g = None
+    v = verdict.scheme_decide(s, prof["slab"], g[0] if g else None)
+    _simple_verdict(v, allocation.size_scheme(s, v["call"], prof))
     st.caption(f"{s.rate}% a year · {s.years:g} years · rates for {fixed_income.RATES_AS_OF}. The government resets them every quarter: check indiapost.gov.in.")
     with st.form(f"scheme_form_{i}", border=True):
         c = st.columns(2)
