@@ -483,6 +483,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
             except Exception:
                 card["in_universe"] = None
             card["short"] = verdict.short_decide(card, verdict.universe_returns(), verdict.ASOF.get("nifty200"))
+            card["three"] = verdict.three_decide(card["short"])          # follows the 6-month ranking, held 3 months
             if err := verdict.LAST_ERROR.get("nifty200"):        # say it failed, rather than pass it off as "not enough data"
                 steps.append({"step": "6-month comparison group", "ok": False, "detail": err, "seconds": 0})
     except Exception as exc:
@@ -542,7 +543,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         t0 = time.time()
         try:                                            # the calls shown go into the ledger, to be checked when they fall due
             if card.get("verdict"):
-                ledger.record_calls(symbol, float(df["close"].iloc[-1]), card.get("short"), card["verdict"])
+                ledger.record_calls(symbol, float(df["close"].iloc[-1]), card.get("short"), card["verdict"], three=card.get("three"))
                 card["backtest"] = None
             else:                                       # funds and trusts: the chart engine's calls, and its replay on this one's past
                 ledger.record_share(card.get("setup"))

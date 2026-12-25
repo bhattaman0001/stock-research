@@ -220,18 +220,24 @@ def _scanner_dialog() -> None:
     st.caption(f"{scanner.INDEXES[key]} · {len(ok)} checked on {res['as_of']}" + (f", {res['failed']} could not be read" if res["failed"] else "")
                + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test (strong business, fair price, rising)")
     with st.expander("How to read this", icon=":material/help:"):
-        st.markdown("- **Action** combines the two calls, the same as the share card: the long run (business health and price against worth) "
+        st.markdown("- **Action** combines the calls, the same as the share card: the long run (business health and price against worth) "
                     "decides whether; the 6 months (last 6 months better than 80% of Nifty 200 shares) decides how fast. "
-                    "— means scan again to see it.\n"
+                    "**3 months** follows the 6-month ranking, held half as long: a weaker edge. — means scan again to see it.\n"
                     "- **Strong business:** health 65/100+, at most one warning sign. **Fair price:** within 15% of its worth, or the price expects "
                     "little more growth than the business has shown (return on equity for banks and NBFCs). **Rising:** above its 50- and "
                     "200-day averages.\n- **Health:** 🟢 70+ · 🟡 40-69 · 🔴 under 40.")
-    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r), "Health": health_text(r["score"]),
+    st.dataframe(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
+                                "3 months": _call_cell(r.get("short_call")), "6 months": _call_cell(r.get("short_call")),
+                                "Long run": _call_cell(r.get("long_call")), "Health": health_text(r["score"]),
                                 "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]} for r in rows]),
                  hide_index=True, width="stretch", height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Worth": st.column_config.NumberColumn(format="₹%.0f"),
                                 "1 year": st.column_config.NumberColumn(format="percent"),
-                                "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40")})
+                                "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40"),
+                                "Action": st.column_config.TextColumn(help="What to do, from the calls: the long run decides whether, "
+                                                                      "the 6 months how fast"),
+                                "3 months": st.column_config.TextColumn(help="Follows the 6-month ranking, held 3 months: a weaker "
+                                                                        "edge (about 1% over 3 months, ahead 61% of the time)")})
     if rows:
         c = st.columns([2, 1], vertical_alignment="bottom")
         pick = c[0].selectbox("Open one as a full card", [r["symbol"] for r in rows], key="scan_pick")
@@ -251,6 +257,11 @@ def _action_text(r: dict) -> str:
     a = verdict.action(r.get("short_call"), r.get("long_call"))
     hold = f" · {r['long_hold']}" if r.get("long_hold") and a["action"].startswith("Buy") else ""
     return f"{COLOUR_DOT[a['colour']]} {a['action']}{hold}"
+
+
+def _call_cell(call: str | None) -> str:
+    """One call as a short coloured word for a table cell."""
+    return {"Invest": "🟢 invest", "Invest small": "🟢 invest small", "Wait": "⚪ wait", "Don't invest": "🔴 don't invest"}.get(call, "—")
 
 
 def _industry_view(scanner, rows: list[dict], key: str) -> None:
@@ -458,7 +469,7 @@ def _scan_status(key: str, res: dict | None, fresh: bool, running: bool) -> None
 
 def horizon_label(h: str) -> str:
     """The track record's time frames: the share card's '6 months' and 'long run', and the funds' chart-engine time frames."""
-    return {"6 months": "6 months", "long run": "Long run"}.get(h) or portfolio.HORIZONS.get(h, h)
+    return {"3 months": "3 months", "6 months": "6 months", "long run": "Long run"}.get(h) or portfolio.HORIZONS.get(h, h)
 
 
 def _my_money() -> None:

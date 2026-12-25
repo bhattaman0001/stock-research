@@ -112,7 +112,7 @@ def test_find_shares_shows_both_calls_and_old_scans_still_open(monkeypatch):
     at = AppTest.from_string("from stock_research import app\napp._scanner_dialog.__wrapped__() if hasattr(app._scanner_dialog, '__wrapped__') else app._scanner_dialog()").run()
     assert not at.exception
     df = at.dataframe[0].value
-    assert list(df["Action"]) == ["🟢 Buy now · 5+ years", "—"] and "Passed" not in df.columns and "6 months" not in df.columns
+    assert list(df["Action"]) == ["🟢 Buy now · 5+ years", "—"] and "Passed" not in df.columns and {"3 months", "6 months", "Long run"} <= set(df.columns)
 
 
 def test_find_shares_ranks_against_nifty_200_like_the_card(monkeypatch):

@@ -455,11 +455,14 @@ def _verdict_box(card: dict) -> None:
     hold = v.get("hold") or ("6 months" if act["action"].startswith("Short-term") else "")
     with st.container(border=True):
         st.markdown(f"### :{act['colour']}[{act['action']}]")
+        st.markdown(act["says"])
         line = " · ".join(x for x in (f"Hold {hold}" if hold else "", (card.get("size") or {}).get("line", "")) if x)
         if line:
             st.markdown(f"**{line}**", help=" ".join((card.get("size") or {}).get("reasons", [])) or None)
         asof = (card.get("facts") or {}).get("as_of")
-        st.caption(" · ".join(x for x in (f"6 months: :{s['colour']}[{s['call']}]" if s else "", f"Long run: :{v['colour']}[{v['call']}]")
+        t = card.get("three")
+        st.caption(" · ".join(x for x in (f"3 months: :{t['colour']}[{t['call']}] (weaker, follows the 6-month ranking)" if t else "",
+                                          f"6 months: :{s['colour']}[{s['call']}]" if s else "", f"Long run: :{v['colour']}[{v['call']}]")
                               if x) + " · long run is a rule of thumb, not tested on past data" + (f" · prices as of {asof}" if asof else ""))
     rows = verdict.scorecard(card)
     if rows:
@@ -470,7 +473,9 @@ def _verdict_box(card: dict) -> None:
         st.code(ruler, language=None, wrap_lines=True)          # the whole line, wrapped on narrow screens
     st.caption(" · ".join([card.get("sector") or "sector not known", f"giving back: {_giving_back(card)}",
                            f"owners: founders {pct(m.get('promoter_holding'))}, institutions {pct(m.get('institutional_holding'))}"]))
-    with st.expander("Why: the two calls in full", icon=":material/help:"):
+    with st.expander("Why: the three calls in full", icon=":material/help:"):
+        if card.get("three"):
+            _call_box("Up to 3 months (weaker)", ":material/hourglass_bottom:", card["three"])
         if s:
             _call_box("Up to 6 months", ":material/timer:", s)
         _call_box("Long run", ":material/forest:", v)

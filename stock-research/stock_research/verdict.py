@@ -236,8 +236,21 @@ ACTION_COLOUR = {"Buy now": "green", "Buy in parts over 3 months": "green", "Buy
                  "Short-term buy only (up to 6 months)": "orange", "Wait": "gray", "Avoid": "red", "Not enough data": "gray"}
 
 
+def three_decide(short: dict | None) -> Decision | None:
+    """The 3-month call: the 6-month ranking held for 3 months. Not a signal of its own: ranking on the last 3 months showed no edge."""
+    if not short:
+        return None
+    call = short["call"]
+    reasons = ["Follows the 6-month ranking, held for 3 months. Tested 2016 to 2026 on the index members of the day: the top fifth did "
+               "about 1% better than the average share over 3 months, ahead in 25 of 41 quarters, weaker than the 6-month call. "
+               "Ranking on the last 3 months alone showed no edge, so this call never differs from the 6-month one."]
+    return {"call": call, "colour": SHORT_COLOUR[call], "hold": "3 months" if call == "Invest" else "", "reasons": reasons,
+            "rank": short.get("rank"), "exit": ""}
+
+
 def action(short_call: str | None, long_call: str | None) -> dict:
-    """One thing to do, from the two calls: the long run decides whether, the 6 months decides how fast."""
+    """One thing to do, from the calls: the long run decides whether, the 6 months (and the 3 months, which follows it) how fast.
+    'says' puts all three in one plain sentence."""
     short_in = short_call == "Invest"
     if long_call == "Not enough data" or long_call is None:
         act = "Short-term buy only (up to 6 months)" if short_in else "Not enough data"
@@ -249,7 +262,23 @@ def action(short_call: str | None, long_call: str | None) -> dict:
         act = "Buy a little now" if short_in else "Buy a little, in parts"
     else:
         act = "Short-term buy only (up to 6 months)" if short_in else "Wait"
-    return {"action": act, "colour": ACTION_COLOUR[act]}
+    return {"action": act, "colour": ACTION_COLOUR[act], "says": _says(short_in, long_call)}
+
+
+def _says(short_in: bool, long_call: str | None) -> str:
+    if long_call == "Invest":
+        return ("Good for 3 months, 6 months and the long run" if short_in else
+                "Good for the long run; no edge for the next 3 or 6 months, so spread the buying")
+    if long_call == "Invest small":
+        return ("Good for 3 and 6 months; only a small part for the long run" if short_in else
+                "A small part for the long run; no edge for the next 3 or 6 months")
+    if long_call == "Don't invest":
+        return "Avoid: rising now, but the long run says don't invest" if short_in else "Avoid: not for 3 months, 6 months or the long run"
+    if long_call in (None, "Not enough data"):
+        return ("Only a short trade: rising now (3 to 6 months); not enough data for the long run" if short_in else
+                "Not enough data for the long run; no edge for the next 3 or 6 months")
+    return ("Only a short trade: rising now (3 to 6 months), but no case for the long run" if short_in else
+            "Nothing to do now: no edge for 3 months, 6 months or the long run")
 
 
 def _pct(x):

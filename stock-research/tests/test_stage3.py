@@ -15,6 +15,35 @@ def test_one_action_combines_the_two_calls(short, long, action):
     assert verdict.action(short, long)["action"] == action
 
 
+@pytest.mark.parametrize("short, long, says", [
+    ("Invest", "Invest", "Good for 3 months, 6 months and the long run"),
+    ("Wait", "Invest", "Good for the long run; no edge for the next 3 or 6 months, so spread the buying"),
+    ("Invest", "Invest small", "Good for 3 and 6 months; only a small part for the long run"),
+    ("Wait", "Invest small", "A small part for the long run; no edge for the next 3 or 6 months"),
+    ("Invest", "Wait", "Only a short trade: rising now (3 to 6 months), but no case for the long run"),
+    ("Wait", "Wait", "Nothing to do now: no edge for 3 months, 6 months or the long run"),
+    ("Invest", "Don't invest", "Avoid: rising now, but the long run says don't invest"),
+    ("Wait", "Don't invest", "Avoid: not for 3 months, 6 months or the long run")])
+def test_the_action_says_what_all_three_calls_mean(short, long, says):
+    assert verdict.action(short, long)["says"] == says
+
+
+def test_the_3_month_call_follows_the_6_month_ranking_and_says_it_is_weaker():
+    t = verdict.three_decide({"call": "Invest", "hold": "6 months", "rank": 0.9})
+    assert t["call"] == "Invest" and t["hold"] == "3 months"
+    assert any("25 of 41" in r and "weaker" in r for r in t["reasons"])
+    assert verdict.three_decide({"call": "Wait", "rank": 0.6})["call"] == "Wait"
+    assert verdict.three_decide(None) is None
+
+
+def test_the_3_month_call_is_recorded_for_the_track_record(tmp_path, monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "r.db")
+    n = ledger.record_calls("ABC", 100.0, {"call": "Invest", "hold": "6 months"}, {"call": "Invest", "hold": "5+ years"},
+                            three={"call": "Invest", "hold": "3 months"}, made=date(2026, 12, 25))
+    assert n == 3
+
+
 def test_the_scorecard_rows_carry_a_number_a_mark_and_what_good_looks_like():
     card = {"quality": {"score": 85}, "metrics": {"profit_cagr_all": 0.05, "roe": 0.49, "debt_equity": 0.1}, "return_6m": 0.21,
             "short": {"rank": 0.86}, "value": {"ok": True, "margin": -0.24, "price": 2475.0, "cases": {"bear": 1469, "base": 1869, "bull": 2332},

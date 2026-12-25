@@ -212,16 +212,16 @@ def scorecard() -> dict:
     return {"open": open_, "total": len(rows), "shares": shares, "recent": recent[:20]}
 
 
-CALL_DAYS = {"6 months": 182, "long run": 1095}
+CALL_DAYS = {"3 months": 91, "6 months": 182, "long run": 1095}
 CALL_LEVEL = {"Invest": 1, "Invest small": 1, "Wait": 0, "Don't invest": -1}
 
 
-def record_calls(symbol: str, price: float, short: dict | None, long: dict | None, made: date | None = None) -> int:
-    """Write the two calls the share card shows (6 months, long run), to be checked when each falls due. Once per share a day."""
+def record_calls(symbol: str, price: float, short: dict | None, long: dict | None, made: date | None = None, three: dict | None = None) -> int:
+    """Write the calls the share card shows (3 months, 6 months, long run), to be checked when each falls due. Once per share a day."""
     made = made or date.today()
     n = 0
     with closing(_connect()) as conn, conn:
-        for horizon, call in (("6 months", short), ("long run", long)):
+        for horizon, call in (("3 months", three), ("6 months", short), ("long run", long)):
             if not call or call.get("call") not in CALL_LEVEL:
                 continue
             row_id = storage.make_id("share", symbol, horizon, made.isoformat())
