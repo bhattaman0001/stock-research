@@ -277,6 +277,7 @@ def ruler(v: dict | None, width: int = 17) -> str:
 
 # ---------------------------------------------------------------- mutual funds and government schemes
 
+RANK_PREDICTS = {"Short Duration Debt", "Corporate Bond"}     # only where the replayed ranking held up year after year
 FUND_HOLD = {"Small Cap": "7+ years", "Aggressive Hybrid": "3-5 years", "Balanced Advantage": "3-5 years",
              "Short Duration Debt": "1-3 years", "Corporate Bond": "3+ years"}
 
@@ -297,8 +298,15 @@ def fund_decide(f: dict) -> dict:
     share = rk["rank"] / rk["count"]
     place = f"Ranked {rk['rank']} of {rk['count']} {rk['category']} funds (score {rk['score']:.0f}/100: SIP return, steadiness, worst fall)."
     hold = FUND_HOLD.get(rk["category"], "5+ years")
+    if rk["category"] == "Nifty 50 Index":
+        return out("Invest", [place, "An index fund: the market's return at the lowest cost, with no manager to pick."], hold)
+    if rk["category"] not in RANK_PREDICTS:              # equity and hybrid: tested, past rank did not predict the next year
+        return out("Invest small", [place, "Past rank is shown but not used: replaying this ranking from 2019 to 2025, the top quarter beat "
+                                           "the bottom half only 55% of the time the next year. A Nifty 50 index fund costs less and did as "
+                                           "well on average, so an active fund gets a small part."], hold)
     if share <= 0.25:
-        return out("Invest", [place, "In the top quarter of its category."], hold)
+        return out("Invest", [place, "In the top quarter of its category (for debt funds the ranking held up: the top quarter beat the "
+                                     "bottom half in 6 of 7 years, by a small margin)."], hold)
     if share <= 0.50:
         return out("Invest small", [place, "In the second quarter: decent, but better funds exist in its category."], hold)
     return out("Don't invest", [place, f"In the bottom half: {rk['best']['name']} ranks first in the same category."])

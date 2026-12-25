@@ -12,16 +12,19 @@ def fund(rank=2, count=40, category="Flexi Cap", direct=True, r3=0.15, name="Abc
 
 
 @pytest.mark.parametrize("kw, call, hold", [
-    (dict(rank=3), "Invest", "5+ years"), (dict(rank=15), "Invest small", "5+ years"), (dict(rank=30), "Don't invest", ""),
-    (dict(rank=2, category="Small Cap"), "Invest", "7+ years"), (dict(rank=2, category="Aggressive Hybrid"), "Invest", "3-5 years"),
-    (dict(rank=2, category="Short Duration Debt"), "Invest", "1-3 years"), (dict(rank=2, category="Corporate Bond"), "Invest", "3+ years")])
+    (dict(rank=3), "Invest small", "5+ years"), (dict(rank=30), "Invest small", "5+ years"),        # active equity: rank did not predict
+    (dict(rank=2, category="Nifty 50 Index"), "Invest", "5+ years"),
+    (dict(rank=2, category="Small Cap"), "Invest small", "7+ years"), (dict(rank=2, category="Aggressive Hybrid"), "Invest small", "3-5 years"),
+    (dict(rank=2, category="Short Duration Debt"), "Invest", "1-3 years"), (dict(rank=2, category="Corporate Bond"), "Invest", "3+ years"),
+    (dict(rank=15, category="Corporate Bond"), "Invest small", "3+ years"), (dict(rank=30, category="Corporate Bond"), "Don't invest", "")])
 def test_a_fund_is_judged_by_its_place_in_its_category(kw, call, hold):
     v = verdict.fund_decide(fund(**kw))
     assert v["call"] == call and v["hold"] == hold
 
 
-def test_a_bottom_half_fund_names_the_best_one():
-    assert any("Best Flexi Cap Fund" in r for r in verdict.fund_decide(fund(rank=30))["reasons"])
+def test_a_bottom_half_debt_fund_names_the_best_one_and_active_equity_says_why_rank_is_not_used():
+    assert any("Best Flexi Cap Fund" in r for r in verdict.fund_decide(fund(rank=30, category="Corporate Bond"))["reasons"])
+    assert any("55%" in r and "index fund" in r for r in verdict.fund_decide(fund(rank=3))["reasons"])
 
 
 def test_a_regular_plan_says_buy_the_direct_one():
@@ -80,7 +83,7 @@ def test_fund_and_scheme_screens_open_with_the_verdict(monkeypatch):
     at.selectbox(key="inv_type").set_value("fund"); at.chat_input(key="chat_input").set_value("abc flexi").run()
     at.button(key="choice_0_0").click().run()
     text = " ".join(m.value for m in at.main.markdown)
-    assert not at.exception and "### :green[Invest]" in text and "Hold 5+ years" in text and "Put in up to ₹2,00,000" in text
+    assert not at.exception and "### :green[Invest small]" in text and "Hold 5+ years" in text and "Put in up to ₹1,00,000" in text
     at.selectbox(key="inv_type").set_value("scheme"); at.chat_input(key="chat_input").set_value("PPF").run()
     at.button(key="choice_1_0").click().run()
     text = " ".join(m.value for m in at.main.markdown)

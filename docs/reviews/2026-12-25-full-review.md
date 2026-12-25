@@ -90,3 +90,12 @@ Share cards say Invest with no amount; bonds say "a small part" with no number; 
 3. One combined action, and record the shown calls in the track record (retire the old engine for shares).
 4. Honest confidence: label the long-run rule untested; cyclical flag; after-tax bond yields; bear-case "cheap".
 5. Structure: Decision type, shared input builder, sources layer, app.py split.
+
+## Past-data tests (done 25 Dec 2026)
+- **Funds (#6):** the app's own ranking replayed at each year end 2019-2025 (74 category-years). Top quarter vs bottom half the
+  next year: +0.08% on average, ahead 55% of the time. Debt categories held up (6 of 7 years); equity did not. Fund calls now
+  follow this: index fund Invest, active equity/hybrid Invest small whatever the rank, debt funds by rank.
+- **6-month rule on point-in-time index members (#2):** not possible with free data: NSE publishes only today's Nifty 200 list,
+  not past ones, so the survivorship gap stays and is stated on the card.
+- **Long-run rule (#1):** not testable: free sources give only the last 4-5 years of statements, never what was known on a past
+  date. It stays labelled a rule of thumb.
