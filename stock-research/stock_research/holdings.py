@@ -35,15 +35,22 @@ def _connect():
 # ====================================================================================================
 
 def add(kind: str, ident: str, name: str, qty: float, buy_price: float, buy_date: date, category: str = "") -> int:
-    """One purchase. kind: 'share' (ident = NSE symbol) or 'fund' (ident = AMFI scheme code)."""
-    if kind not in ("share", "fund") or qty <= 0 or buy_price <= 0:
-        raise ValueError("Give a share or fund, a quantity above zero and a buy price above zero.")
+    """One purchase. kind: 'share' (ident = NSE symbol), 'fund' (ident = AMFI scheme code) or 'bond' (ident = the borrower)."""
+    if kind not in ("share", "fund", "bond") or qty <= 0 or buy_price <= 0:
+        raise ValueError("Give a share, fund or bond, a quantity above zero and a buy price above zero.")
     if buy_date > date.today():
         raise ValueError("The buy date cannot be in the future.")
     with closing(_connect()) as conn, conn:
         return conn.execute("INSERT INTO holdings (kind, ident, name, qty, buy_price, buy_date, category, added) VALUES (?,?,?,?,?,?,?,?)",
                             (kind, str(ident), name, float(qty), float(buy_price), buy_date.isoformat(), category,
                              datetime.now().isoformat(timespec="seconds"))).lastrowid
+
+
+def add_bond(name: str, rating: str, qty: float, buy_price: float, buy_date: date) -> int:
+    """A bond or NCD, kept under its borrower's name in the same form the bond research uses ('navi finserv'), with its rating."""
+    from stock_research import fixed_income
+    issuer = fixed_income.parse_text(name)[0].lower() or name.strip().lower()
+    return add("bond", issuer, name.strip(), qty, buy_price, buy_date, rating.strip().upper())
 
 
 def remove(lot_id: int) -> None:
@@ -58,7 +65,10 @@ def lots() -> list[dict]:
 
 
 def price_now(lot: dict, prices_fn=None, nav_fn=None) -> tuple[float | None, str | None]:
-    """(latest price or NAV, its date). Shares: the stored daily close, refreshed from Yahoo if older than today; funds: the latest NAV."""
+    """(latest price or NAV, its date). Shares: the stored daily close, refreshed from Yahoo if older than today; funds: the latest NAV;
+    bonds: what you paid (most NCDs trade too little for a reliable market price), with no date."""
+    if lot["kind"] == "bond":
+        return float(lot["buy_price"]), None
     if lot["kind"] == "share":
         if prices_fn is None:
             try:
@@ -249,7 +259,7 @@ def review(slab: float = 30.0, booked_long: float = 0.0, today: date | None = No
         if signs:
             try:
                 s = share_signs(lot["ident"], price, lot["buy_price"]) + ipo_signs(lot["ident"], price, today) if lot["kind"] == "share" else \
-                    fund_signs(int(lot["ident"]), lot["category"], lot["name"])
+                    [] if lot["kind"] == "bond" else fund_signs(int(lot["ident"]), lot["category"], lot["name"])
             except Exception:
                 s = []
         rows.append({"lot": lot, "price": price, "as_of": as_of, "tax": t, "signs": s})

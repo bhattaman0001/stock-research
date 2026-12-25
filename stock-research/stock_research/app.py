@@ -1479,8 +1479,13 @@ def _holdings_dialog() -> None:
     from datetime import date
     from stock_research import holdings
     with st.expander("Add a purchase", icon=":material/add_circle:", expanded=not holdings.lots()):
-        kind = st.segmented_control("What", ["Share", "Mutual fund"], default="Share", key="h_kind")
-        if kind == "Mutual fund":
+        kind = st.segmented_control("What", ["Share", "Mutual fund", "Bond / NCD"], default="Share", key="h_kind")
+        if kind == "Bond / NCD":
+            from stock_research import bond_research
+            bond_name = st.text_input("Bond or borrower", key="h_bond_name", placeholder="e.g. Navi Finserv NCD May 2028")
+            bond_rating = st.selectbox("Its credit rating", ["Sovereign"] + bond_research.SCALE, index=5, key="h_bond_rating",
+                                       help="From the bond's page in your broker app. Bond limits use it: AAA up to 20%, AA 10%, A range 2.5% each and 5% together.")
+        elif kind == "Mutual fund":
             q = st.text_input("Fund name", key="h_fund_q", placeholder="e.g. Parag Parikh Flexi Cap")
             found = products.search_funds(q) if len(q.strip()) >= 3 else []
             pick = st.selectbox("Which one", found, format_func=lambda f: f["name"], key="h_fund_pick") if found else None
@@ -1488,12 +1493,17 @@ def _holdings_dialog() -> None:
             sym = st.text_input("NSE symbol", key="h_sym", placeholder="e.g. ITC").strip().upper()
         with st.form("h_add", border=False):
             c = st.columns(3)
-            qty = c[0].number_input("Units" if kind == "Mutual fund" else "Shares", min_value=0.0, step=1.0, key="h_qty")
-            price = c[1].number_input("Buy price / NAV (₹)", min_value=0.0, step=1.0, format="%.2f", key="h_price")
+            qty = c[0].number_input("Shares" if kind == "Share" else "Units", min_value=0.0, step=1.0, key="h_qty")
+            price = c[1].number_input("Price paid per unit (₹)" if kind == "Bond / NCD" else "Buy price / NAV (₹)", min_value=0.0, step=1.0,
+                                      format="%.2f", key="h_price")
             when = c[2].date_input("Bought on", value=date.today(), max_value=date.today(), key="h_date")
             if st.form_submit_button("Add", icon=":material/add:", type="primary"):
                 try:
-                    if kind == "Mutual fund":
+                    if kind == "Bond / NCD":
+                        if not bond_name.strip():
+                            raise ValueError("Type the bond or its borrower.")
+                        holdings.add_bond(bond_name, bond_rating, qty, price, when)
+                    elif kind == "Mutual fund":
                         if not pick:
                             raise ValueError("Search and pick the fund first.")
                         from stock_research import fund_rank
@@ -1527,7 +1537,8 @@ def _holdings_dialog() -> None:
     rows = []
     for r in rv["rows"]:
         lot, tx = r["lot"], r["tax"]
-        rows.append({"Holding": lot["name"], "Qty": lot["qty"], "Bought": lot["buy_date"], "Buy": lot["buy_price"], "Now": r["price"],
+        rows.append({"Holding": lot["name"] + (f" ({lot['category']}, at cost)" if lot["kind"] == "bond" else ""), "Qty": lot["qty"],
+                     "Bought": lot["buy_date"], "Buy": lot["buy_price"], "Now": r["price"],
                      "Gain": tx["gain"] if tx else None, "Term": {"long": "Long", "short": "Short", "slab": "Slab"}.get(tx["term"]) if tx else "no price",
                      "Tax if sold now": tx["tax"] if tx else None,
                      "Long-term in": f"{tx['days_to_long']} days" if tx and tx.get("days_to_long") else "",

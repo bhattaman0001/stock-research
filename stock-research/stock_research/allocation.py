@@ -16,6 +16,7 @@ from stock_research.portfolio import indian
 
 SHARE_PCT = {"both": 0.08, "one": 0.05, "small": 0.025}
 BOND_PCT = {"AAA": 0.20, "AA": 0.10, "A": 0.025}
+A_RANGE_CAP = 0.05
 INDUSTRY_CAP = 0.25
 _SCHEMA = "CREATE TABLE IF NOT EXISTS investor_profile (key TEXT PRIMARY KEY, value REAL)"
 
@@ -48,7 +49,8 @@ def holdings_now() -> list[dict]:
             price, _ = holdings.price_now(lot)
         except Exception:
             price = None
-        sector = fundamentals.load_info(lot["ident"]).get("sector") if lot["kind"] == "share" else lot.get("category")
+        sector = (fundamentals.load_info(lot["ident"]).get("sector") if lot["kind"] == "share" else
+                  f"bond:{lot.get('category') or ''}" if lot["kind"] == "bond" else lot.get("category"))
         out.append({"symbol": str(lot["ident"]), "sector": sector or "", "value": (price or lot["buy_price"]) * lot["qty"]})
     return out
 
@@ -119,10 +121,18 @@ def size_bond(issuer: str, call: str, rating: str | None, prof: dict, holdings_f
     total = prof.get("investable")
     if not total:
         return _result(pct, None, None, reasons)
-    in_it = sum(h["value"] for h in (holdings_fn or holdings_now)() if h["symbol"].upper() == issuer.upper())
+    owned = (holdings_fn or holdings_now)()
+    in_it = sum(h["value"] for h in owned if h["symbol"].lower() == issuer.lower())
     if in_it:
         reasons.append(f"You already hold {indian(in_it)} with this borrower.")
-    return _result(pct, pct * total - in_it, total, reasons)
+    room = pct * total - in_it
+    if band == "A":                                         # A-range borrowers together: at most A_RANGE_CAP of your money
+        in_a = sum(h["value"] for h in owned if h["sector"].startswith("bond:A") and not h["sector"].startswith("bond:AA"))
+        a_room = A_RANGE_CAP * total - in_a
+        if a_room < room:
+            reasons.append(f"You hold {indian(in_a)} in A-range bonds; together they are kept under {A_RANGE_CAP:.0%} of your money.")
+            room = a_room
+    return _result(pct, room, total, reasons)
 
 
 FUND_PCT = {"Mid Cap": 0.10, "Small Cap": 0.10}               # every other ranked category (diversified, hybrid, debt): 20%
