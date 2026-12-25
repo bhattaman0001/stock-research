@@ -1,0 +1,91 @@
+from datetime import date
+
+from stock_research import discover
+
+
+def test_funds_list_the_top_of_a_category_with_the_apps_call():
+    rows = [{"code": i, "name": f"Fund {i}", "rank": i, "score": 100 - i, "cagr3": 0.20 - i / 100, "max_drawdown": -0.1}
+            for i in range(1, 9)]
+    out = discover.funds("Corporate Bond", rank_fn=lambda c: {"rows": rows, "count": 8}, n=3)
+    assert [r["name"] for r in out] == ["Fund 1", "Fund 2", "Fund 3"]
+    assert out[0]["call"] == "Invest" and out[0]["of"] == 8 and out[0]["return_3y"] == 0.19
+
+
+def test_schemes_are_ranked_by_return_after_your_tax():
+    out = discover.schemes(slab=30.0, gsec=0.07)
+    after = [r["after_tax"] for r in out]
+    assert after == sorted(after, reverse=True) and len(out) >= 6
+    ppf = next(r for r in out if r["key"] == "ppf")
+    assert ppf["after_tax"] == ppf["rate"]                       # tax-free
+
+
+ETF_ROWS = [
+    {"symbol": "NIFTYBEES", "assets": "Nifty 50", "ltP": "288.76", "nav": "291.33", "perChange365d": "12.1", "trdVal": "1854074469"},
+    {"symbol": "JUNIORBEES", "assets": "Nifty Next 50", "ltP": "700", "nav": "701", "perChange365d": "18.0", "trdVal": "300000000"},
+    {"symbol": "TINYETF", "assets": "Nifty 50", "ltP": "100", "nav": "100", "perChange365d": "30.0", "trdVal": "5000"},
+    {"symbol": "GOLDBEES", "assets": "Gold", "ltP": "102.92", "nav": "101.80", "perChange365d": "25.0", "trdVal": "2097977529"},
+    {"symbol": "SBIGOLD", "assets": "Gold", "ltP": "100", "nav": "100", "perChange365d": "0", "trdVal": "200000000"},
+    {"symbol": "LIQUIDETF", "assets": "Nifty 1D Rate Index", "ltP": "1000", "nav": "1000", "perChange365d": "5.1", "trdVal": "200000000"},
+    {"symbol": "MON100", "assets": "Nasdaq100", "ltP": "283.45", "nav": "252.98", "perChange365d": "40.0", "trdVal": "123919234"}]
+
+
+def test_etfs_are_grouped_by_what_they_hold_and_thinly_traded_ones_are_left_out():
+    out = discover.etfs(rows_fn=lambda: ETF_ROWS)
+    assert [r["symbol"] for r in out["broad"]] == ["JUNIORBEES", "NIFTYBEES"]        # best 1-year first; TINYETF trades too little
+    assert out["gold"][0]["symbol"] == "GOLDBEES" and out["international"][0]["call"] == "Wait"   # 12% above its real value
+    assert out["gold"][1]["return_1y"] is None                                         # NSE's 0 means no 1-year figure: last
+    assert out["debt"][0]["symbol"] == "LIQUIDETF"
+
+
+def test_bonds_are_kept_only_in_the_a_aa_and_aaa_series_with_python_worked_yields():
+    rows = [
+        {"symbol": "AAA1", "ltP": "1000", "coupr": "8.0", "face_value": "1000", "maturity_date": "25-Dec-2029",
+         "credit_rating": "AAA/Stable", "trdValcsv": 500000},
+        {"symbol": "AA1", "ltP": "1000", "coupr": "10.0", "face_value": "1000", "maturity_date": "25-Jun-2029",
+         "credit_rating": "AA-/Stable, AA/Stable", "trdValcsv": 500000},
+        {"symbol": "A1", "ltP": "1000", "coupr": "12.0", "face_value": "1000", "maturity_date": "25-Dec-2028",
+         "credit_rating": "A+/Stable", "trdValcsv": 500000},
+        {"symbol": "BBB1", "ltP": "1000", "coupr": "13.0", "face_value": "1000", "maturity_date": "25-Dec-2028",
+         "credit_rating": "BBB+/Stable", "trdValcsv": 500000},
+        {"symbol": "AA2", "ltP": "1000", "coupr": "9.0", "face_value": "1000", "maturity_date": "25-Jun-2029",
+         "credit_rating": "AA/Stable", "trdValcsv": 500000},
+        {"symbol": "OLD", "ltP": "1000", "coupr": "9.0", "face_value": "1000", "maturity_date": "25-Dec-2025",
+         "credit_rating": "AAA/Stable", "trdValcsv": 500000}]
+    out = discover.bonds(slab=30.0, gsec=0.07, rows_fn=lambda: rows, names_fn=lambda: {"AA1": "Some Finance Ltd", "AA2": "Some Finance Ltd"},
+                         today=date(2026, 12, 25))
+    assert set(out) == {"AAA", "AA", "A"} and not any(r["symbol"] in ("BBB1", "OLD") for g in out.values() for r in g)
+    aa = out["AA"][0]
+    assert aa["name"] == "Some Finance Ltd" and aa["rating"] == "AA-" and abs(aa["ytm"] - 0.10) < 0.002   # the lowest rating counts; at face value it yields its coupon
+    assert abs(aa["after_tax"] - aa["ytm"] * 100 * (1 - 0.3 * 1.04)) < 1e-9
+    assert [r["symbol"] for r in out["AA"]] == ["AA1"]                                 # one bond per borrower: its best
+    assert out["AAA"][0]["call"] == "Buy" and out["A"][0]["call"] == "Buy a small part"
+
+
+def test_a_trust_list_uses_the_reit_rules():
+    card = {"metrics": {"distribution_yield": 0.075, "distribution_payout_of_ocf": 0.8, "net_debt_to_assets": 0.3}, "quality": {"score": 70}}
+    out = discover.reits(gsec=0.065, trusts_fn=lambda: [("EMBASSY", "EMBASSY OFFICE PARKS REIT", "REIT")], card_fn=lambda s: card,
+                         prices_fn=lambda: {})
+    assert out[0]["call"] == "Invest" and out[0]["kind"] == "REIT" and out[0]["yield"] == 0.075
+
+
+def test_a_trust_yahoo_does_not_cover_gets_its_yield_from_nse_prices_and_payouts():
+    actions = [{"exDate": "12-Nov-2026", "subject": "Distribution - Rs 2.529 Per Unit Consisting Of Rs 2.518 Per Unit As Interest"},
+               {"exDate": "12-Aug-2026", "subject": "Distribution - Rs 3.187 Per Unit"},
+               {"exDate": "15-May-2026", "subject": "Distribution - Re 1.970 Per Unit"},
+               {"exDate": "20-Mar-2026", "subject": "Distribution - Rs 1.160 Per Unit"},
+               {"exDate": "10-Nov-2025", "subject": "Distribution - Rs 9.000 Per Unit"}]          # over a year ago: not counted
+    assert round(discover.nse_payouts("NHIT", today=date(2026, 12, 25), get=lambda p: actions), 3) == 8.846
+    out = discover.reits(gsec=0.065, trusts_fn=lambda: [("NHIT", "National Highways Infra Trust", "InvIT")], card_fn=lambda s: {},
+                         prices_fn=lambda: {"NHIT": (168.25, 4.6e7)}, payouts_fn=lambda s: 8.846)
+    r = out[0]
+    assert round(r["yield"], 4) == round(8.846 / 168.25, 4) and r["traded"] == 4.6e7 and r["call"] == "Wait"   # 5.3% is below the 6.5% bond
+
+
+def test_a_trust_that_trades_too_little_is_a_wait():
+    out = discover.reits(gsec=0.065, trusts_fn=lambda: [("THIN", "Thin Trust", "InvIT")], card_fn=lambda s: {},
+                         prices_fn=lambda: {"THIN": (100.0, 6e5)}, payouts_fn=lambda s: 9.7)
+    assert out[0]["call"] == "Wait" and out[0]["thin"]
+
+
+def test_lock_in_reads_plainly():
+    assert discover.years_text(9.58333) == "9 years 7 months" and discover.years_text(1) == "1 year" and discover.years_text(5) == "5 years"

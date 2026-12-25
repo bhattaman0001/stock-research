@@ -476,3 +476,108 @@ def _my_money() -> None:
                 st.rerun()
         st.caption("Each verdict then says how much to put in: up to 8% on a strong share, 2.5-20% on a bond by its rating, "
                    "never more than 25% in one industry, counting what you already hold.")
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _bond_list(slab: float, gsec: float | None) -> dict:
+    from stock_research import discover
+    return discover.bonds(slab, gsec)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _etf_list() -> dict:
+    from stock_research import discover
+    return discover.etfs()
+
+
+def _calls(df: pd.DataFrame, col: str = "Call") -> pd.DataFrame:
+    """The call column coloured like the verdicts: green to buy, grey to wait, red not to."""
+    tone = {"Invest": "🟢", "Buy": "🟢", "Invest small": "🟢", "Buy a small part": "🟢", "Wait": "⚪", "Not enough data": "⚪", "Don't invest": "🔴"}
+    df[col] = [f"{tone.get(c, '⚪')} {c}" for c in df[col]]
+    return df
+
+
+@st.dialog("Find investments", width="large")
+def _discover_dialog() -> None:
+    """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
+    a single search would give. Every figure is worked out by Python from AMFI, NSE and Yahoo data (discover.py)."""
+    from stock_research import allocation, discover, fixed_income, fund_rank
+    slab = allocation.profile()["slab"]
+    g = fixed_income.gsec_yield()
+    gsec = g[0] if g else None
+    st.caption(f"Worked out from live data · your tax slab {slab:g}% · 10-year government bond {gsec:.2%}" if gsec else
+               f"Worked out from live data · your tax slab {slab:g}% · government bond yield not available")
+    t_bonds, t_funds, t_etfs, t_reits, t_schemes = st.tabs(["Bonds", "Mutual funds", "ETFs", "REITs & InvITs", "Government schemes"])
+    with t_bonds:
+        st.caption("Bonds traded on NSE today, A series and above. Yield if held to maturity, worked out from today's price, coupon and "
+                   "maturity; after your tax; one bond per borrower. Search a bond's name above for the full rating check before buying.")
+        try:
+            groups = _bond_list(slab, gsec)
+        except Exception as exc:
+            st.warning(f"NSE's bond list could not be read: {type(exc).__name__}. Try again in a few minutes.")
+            groups = {}
+        names = {"AAA": "AAA-rated series", "AA": "AA-rated series (AA+, AA, AA-)", "A": "A-rated series (A+, A, A-)"}
+        for s in discover.SERIES:
+            st.markdown(f"**{names[s]}**")
+            rows = groups.get(s) or []
+            if not rows:
+                st.caption("None traded enough today.")
+                continue
+            st.table(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": f"{b['matures']:%b %Y}",
+                                           "Yield": f"{b['ytm']:.2%}", "After your tax": f"{b['after_tax']:.2f}%",
+                                           "Over govt bond": f"{b['spread'] * 100:+.2f} pts" if b["spread"] is not None else "—",
+                                           "Traded today": _amt(b["traded"]), "Call": b["call"]} for b in rows])),
+                     hide_index=True, border="horizontal")
+    with t_funds:
+        cat = st.selectbox("Category", list(fund_rank.CATEGORIES), key="disc_cat")
+        st.caption("Ranked on the last 3 years of daily NAVs: SIP return, steadiness, worst fall. Only Direct-Growth plans.")
+        try:
+            rows = discover.funds(cat)
+            st.table(_calls(pd.DataFrame([{"Fund": f["name"], "Rank": f"{f['rank']} of {f['of']}", "Score": f"{f['score']:.0f}/100",
+                                           "3-year return": f"{f['return_3y']:.1%} a year" if f["return_3y"] is not None else "—",
+                                           "Worst fall": f"{f['worst_fall']:.0%}" if f["worst_fall"] is not None else "—",
+                                           "Call": f["call"]} for f in rows])), hide_index=True, border="horizontal")
+        except Exception as exc:
+            st.warning(f"This category could not be ranked: {type(exc).__name__}.")
+    with t_etfs:
+        st.caption("Every ETF on NSE trading ₹1 crore+ a day, grouped by what it holds, best 1-year return first. Price above its real "
+                   "value (NAV) by more than 3% is a Wait.")
+        try:
+            groups = _etf_list()
+        except Exception as exc:
+            st.warning(f"NSE's ETF list could not be read: {type(exc).__name__}.")
+            groups = {}
+        for t in ("broad", "sector", "international", "gold", "silver", "debt"):
+            if rows := groups.get(t):
+                st.markdown(f"**{t.title() if t != 'debt' else 'Debt and liquid'}**")
+                st.table(_calls(pd.DataFrame([{"ETF": e["symbol"], "Tracks": e["tracks"], "Price": _money(e["price"]),
+                                               "vs real value": f"{e['premium']:+.1%}" if e["premium"] is not None else "—",
+                                               "1-year return": f"{e['return_1y']:+.1%}" if e["return_1y"] is not None else "—",
+                                               "Call": e["call"]} for e in rows])), hide_index=True, border="horizontal")
+    with t_reits:
+        st.caption("Every REIT and InvIT listed on NSE, judged on payout yield against the government bond, whether its cash covers the "
+                   "payout, and its debt. Reads each trust's statements, about a minute.")
+        done = st.session_state.get("disc_reits")
+        if st.button("Work it out" if not done else "Work it out again", key="disc_reits_go", icon=":material/calculate:"):
+            bar = st.progress(0.0)
+            done = {"day": date.today().isoformat(), "rows": discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))}
+            st.session_state["disc_reits"] = done
+            bar.empty()
+        if done and done.get("day") != date.today().isoformat():
+            done = None                                  # yesterday's list: work it out again
+        if done:
+            st.caption(f"Worked out {done['day']}")
+            st.table(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
+                                           "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
+                                           "Payout of its cash": f"{r['payout_of_cash']:.0%}" if r["payout_of_cash"] is not None else "—",
+                                           "Debt to assets": f"{r['debt_to_assets']:.0%}" if r["debt_to_assets"] is not None else "—",
+                                           "Traded today": _amt(r["traded"]) if r.get("traded") else "—",
+                                           "Call": r["call"]} for r in done["rows"]])), hide_index=True, border="horizontal")
+            st.caption("Payout yield is the last 12 months' payouts over today's price. A trust trading under ₹1 crore a day is a Wait: you may not get a fair price. Where Yahoo has no statements, the price and payouts "
+                       "come from NSE and cash cover and debt show —: those trusts cannot get more than Invest small.")
+    with t_schemes:
+        st.caption("Government savings schemes at this quarter's rates, by what they pay after your tax.")
+        st.table(_calls(pd.DataFrame([{"Scheme": s["name"], "Rate": f"{s['rate']:g}%",
+                                       "After your tax": f"{s['after_tax']:.2f}%" + (" (tax-free)" if s["tax_free"] else ""),
+                                       "Locked for": discover.years_text(s["years"]), "Who can open it": s["who"], "Call": s["call"]}
+                                      for s in discover.schemes(slab, gsec)])), hide_index=True, border="horizontal")

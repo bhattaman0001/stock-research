@@ -373,7 +373,7 @@ ETF_TYPES = [   # (type, pattern on the name), checked in this order: a sector E
     ("gold", re.compile(r"\bgold", re.I)),
     ("silver", re.compile(r"\bsilver", re.I)),
     ("international", re.compile(r"nasdaq|s&p|hang ?seng|nyse|\bus\b|global|international|world|fang|china|japan", re.I)),
-    ("debt", re.compile(r"\bgilt|bharat bond|liquid|g-?sec|sdl|bond|treasury|money market|overnight", re.I)),
+    ("debt", re.compile(r"\bgilt|bharat bond|liquid|g-?sec|sdl|bond|treasury|money market|overnight|1d rate", re.I)),
     ("sector", re.compile(r"\bit\b|bank|pharma|psu|infra|auto|fmcg|energy|consum|realty|metal|media|health|financial|cpse|bharat 22|"
                           r"momentum|quality|alpha|value|dividend|low vol|esg|digital|manufactur|defen[cs]e|tourism|capital market|"
                           r"commodit|services|innovation|ev\b|rail", re.I)),
