@@ -105,7 +105,8 @@ def check(m: dict, refresh: bool = True) -> dict:
         long_run = verdict.decide({"kind": "bank" if pb else "stock", "quality": {"score": score}, "flags": flags, "value": val, "snap": snap,
                                    "metrics": metrics, "sector": sector, "industry": m.get("industry", "")})
         row.update(long_call=long_run["call"] if long_run else None, long_hold=long_run["hold"] if long_run else "",
-                   debt_equity=metrics.get("debt_equity"), lender=pb, equity_to_assets=metrics.get("equity_to_assets"))
+                   debt_equity=metrics.get("debt_equity"), lender=pb,
+                   equity_to_assets=metrics.get("equity_to_assets") or (fundamentals.equity_to_assets(sym) if pb else None))
     except Exception as exc:
         row["error"] = f"{type(exc).__name__}: {str(exc)[:80]}"
     return row

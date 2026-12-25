@@ -124,3 +124,31 @@ def test_bank_bad_loan_figures_are_read_from_nse_and_used_only_when_recent():
     old = {"resCmpData": [dict(feed["resCmpData"][0], re_to_dt="31-DEC-2024")]}
     assert fundamentals.bank_quality("HDFCBANK", get=lambda path: old, today=date(2026, 12, 25)) == {}       # two years old: not used
     assert fundamentals.bank_quality("BAJFINANCE", get=lambda path: {"resCmpData": [{"re_to_dt": "30-SEP-2026"}]}, today=date(2026, 12, 25)) == {}
+
+
+def _stmt(rows: dict, years: list[str]) -> pd.DataFrame:
+    return pd.DataFrame(rows, index=pd.to_datetime(years)).T
+
+
+def test_a_lenders_equity_share_is_read_from_its_balance_sheet(monkeypatch):
+    bal = _stmt({"Stockholders Equity": [8.0, 10.0], "Total Assets": [100.0, 110.0]}, ["2025-03-31", "2026-03-31"])
+    monkeypatch.setattr(fundamentals, "load_statement", lambda s, k: bal if k == "balance" else pd.DataFrame())
+    assert round(fundamentals.equity_to_assets("BK"), 4) == round(10 / 110, 4)        # the newest year
+
+
+def test_a_lenders_average_return_pairs_each_years_profit_with_that_years_equity(monkeypatch):
+    years = ["2022-03-31", "2023-03-31", "2024-03-31", "2025-03-31", "2026-03-31"]
+    inc = _stmt({"Net Income": [10.0, 12.0, 14.0, 16.0, 18.0]}, years)
+    bal = _stmt({"Stockholders Equity": [100.0, 100.0, 100.0, 100.0]}, years[:4])          # newest balance sheet missing
+    monkeypatch.setattr(fundamentals, "load_statement", lambda s, k: inc if k == "income" else bal)
+    monkeypatch.setattr(fundamentals, "load_metrics", lambda s: [{"metric": "pb", "value": 2.0}, {"metric": "roe", "value": 0.15}])
+    monkeypatch.setattr(fundamentals, "load_info", lambda s: {})
+    v = valuation.lender_value("BK", 200.0)
+    assert round(v["inputs"]["roe"], 4) == 0.13                     # 10,12,14,16 over 100 each, not shifted by a year
+
+
+def test_a_typed_in_bank_figure_is_not_replaced_by_nse():
+    from stock_research import research
+    manual = {"BK": {"gross_npa": (0.05, "2026-09-30", "typed")}}
+    research._add_bank_quality("BK", manual, lambda s: {"gross_npa": (0.01, "2026-09-30", "NSE"), "net_npa": (0.004, "2026-09-30", "NSE")})
+    assert manual["BK"]["gross_npa"][2] == "typed" and manual["BK"]["net_npa"][2] == "NSE"

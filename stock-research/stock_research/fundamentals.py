@@ -559,3 +559,13 @@ def bank_quality(symbol: str, get=None, today=None) -> dict:
         if v > 0:
             out[key] = (round(v / 100, 6), day, src)
     return out
+
+
+def equity_to_assets(symbol: str) -> float | None:
+    """A lender's own money as a share of everything it holds, from its newest balance sheet (None when either figure is missing)."""
+    bal = load_statement(symbol, "balance")
+    eq, assets = series(bal, "Stockholders Equity", "Common Stock Equity"), series(bal, "Total Assets")
+    both = pd.concat([eq, assets], axis=1, join="inner").dropna()
+    if both.empty or not both.iloc[-1, 1]:
+        return None
+    return float(both.iloc[-1, 0] / both.iloc[-1, 1])

@@ -21,6 +21,13 @@ from stock_research import assistant, fundamentals, llm, market_data, news, stor
 # Views of what the refresh stored (watchlist, latest prices, technicals, fundamentals, news), used to build fact sheets.
 # ====================================================================================================
 
+def _add_bank_quality(symbol: str, manual: dict, fetch=None) -> None:
+    """Fill a bank's bad-loan and capital figures from NSE where none were typed in: a typed-in figure always wins."""
+    own = manual.setdefault(symbol, {})
+    for k, v in (fetch or fundamentals.bank_quality)(symbol).items():
+        own.setdefault(k, v)
+
+
 def price_row(symbol: str) -> dict:
     df = market_data.load_prices(symbol)
     if len(df) < 2:
@@ -418,8 +425,8 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         sector = {"reit": "REIT", "bank": "Banking"}.get(kind) or fundamentals.load_info(symbol).get("sector") or "Unknown"
         try:
             manual = fundamentals.load_manual(fundamentals.MANUAL_CSV)
-            if kind == "bank" and not {"gross_npa", "capital_adequacy"} <= set(manual.get(symbol, {})):
-                manual.setdefault(symbol, {}).update(fundamentals.bank_quality(symbol))   # recent NSE figures; typed-in ones win
+            if kind == "bank":
+                _add_bank_quality(symbol, manual)
             res = fundamentals.analyse_stock(symbol, sector, manual)
             rows, quality, flags = res["metrics"], res["quality"], res["red_flags"]
         except Exception as exc:

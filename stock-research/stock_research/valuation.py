@@ -1,3 +1,4 @@
+import pandas as pd
 """Valuation: what a share is worth from the cash its business makes (a discounted cash flow, DCF), and what growth today's price
 already assumes (a reverse DCF). Pure arithmetic on the stored statements; no model.
 
@@ -161,7 +162,8 @@ def lender_value(symbol: str, price: float) -> dict:
     inc, bal = fundamentals.load_statement(symbol, "income"), fundamentals.load_statement(symbol, "balance")
     profit, equity = fundamentals.series(inc, "Net Income Common Stockholders", "Net Income"), fundamentals.series(bal, "Stockholders Equity", "Common Stock Equity")
     if len(profit) and len(equity):
-        yearly = [p / e for p, e in zip(profit.tail(5), equity.tail(5)) if e and e > 0]
+        both = pd.concat([profit, equity], axis=1, join="inner").tail(5)      # each year's profit with that same year's equity
+        yearly = [p / e for p, e in both.itertuples(index=False) if e and e > 0]
         if len(yearly) >= 3:                            # a lender's average return over up to 5 years: one good year cannot set its worth
             roe, roe_basis = sum(yearly) / len(yearly), f"average of the last {len(yearly)} years"
     seen = m.get("profit_cagr_all")
