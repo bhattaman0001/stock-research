@@ -478,6 +478,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         from stock_research import allocation, fixed_income
         try:
             card["turnover"] = float((df["close"] * df["volume"]).tail(60).mean()) if "volume" in df else None
+            card["etf"] = market_data.etf_nav(symbol) if kind != "reit" else None
             if kind == "reit":
                 g = fixed_income.gsec_yield()
                 card["verdict"] = verdict.reit_decide(card, g[0] if g else None)

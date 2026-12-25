@@ -100,3 +100,17 @@ def test_the_comparison_group_is_kept_per_price_date_not_per_calendar_day(tmp_pa
     verdict._universe.clear()
     verdict.universe_returns("nifty200", today="2026-05-20")
     assert ("nifty200", "2026-05-15") in verdict._universe             # keyed by the newest price date in the store
+
+
+def test_an_etf_trading_well_above_its_real_value_waits():
+    from stock_research import market_data
+    rows = [{"symbol": "MON100", "ltP": "283.45", "nav": "252.9766", "assets": "Nasdaq100"},
+            {"symbol": "NIFTYBEES", "ltP": "288.76", "nav": "291.3309", "assets": "Nifty 50"}]
+    mon = market_data.etf_nav("MON100", rows_fn=lambda: rows)
+    assert round(mon["premium"], 3) == 0.120 and mon["underlying"] == "Nasdaq100"
+    c = {"name": "Motilal Oswal Nasdaq 100 ETF", "kind": "etf", "turnover": 12e7, "return_6m": 0.1, "etf": mon}
+    v = verdict.etf_decide(c, [i / 100 for i in range(-50, 50)])
+    assert v["call"] == "Wait" and any("12% above" in r for r in v["reasons"])
+    nifty = market_data.etf_nav("NIFTYBEES", rows_fn=lambda: rows)
+    v2 = verdict.etf_decide({"name": "NIFTYBEES", "kind": "etf", "turnover": 2e9, "etf": nifty}, [])
+    assert v2["call"] == "Invest" and v2["type"] == "broad"          # typed from the index it tracks even with a bare symbol

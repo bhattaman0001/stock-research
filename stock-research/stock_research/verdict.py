@@ -356,9 +356,14 @@ def etf_type(name: str, kind: str) -> str:
     return next((t for t, rx in ETF_TYPES if rx.search(name or "")), "broad")
 
 
+MAX_PREMIUM = 0.03                     # paying more than 3% above what an ETF holds is paying for nothing
+
+
 def etf_decide(card: dict, universe: list[float]) -> dict:
-    """Invest or not in an ETF, from what it holds (read from its name) and whether it trades enough to buy and sell at a fair price."""
-    t = etf_type(card.get("name", ""), card.get("kind", "etf"))
+    """Invest or not in an ETF, from what it holds (its name and the index it tracks), whether it trades enough to buy and sell at a
+    fair price, and whether its price is far above the value of what it holds."""
+    nav = card.get("etf") or {}
+    t = etf_type(f"{card.get('name', '')} {nav.get('underlying', '')}", card.get("kind", "etf"))
     def out(call, hold, reasons):
         return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": None, "reasons": reasons, "business": None, "price": None,
                 "type": t}
@@ -366,6 +371,9 @@ def etf_decide(card: dict, universe: list[float]) -> dict:
     if turnover is not None and turnover < MIN_TURNOVER:
         return out("Don't invest", "", [f"Only about ₹{turnover / 1e7:.1f} crore trades a day: you may not get a fair price when you buy "
                                         "or sell. A bigger ETF on the same index is better."])
+    if nav.get("premium") is not None and nav["premium"] > MAX_PREMIUM:
+        return out("Wait", "", [f"It trades at ₹{nav['price']:,.2f}, {nav['premium']:.0%} above the value of what it holds (₹{nav['nav']:,.2f} a "
+                                "unit): you would pay for more than you get. Wait until the gap closes, or buy the matching index fund."])
     if t == "sector":
         ret = card.get("return_6m")
         if ret is not None and len(universe) >= MIN_RANKED and sum(r < ret for r in universe) / len(universe) >= TOP:

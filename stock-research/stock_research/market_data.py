@@ -364,3 +364,29 @@ def live_quote(symbol: str, history=None, now: datetime | None = None) -> dict |
             "price": price, "open": float(bars["open"].iloc[0]), "high": float(bars["high"].max()), "low": float(bars["low"].min()),
             "volume": float(bars["volume"].sum()), "prev_close": prev, "change_pct": (price / prev - 1) * 100 if prev else None,
             "bars": five}
+
+
+# ---------------------------------------------------------------- ETF value (NSE)
+# NSE's ETF list gives each ETF's last price and its NAV (the value of what it holds, per unit, as of the last evening) and the index
+# it tracks. A price well above the NAV means paying for more than you get, common in overseas ETFs when fund limits are reached.
+
+_etf_rows: dict = {}
+
+
+def _nse_etf_rows() -> list[dict]:
+    import time as _t
+    if _etf_rows.get("at", 0) < _t.time() - 3600:
+        from stock_research import ipo
+        d = ipo._get("/api/etf")
+        _etf_rows.update(at=_t.time(), rows=d.get("data", d) if isinstance(d, dict) else d)
+    return _etf_rows["rows"]
+
+
+def etf_nav(symbol: str, rows_fn=None) -> dict | None:
+    """{'price', 'nav', 'premium', 'underlying'} for an NSE ETF, or None when NSE does not list it or gives no NAV."""
+    try:
+        row = next((r for r in (rows_fn or _nse_etf_rows)() if r.get("symbol") == symbol.upper()), None)
+        price, nav = float(str(row["ltP"]).replace(",", "")), float(str(row["nav"]).replace(",", ""))
+    except Exception:
+        return None
+    return {"price": price, "nav": nav, "premium": price / nav - 1 if nav else None, "underlying": row.get("assets") or ""}
