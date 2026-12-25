@@ -12,6 +12,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
+from stock_research import sources
 from stock_research import config, fixed_income, market_data, news
 
 
@@ -26,6 +27,7 @@ from stock_research import config, fixed_income, market_data, news
 API = "https://api.mfapi.in/mf"
 
 
+@sources.track("amfi")
 def _get(url: str):
     req = urllib.request.Request(url, headers=news.UA)
     with urllib.request.urlopen(req, timeout=15, context=config.SSL_CONTEXT) as r:

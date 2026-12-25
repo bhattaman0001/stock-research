@@ -25,6 +25,7 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
+from stock_research import sources
 from stock_research import market_data, news, storage
 
 _SCHEMA = """
@@ -38,6 +39,7 @@ def _connect():
     return conn
 
 
+@sources.track("nse")
 def _get(path: str, get=None) -> object:
     return json.loads((get or news._nse)(news.NSE + path))
 

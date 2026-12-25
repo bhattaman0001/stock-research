@@ -16,6 +16,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
+from stock_research import sources
 from stock_research import config, fixed_income, news, storage
 
 log = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ def _remember(query: str, results: list[dict]) -> None:
         conn.execute("INSERT OR REPLACE INTO search_cache VALUES (?, ?, ?)", (query, time.time(), json.dumps(results)))
 
 
+@sources.track("web")
 def web_search(query: str, get=None) -> list[dict]:
     """[{url, title}] from one DuckDuckGo search (the lite page needs no key). Raises SearchBlocked on a bot check."""
     body = (get or _get)(SEARCH_URL + urllib.parse.quote(query))[0].decode("utf-8", "ignore")

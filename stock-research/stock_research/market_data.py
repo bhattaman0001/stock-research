@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yfinance as yf
 
+from stock_research import sources
 from stock_research import config
 
 
@@ -167,6 +168,7 @@ def last_date(symbol: str) -> pd.Timestamp | None:
 log = logging.getLogger(__name__)
 
 
+@sources.track("yahoo")
 def _download(symbol: str, start: date) -> pd.DataFrame:
     # auto_adjust=True -> prices already adjusted for splits/bonus/dividends
     df = yf.download(config.yahoo_ticker(symbol), start=start.isoformat(), auto_adjust=True,

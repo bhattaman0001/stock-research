@@ -13,6 +13,7 @@ import re
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from stock_research import sources
 
 CARE_URL = "https://www.careratings.com"
 ICRA_URL = "https://www.icra.in"
@@ -24,6 +25,7 @@ PER_AGENCY = 3
 _crisil_names: dict = {}
 
 
+@sources.track("agencies")
 def _get(url: str) -> tuple[bytes, str]:
     from stock_research import bond_research
     return bond_research._get(url)

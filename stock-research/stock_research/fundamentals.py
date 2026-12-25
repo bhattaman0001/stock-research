@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from stock_research import sources
 from stock_research import config, market_data
 
 
@@ -136,6 +137,7 @@ INFO_KEYS = ["trailingPE", "forwardPE", "priceToBook", "enterpriseToEbitda", "ma
 SOURCE = "yfinance"
 
 
+@sources.track("yahoo")
 def fetch_fundamentals(symbol: str) -> dict:
     t = yf.Ticker(config.yahoo_ticker(symbol))
     n = {

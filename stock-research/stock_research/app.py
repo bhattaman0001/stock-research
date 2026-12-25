@@ -891,6 +891,9 @@ def page_home() -> None:
                                  help="Every model installed in Ollama is listed. gemma4 (the default) cites more facts and compares options more fully; qwen2.5 is about "
                                       "twice as fast. The model only writes up: all numbers are worked out by Python.")
             _warm(config.GENERAL_MODEL if _installed(config.GENERAL_MODEL) else model)    # the first thing any message uses
+        from stock_research import sources
+        st.caption("Data sources this session (as of the last result shown):")
+        st.markdown("  \n".join(sources.lines()))
     rows = _history_rows()
     _history_sidebar(rows)
     prompt = _prompt()

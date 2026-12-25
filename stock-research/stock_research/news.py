@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pdfplumber
 
+from stock_research import sources
 from stock_research import config, llm, storage
 
 
@@ -30,6 +31,7 @@ UA = {"User-Agent": "Mozilla/5.0 (personal research script)"}
 RETRY_WAITS = (2, 5)                                   # seconds before the 2nd and 3rd try; Google sometimes answers 429/503 for a moment
 
 
+@sources.track("news")
 def _fetch(url: str) -> bytes:
     for wait in (*RETRY_WAITS, None):
         try:
