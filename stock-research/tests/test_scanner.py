@@ -124,3 +124,24 @@ def test_find_shares_ranks_against_nifty_200_like_the_card(monkeypatch):
     ms = lambda k: [{"symbol": s, "name": s, "industry": ""} for s in ("TOP", "OUT2")]
     calls = {r["symbol"]: r["short_call"] for r in scanner.run_scan("nifty500", members_fn=ms, workers=1, day="2026-12-02")["rows"]}
     assert calls == {"TOP": "Invest", "OUT2": "Wait"}             # same ranking as the card; outside Nifty 200 is not an untested Invest
+
+
+def share(sym, industry, score=80, flags=0, de=0.3, r1=0.10, long="Invest", lender=False, error=None):
+    return {"symbol": sym, "name": sym, "industry": industry, "error": error, "score": score, "flags": flags, "debt_equity": de,
+            "lender": lender, "return_1y": r1, "return_6m": 0.05, "long_call": long, "long_hold": "3-5 years", "short_call": "Wait"}
+
+
+def test_industries_are_ranked_for_the_long_run_with_their_best_safe_shares():
+    rows = [share("IT1", "IT", r1=0.10), share("IT2", "IT", r1=0.30), share("IT3", "IT", r1=0.20), share("IT4", "IT", r1=0.50, de=1.5),
+            share("BK1", "Financial Services", lender=True, de=6.0, r1=0.25), share("BK2", "Financial Services", long="Wait", r1=0.05),
+            share("BK3", "Financial Services", long="Don't invest", score=50),
+            share("PW1", "Power", long="Don't invest", score=40, r1=0.60), share("PW2", "Power", de=None),
+            share("ERR", "Power", error="boom")]
+    out = scanner.by_industry(rows)
+    assert [g["industry"] for g in out] == ["IT", "Financial Services", "Power"]            # 4/4 long-run Invest, then 1/3, then 1/2... by share
+    it = out[0]
+    assert (it["shares"], it["safe"], it["thin"]) == (4, 3, False) and [s["symbol"] for s in it["top"]] == ["IT2", "IT3", "IT1"]   # IT4 owes too much
+    fin = out[1]
+    assert [s["symbol"] for s in fin["top"]] == ["BK1", "BK2"]                              # a lender's debt does not count against it
+    pw = out[2]
+    assert pw["thin"] and pw["safe"] == 0 and pw["top"] == [] and pw["shares"] == 2           # missing debt is not safe; the error row is left out

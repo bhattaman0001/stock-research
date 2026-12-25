@@ -223,3 +223,36 @@ if __name__ == "__main__":
     print(f"\n{INDEXES[key]}: {len(res['rows'])} checked, {res['failed']} failed")
     for r in [r for r in res["rows"] if not r["error"]][:15]:
         print(f"{r['passed']}/{r['out_of']}  {r['symbol']:<12} score {r['score'] or 0:>3.0f}  strong {r['strong']!s:<5} fair {r['fair']!s:<5} rising {r['rising']!s:<5}")
+
+
+# ---------------------------------------------------------------- by industry
+# Safe = a strong, low-debt business: health 65+, at most one warning sign, debt below its own equity. Banks and other lenders are
+# exempt from the debt test (borrowing is their business). Industries are ranked by how many of their companies are a long-run Invest,
+# then by their median 1-year return; an industry with fewer than THIN shares is only a rough guide and comes after the rest.
+
+SAFE_SCORE, SAFE_DEBT, THIN, TOP_SAFE = 65, 1.0, 3, 3
+
+
+def is_safe(r: dict) -> bool:
+    debt_ok = r.get("lender") or (r.get("debt_equity") is not None and r["debt_equity"] < SAFE_DEBT)
+    return (r.get("score") or 0) >= SAFE_SCORE and (r.get("flags") or 0) <= 1 and bool(debt_ok)
+
+
+def by_industry(rows: list[dict]) -> list[dict]:
+    """[{'industry', 'shares', 'safe', 'long_invest', 'health', 'return_1y', 'thin', 'top': [rows]}], best industry first."""
+    import statistics
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        if not r.get("error"):
+            groups.setdefault(r.get("industry") or "Other", []).append(r)
+    out = []
+    for name, rs in groups.items():
+        scores = [r["score"] for r in rs if r.get("score") is not None]
+        rets = [r["return_1y"] for r in rs if r.get("return_1y") is not None]
+        safe = [r for r in rs if is_safe(r)]
+        out.append({"industry": name, "shares": len(rs), "safe": len(safe),
+                    "long_invest": sum(r.get("long_call") in ("Invest", "Invest small") for r in rs) / len(rs),
+                    "health": statistics.median(scores) if scores else None, "return_1y": statistics.median(rets) if rets else None,
+                    "thin": len(rs) < THIN,
+                    "top": sorted(safe, key=lambda r: -(r.get("return_1y") if r.get("return_1y") is not None else -9))[:TOP_SAFE]})
+    return sorted(out, key=lambda g: (g["thin"], -g["long_invest"], -(g["return_1y"] if g["return_1y"] is not None else -9)))
