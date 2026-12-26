@@ -4,6 +4,8 @@ A free, local research tool for Indian investments (NSE/BSE). For any investment
 
 **Python works out every number.** A local model run with Ollama (`gemma4:12b` by default) only writes the explanation, citing the facts Python gave it. If a draft uses a number that isn't in the facts, Python sends it back for one rewrite.
 
+![A share's analysis: the verdict, scorecard and worth ruler for ITC](../docs/images/share-card.png)
+
 > A personal tool, not investment advice. The rules are simple, tested on past data, and can be wrong.
 
 ## Setup

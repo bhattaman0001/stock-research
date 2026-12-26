@@ -4,6 +4,8 @@ A personal research app for Indian investments. It helps answer three questions 
 
 **Python works out every number.** A local language model (run with [Ollama](https://ollama.com)) only writes the explanation around them, so no figure is made up. Everything uses free data (NSE, BSE, AMFI, Yahoo Finance) and runs on your own machine.
 
+![A share's analysis: the verdict, scorecard and worth ruler for ITC](docs/images/share-card.png)
+
 > This is a personal tool, not investment advice. Its rules are simple, tested on past data, and can be wrong.
 
 ## What it covers
