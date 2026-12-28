@@ -63,6 +63,7 @@ Pick a type, type a name, and pick the match you mean. You get its full analysis
 - **Track record:** every call the app shows is recorded once a day, checked when it falls due, and graded.
 - **IPOs:** open, upcoming and recently listed IPOs from NSE.
   - **Apply or skip,** based on about 580 past mainboard IPOs.
+  - **Read IPO documents:** a background scan that reads each open and upcoming IPO's offer document (every risk headline, what the money is for, finances, business, litigation) and recent news, about 3 minutes each. Points cite the RHP's printed page.
   - **Listing day:** the likely range, and how long to hold.
   - **Lock-in** dates.
 

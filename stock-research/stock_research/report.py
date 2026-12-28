@@ -133,18 +133,25 @@ def _who(card) -> dict | None:
 def _reading(card) -> dict | None:
     if "reading" not in card:
         return None
+    return reading_section(card)
+
+
+def reading_section(card, heading: str = "What the filings and news say", empty: str = "Not read yet: use Read news and filings.",
+                    source: str = "filings and headlines", what: str = "filings") -> dict:
+    """The model's checked points (good, bad, notice, watch) with document and page, its tone, and when it was read."""
     r, running = card.get("reading"), card.get("reading_running")
     if not r:
-        note = "Reading the filings now; this section fills in when it is done." if running else "Not read yet: use Read news and filings."
-        return _section("reading", "What the filings and news say", note=note)
+        note = f"Reading the {what} now; this section fills in when it is done." if running else empty
+        return _section("reading", heading, note=note)
     s = r["summary"]
     rows = [{"": label, "Point": p["text"], "From": f"{p['doc']}, p. {p['page']}"}
             for f, label in (("good", "Good"), ("bad", "Bad"), ("notice", "Notice"), ("watch", "Watch")) for p in s.get(f, [])]
     tone = s.get("tone") or {}
-    note = f"Read {r['at'][:10]} from {len(r['docs'])} filings and headlines (news is not verified)."
+    note = f"Read {r['at'][:10]} from {len(r['docs'])} {source} (news is not verified)." if source == "filings and headlines" else \
+        f"Read {r['at'][:10]} from {source} (news is not verified)."
     if running:
-        note = "Reading newer filings now. " + note
-    return _section("reading", "What the filings and news say", lines=[f"Tone: {tone.get('word', 'unclear')}."],
+        note = f"Reading newer {what} now. " + note
+    return _section("reading", heading, lines=[f"Tone: {tone.get('word', 'unclear')}."],
                     tables=[{"title": "Points", "rows": rows, "alt": "Good, bad, notice and watch points with their document and page"}] if rows else [],
                     note=note)
 

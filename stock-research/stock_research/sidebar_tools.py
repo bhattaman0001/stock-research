@@ -343,6 +343,7 @@ def _ipo_dialog() -> None:
         _ipo_build_status(len(hist), job.get("running", False))
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")[:-1]          # refetch from NSE at most every 10 minutes
     rows = _ipo_issues(stamp)
+    _ipo_reading_button()
     tab = st.segmented_control("Show", ["Open now", "Closed, listing soon", "Upcoming", "Recently listed"], default="Open now", key="ipo_tab") or "Open now"
     if tab == "Recently listed":
         _ipo_recent(hist)
@@ -408,11 +409,42 @@ def _ipo_dialog() -> None:
         st.markdown("\n".join(f"- **{pd.Timestamp(x['date']):%d %b %Y}**: {x['what']}" for x in v["dates"]))
     for f in v["flags"]:
         st.caption(f":material/warning: {f}")
+    if tab in ("Open now", "Upcoming"):
+        _ipo_reading_view(pick["symbol"])
     if d.get("rhp"):
         st.caption(f"[Offer document (RHP) from NSE]({d['rhp']}) · lead managers: {d.get('managers') or 'n/a'} · registrar: {d.get('registrar') or 'n/a'}")
     rc = f"; institutional demand and listing gain move together (rank correlation {v['rank_corr']:.2f})" if v.get("rank_corr") else ""
     st.caption(f"From {v['evidence_n']} past mainboard IPOs on NSE since 2016{rc}. Figures from NSE, prices from Yahoo; the history is updated when you "
                "open this window after new listings.")
+
+
+def _ipo_reading_button() -> None:
+    """Read IPO documents: the offer document and news of every open and upcoming IPO, read in the background, one at a time;
+    a line shows progress while it runs."""
+    from stock_research import ipo_reading, reading
+    if st.button("Read IPO documents", icon=":material/menu_book:", key="ipo_read",
+                 help="Reads each open and upcoming IPO's offer document (risk headlines, what the money is for, finances, business, "
+                      "litigation) and recent news with the local model, about 3 minutes each. Keep the laptop on; you can close this window."):
+        if not ipo_reading.start():
+            st.warning("Already reading (shares or IPOs); start again when it finishes.", icon=":material/hourglass_top:")
+
+    @st.fragment(run_every=5 if reading.status()["running"] else None)
+    def _line() -> None:
+        job = reading.status()
+        if job["running"] and job["current"].startswith("IPO:"):
+            st.caption(f":material/menu_book: Reading {job['current'][4:]} ({job['done'] + 1} of {job['total']}): {job.get('step') or 'starting'}")
+    _line()
+
+
+def _ipo_reading_view(symbol: str) -> None:
+    """What the offer document and news say about this IPO, if it has been read. Shown only; not used in the call."""
+    from stock_research import reading, report, report_view, rhp
+    key = rhp.key(symbol)
+    card = {"reading": reading.latest(key), "reading_running": reading.status().get("current") == key}
+    report_view._draw(report.reading_section(card, heading="What the offer document and news say",
+                                             empty="Not read yet: use Read IPO documents.", source="the offer document and headlines",
+                                             what="offer document"))
+    st.caption("Shown only; not used in the apply/skip call. RHP page numbers are the printed ones.")
 
 
 def _ipo_build_status(have: int, running: bool) -> None:

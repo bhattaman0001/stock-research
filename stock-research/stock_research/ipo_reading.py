@@ -64,4 +64,6 @@ def read_one(key: str, ask=None, progress=None) -> None:
 def start(ask=None) -> bool:
     """Read every open and upcoming IPO in the background. False if a reading job (shares or IPOs) is already running."""
     from stock_research import reading
+    if reading.status()["running"]:                    # checked before asking NSE for the list
+        return False
     return reading.start([t["key"] for t in targets()], ask=ask, one=read_one)
