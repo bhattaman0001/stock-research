@@ -146,3 +146,9 @@ def test_nse_data_never_changes_the_call(monkeypatch):
     assert down["nse"] == {"price": None, "delivery": None, "holding": []} and down["market_flows"] is None
     for key in ("verdict", "short", "three", "holding"):
         assert up.get(key) == down.get(key)
+
+
+def test_a_holiday_file_that_is_really_the_day_before_is_not_counted():
+    # NSE answers a holiday's address with the previous trading day's file; its DATE1 column gives it away
+    assert nse_data.bhavcopy(date(2026, 12, 25), get=_get_for({"25122026": DAY24})) is None
+    assert nse_data.latest_days(2, today=date(2026, 12, 25), get=_get_for({"25122026": DAY24, "24122026": DAY24})) == [date(2026, 12, 24)]

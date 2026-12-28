@@ -36,13 +36,22 @@ def _num(text) -> float | None:
         return None
 
 
-def _parse(data: bytes) -> list[dict]:
+def _parse(data: bytes, day: date | None = None) -> list[dict]:
+    """EQ rows of a bhavcopy file. With `day`, rows dated another day are dropped: NSE answers a holiday's address with the
+    previous trading day's file, and its DATE1 column is the only sign."""
+    from datetime import datetime
     reader = csv.DictReader(io.StringIO(data.decode("utf-8", "replace")), skipinitialspace=True)
     out = []
     for r in reader:
         r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
         if r.get("SERIES") != "EQ":
             continue
+        if day is not None:
+            try:
+                if datetime.strptime(r.get("DATE1", ""), "%d-%b-%Y").date() != day:
+                    continue
+            except ValueError:
+                continue
         out.append({"symbol": r["SYMBOL"], "series": "EQ", "close": _num(r.get("CLOSE_PRICE")), "traded_qty": _num(r.get("TTL_TRD_QNTY")),
                     "deliv_qty": _num(r.get("DELIV_QTY")), "deliv_pct": _num(r.get("DELIV_PER"))})
     return out
@@ -52,7 +61,7 @@ def _library(day: date) -> list[dict]:
     """The backup route: nselib reads the same NSE file."""
     from nselib import capital_market
     df = capital_market.bhav_copy_with_delivery(day.strftime("%d-%m-%Y"))
-    return _parse(df.to_csv(index=False).encode())
+    return _parse(df.to_csv(index=False).encode(), day)
 
 
 def _stored(day: date) -> list[dict]:
@@ -70,7 +79,7 @@ def bhavcopy(day: date, get=None) -> list[dict] | None:
         from stock_research import news
         get = lambda url: news._nse(url, False)
     url = ARCHIVE.format(stamp=day.strftime("%d%m%Y"))
-    got = nse_gateway.fetch(f"bhav:{day.isoformat()}", own=lambda: _parse(get(url)), library=lambda: _library(day), max_age_days=3650)
+    got = nse_gateway.fetch(f"bhav:{day.isoformat()}", own=lambda: _parse(get(url), day), library=lambda: _library(day), max_age_days=3650)
     rows = got["data"]
     if not rows:
         return None
