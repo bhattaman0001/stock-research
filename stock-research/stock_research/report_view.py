@@ -36,7 +36,7 @@ def _chart(sec: dict) -> None:
     st.echarts_chart(
         {"title": {"text": c["title"], "textStyle": {"fontSize": 13, "fontWeight": 500}},
          "dataset": {"source": data},
-         "tooltip": {"trigger": "axis", "valueFormatter": "%.1f"},
+         "tooltip": {"trigger": "axis"},
          "legend": {"bottom": 0},
          "grid": {"left": 40, "right": 16, "top": 40, "bottom": 40},
          "xAxis": {"type": "category"},
@@ -57,17 +57,28 @@ def _draw(sec: dict) -> None:
         st.caption(sec["note"])
 
 
-def _reading_section(card: dict) -> None:
-    """The news-and-filings section; while the model is reading, it checks back every few seconds and fills in when done."""
+def reading_state(card: dict) -> tuple[dict, bool]:
+    """(the card with the latest saved reading, whether this share is being read right now), from the reading job itself,
+    not from the card saved when the share was opened."""
     from stock_research import reading
+    try:
+        running = reading.status().get("current") == card["symbol"]
+        return {**card, "reading": reading.latest(card["symbol"]) or card.get("reading"), "reading_running": running}, running
+    except Exception:
+        return card, False
 
-    @st.fragment(run_every=5 if card.get("reading_running") else None)
+
+def _reading_section(card: dict) -> None:
+    """The news-and-filings section; while this share is being read it checks back every few seconds, and when the reading
+    finishes it reloads the page once so it stops checking."""
+    live, running = reading_state(card)
+
+    @st.fragment(run_every=5 if running else None)
     def _live() -> None:
-        c = card
-        if card.get("reading_running"):
-            status = reading.status()
-            c = {**card, "reading": reading.latest(card["symbol"]), "reading_running": status.get("current") == card["symbol"]}
-        sec = next((s for s in report.sections(c) if s["key"] == "reading"), None)
+        now, still = reading_state(card)
+        if running and not still:
+            st.rerun(scope="app")
+        sec = next((s for s in report.sections(now) if s["key"] == "reading"), None)
         if sec:
             _draw(sec)
     _live()

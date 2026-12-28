@@ -24,6 +24,11 @@ def _crore(x) -> str:
     return f"₹{abs(x):,.0f} crore"
 
 
+def _first_upper(text: str) -> str:
+    """Capitalise the first letter only, so ROE, FII and NSE keep their capitals."""
+    return text[:1].upper() + text[1:]
+
+
 def _mark(marks: list[str]) -> str:
     marks = [m for m in marks if m]
     return "" if not marks else "❌" if "❌" in marks else "⚠️" if "⚠️" in marks else "✅"
@@ -38,7 +43,7 @@ def _call(card) -> dict:
     v, s, t = card["verdict"], card.get("short") or {}, card.get("three") or {}
     act = verdict.action(s.get("call"), v["call"])
     size = (card.get("size") or {}).get("line", "")
-    calls = " · ".join(x for x in (f"3 months: {t['call']} (weaker)" if t else "", f"6 months: {s['call']}" if s else "",
+    calls = " · ".join(x for x in (f"3m: {t['call']} (weaker)" if t else "", f"6m: {s['call']}" if s else "",
                                    f"long run: {v['call']}") if x)
     heading = f"{act['action']}: {size[0].lower() + size[1:]}" if size else act["action"]
     hold = v.get("hold") or ("6 months" if act["action"].startswith("Short-term") else "")
@@ -64,10 +69,8 @@ def _business(card, rows) -> dict | None:
 
 def _price(card, rows) -> dict | None:
     v = card.get("value") or {}
-    if not v.get("ok"):
-        return None
-    pv = rows.get("Price vs worth")
-    lines = [f"Price {pv['value']} (likely worth). {pv['note'].capitalize()}." if pv else ""]
+    pv = rows.get("Price vs worth") if v.get("ok") else None
+    lines = [f"Price {pv['value']} (likely worth). {_first_upper(pv['note'])}." if pv else ""]
     tables = []
     pe = card.get("pe") or {}
     if pe.get("today") or pe.get("history"):
@@ -83,7 +86,9 @@ def _price(card, rows) -> dict | None:
                        "rows": [{"Held for": r["horizon"], "Worst 1 in 10": _pct(r["worst_10"], True), "Middle": _pct(r["middle"], True),
                                  "Best 1 in 10": _pct(r["best_10"], True), "Ended in a loss": _pct(r["loss_share"])} for r in card["range"]],
                        "caption": "Every past stretch of the share's own history; not a forecast."})
-    return {**_section("price", "The price", pv["mark"] if pv else "", lines, tables), "ruler": verdict.ruler(v)}
+    if not pv and not tables:
+        return None
+    return {**_section("price", "The price", pv["mark"] if pv else "", lines, tables), "ruler": verdict.ruler(v) if v.get("ok") else ""}
 
 
 def _who(card) -> dict | None:
@@ -97,28 +102,27 @@ def _who(card) -> dict | None:
         return None
     lines = [owners]
     if d:
-        arrow = "above" if d["latest"] > d["average"] else "below"
-        lines.append(f"Delivery: {d['latest']:.0f}% of traded shares bought to keep, {arrow} its {d['days']}-day usual {d['average']:.0f}%.")
-    if len(h) >= 2 and h[0]["fii"] is not None and h[1]["fii"] is not None:
+        lines.append(f"Delivery {d['latest']:.0f}% bought to keep (usual {d['average']:.0f}%).")
+    if len(h) >= 2 and None not in (h[0]["fii"], h[1]["fii"], h[0]["dii"], h[1]["dii"]):
         lines.append(f"{FII} {h[0]['fii']:.1f}% ({h[0]['fii'] - h[1]['fii']:+.1f}), {DII} {h[0]['dii']:.1f}% "
-                     f"({h[0]['dii'] - h[1]['dii']:+.1f}) in {h[0]['quarter']}.")
+                     f"({h[0]['dii'] - h[1]['dii']:+.1f}), {h[0]['quarter']}.")
     if e:
-        q = lambda n: f"{n} quarter" + ("s" if n != 1 else "")
-        parts = [f"{'When' if not i else 'when'} it {word}, {'the next quarter averaged ' if not i else ''}{_pct(e[g]['next_return'], True)} ({q(e[g]['quarters'])})"
-                 for i, (g, word) in enumerate(x for x in (("rose", "rose"), ("fell", "fell")) if e[x[0]]["quarters"])]
-        lines.append("; ".join(parts).replace("When it", "When institutions' holding", 1) + ". " + nse_data.EFFECT_NOTE.format(n=e["used"]))
-    if flows:
-        lines.append(f"Market today: FII {'sold' if flows['fii_net'] < 0 else 'bought'} {_crore(flows['fii_net'])}, "
-                     f"DII {'sold' if flows['dii_net'] < 0 else 'bought'} {_crore(flows['dii_net'])}.")
+        parts = [f"{'bought more' if g == 'rose' else 'sold'}, next quarter {_pct(e[g]['next_return'], True)} ({e[g]['quarters']}q)"
+                 for g in ("rose", "fell") if e[g]["quarters"]]
+        lines.append("When institutions " + "; when they ".join(parts) + ". Past pattern, not a tested rule.")
+    flow = lambda who, x: (f"{who} {'sold' if x < 0 else 'bought'} {_crore(x)}" if x else "") if x is not None else ""
+    if flows and (said := ", ".join(p for p in (flow("FII", flows.get("fii_net")), flow("DII", flows.get("dii_net"))) if p)):
+        lines.append(f"Market today: {said}.")
     if ins:
-        b, s = ins["buys"], ins["sells"]
-        moves = f"{b['count']} buys {_crore(b['value'] / 1e7)}, {s['count']} sells {_crore(s['value'] / 1e7)}" if b["count"] or s["count"] else "none"
+        b, sl = ins["buys"], ins["sells"]
+        side = lambda x, word: f"{x['count']} {word} {_crore(x['value'] / 1e7)}" if x["count"] else ""
+        moves = ", ".join(p for p in (side(b, "buys"), side(sl, "sells")) if p) or "no buys or sells"
         big = ins["big_holders"][0] if ins["big_holders"] else None
-        lines.append(f"Insiders, 12 months: {moves}" + (f"; {big['name']} {big['side']} {big['change']}%, now {big['after']}%." if big else "."))
+        lines.append(f"Insiders (12 months): {moves}" + (f"; {big['name']} {big['side']} {big['change']}%, now {big['after']}%." if big else "."))
     chart = None
-    if len([q for q in h if q["fii"] is not None]) >= 2:
+    if len([q for q in h if None not in (q["fii"], q["dii"])]) >= 2:
         chart = {"title": "FII and DII holding by quarter", "alt": "FII and DII holding, % of shares, by quarter",
-                 "rows": [{"Quarter": q["quarter"], "FII": q["fii"], "DII": q["dii"]} for q in reversed(h) if q["fii"] is not None]}
+                 "rows": [{"Quarter": q["quarter"], "FII": q["fii"], "DII": q["dii"]} for q in reversed(h) if None not in (q["fii"], q["dii"])]}
     return _section("who", "Who is buying", "", lines, chart=chart)
 
 
@@ -133,7 +137,7 @@ def _reading(card) -> dict | None:
     rows = [{"": label, "Point": p["text"], "From": f"{p['doc']}, p. {p['page']}"}
             for f, label in (("good", "Good"), ("bad", "Bad"), ("notice", "Notice"), ("watch", "Watch")) for p in s.get(f, [])]
     tone = s.get("tone") or {}
-    note = f"Read from {len(r['docs'])} filings and the headlines on {r['at'][:10]}; headlines are news, not verified."
+    note = f"Read {r['at'][:10]} from {len(r['docs'])} filings and headlines (news is not verified)."
     if running:
         note = "Reading newer filings now. " + note
     return _section("reading", "What the filings and news say", lines=[f"Tone: {tone.get('word', 'unclear')}."],
@@ -149,11 +153,11 @@ def _today(card, rows) -> dict | None:
     p = (card.get("nse") or {}).get("price") or {}
     if p.get("differences"):
         g = p["differences"][0]
-        lines.append(f"NSE's close and Yahoo's differ by {g['gap']:+.1%} on {g['date']}.")
+        lines.append(f"NSE and Yahoo closes differ {g['gap']:+.1%} ({g['date']}).")
     if (r6 := rows.get("Last 6 months")):
         lines.append(f"Last 6 months: {r6['value']}, {r6['note']}.")
     from stock_research.card_view import _giving_back
-    lines.append(f"Dividends: {_giving_back(card)}.")
+    lines.append("Dividends: " + _giving_back(card).replace(" a share in dividends over the last year", " a share last year").replace(" of the price", "") + ".")
     return _section("today", "Price today", lines=lines)
 
 
@@ -167,15 +171,15 @@ def _checks(card) -> dict | None:
 
 def _risks(card) -> dict | None:
     flags = card.get("flags") or []
-    return _section("risks", "Risks", lines=["; ".join(flags[:4]).capitalize() + "."]) if flags else None
+    return _section("risks", "Risks", lines=[_first_upper("; ".join(flags[:3])) + "."]) if flags else None
 
 
 def _news(card) -> dict | None:
     from stock_research import news
     heads = card.get("headlines") or []
     docs = [d for d in card.get("official") or [] if not news.SKIP.search(d.get("title", ""))]     # meeting notices say nothing
-    rows = [{"Date": d.get("date", ""), "What": d["title"][:90], "Kind": "Filing"} for d in docs[:3]]
-    rows += [{"Date": h.get("published", "")[:10], "What": h["title"][:90], "Kind": "News"} for h in heads[:3]]
+    rows = [{"Date": d.get("date", ""), "What": d["title"][:90], "Kind": "Filing"} for d in docs if d.get("title")][:3]
+    rows += [{"Date": h.get("published", "")[:10], "What": h["title"][:90], "Kind": "News"} for h in heads if h.get("title")][:3]
     if not rows:
         return None
     return _section("news", "News and filings", tables=[{"title": "Latest", "rows": rows, "alt": "Newest filings and headlines with their dates"}])
@@ -199,4 +203,5 @@ def sections(card: dict) -> list[dict]:
 
 def prose_words(secs: list[dict]) -> int:
     """Words of prose in the report (tables and chart labels not counted)."""
-    return sum(len(" ".join(s["lines"] + [s.get("note") or ""]).split()) for s in secs)
+    import re
+    return sum(len([w for w in " ".join(s["lines"] + [s.get("note") or ""]).split() if re.search(r"\w", w)]) for s in secs)   # '·' is not a word

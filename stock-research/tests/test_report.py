@@ -112,7 +112,7 @@ def test_the_call_heading_says_what_to_do_and_how_much():
 def test_the_fii_dii_effect_reads_plainly():
     who = {s["key"]: s for s in report.sections(full_card())}["who"]
     line = next(l for l in who["lines"] if "next quarter" in l)
-    assert "When institutions' holding rose, the next quarter averaged -7% (1 quarter)" in line and "(3 quarters)" in line
+    assert "When institutions bought more, next quarter -7% (1q); when they sold, next quarter -2% (3q)" in line
 
 
 def _app(card_fn: str):
@@ -172,3 +172,59 @@ def test_meeting_notices_are_left_out_of_news_and_filings():
                       "url": "", "kind": "announcement"}] + c["official"]
     news_sec = {s["key"]: s for s in report.sections(c)}["news"]
     assert all("Schedule of meet" not in r["What"] for r in news_sec["tables"][0]["rows"])
+
+
+def test_without_a_worth_figure_the_pe_and_range_tables_still_show():
+    c = full_card(); c["value"] = {"ok": False, "why": "no cash flow value"}
+    price = {s["key"]: s for s in report.sections(c)}.get("price")
+    assert price and {t["title"] for t in price["tables"]} >= {"P/E (price to earnings)", "What happened before"}
+
+
+def test_a_quarter_without_dii_does_not_break_the_report():
+    c = full_card(); c["nse"]["holding"][0]["dii"] = None
+    assert report.sections(c)
+
+
+def test_missing_or_zero_market_flows_read_sensibly():
+    c = full_card(); c["market_flows"] = {"date": "2026-12-24", "fii_net": 0.0, "dii_net": None}
+    who = {s["key"]: s for s in report.sections(c)}["who"]
+    assert not any("₹0 crore" in l for l in who["lines"])
+
+
+def test_risks_keep_their_capital_letters():
+    c = full_card(); c["flags"] = ["ROE fell below 10%"]
+    risks = {s["key"]: s for s in report.sections(c)}["risks"]
+    assert risks["lines"] == ["ROE fell below 10%."]
+
+
+def test_a_headline_without_a_title_is_skipped():
+    c = full_card(); c["headlines"] = [{"source": "ET", "published": "2026-12-20"}]
+    assert report.sections(c)
+
+
+def test_a_realistic_full_report_stays_within_the_word_budget():
+    c = full_card()
+    c["flags"] = ["operating margin fell 2+ points in 2 years", "debt rose 40% in a year", "promoter pledge above 10%", "receivables grew faster than sales"]
+    c["nse"]["insiders"]["big_holders"] = [{"name": "Long Name Global Opportunities Fund LLC", "side": "sold", "change": 0.32, "after": 3.17, "date": "2026-10-27"}]
+    c["nse"]["insiders"]["buys"] = {"count": 7, "value": 3.74e9}
+    c["nse"]["price"]["differences"] = [{"date": "2026-12-24", "nse": 296.5, "yahoo": 290.0, "gap": 0.022}]
+    c["reading_running"] = True
+    assert report.prose_words(report.sections(c)) <= 220
+
+
+def test_the_chart_has_no_string_tooltip_formatter():
+    import inspect
+    from stock_research import report_view
+    assert '"valueFormatter": "%' not in inspect.getsource(report_view)
+
+
+def test_the_reading_state_comes_from_the_job_not_the_saved_card(monkeypatch):
+    from stock_research import reading, report_view
+    saved = {"summary": {"good": [], "bad": [], "notice": [], "watch": [], "tone": {"word": "steady", "line": ""}}, "at": "2026-12-28T11:00:00", "docs": []}
+    monkeypatch.setattr(reading, "latest", lambda symbol: saved)
+    monkeypatch.setattr(reading, "status", lambda: {"running": False, "current": ""})
+    card = {**full_card(), "reading": None, "reading_running": True}          # the card was saved while reading
+    live, running = report_view.reading_state(card)
+    assert running is False and live["reading"] == saved
+    monkeypatch.setattr(reading, "status", lambda: {"running": True, "current": "ITC"})
+    assert report_view.reading_state(card)[1] is True
