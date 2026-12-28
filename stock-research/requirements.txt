@@ -7,3 +7,4 @@ certifi
 streamlit
 pytest>=8.0
 lancedb>=0.42
+nselib==2.5.1
