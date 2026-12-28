@@ -26,54 +26,18 @@ def _fund_view(t: dict) -> None:
     st.subheader(f["name"])
     v = verdict.fund_decide(f)
     size = allocation.size_fund(f["code"], (f.get("rank") or {}).get("category", ""), v["call"], allocation.profile())
-    _simple_verdict(v, size)
-    _note_decision("fund", str(f["code"]), f["name"], f.get("nav"), v["call"], v["hold"], key=f"f{t['id']}")
     if not any(n.startswith("Verdict (Python rules)") for n in f["notes"]):     # the written answer says the same
         f["notes"] = [f"Verdict (Python rules): {v['call']}" + (f", hold {v['hold']}" if v["hold"] else "") + ".",
                       f"How much (Python rules): {size['line']}."] + [f"Verdict reason: {r}" for r in v["reasons"]] + f["notes"]
     st.caption(f"{f['house']} · {f['category']} · NAV history since {f['since']}")
-    rets = {k: v for k, v in f["returns"].items() if v is not None}
-    longest = list(rets)[-1] if rets else None
-    with st.container(horizontal=True):
-        st.metric("Latest NAV", _money(f["nav"]), f"on {f['as_of']}", delta_color="off", border=True,
-                  help="The price of one unit. A fund's NAV is set once a day by AMFI.")
-        st.metric(f"Yearly return, last {longest}" if longest else "Yearly return", f"{rets[longest]:.1%}" if longest else "too new",
-                  "after fees, not a promise", delta_color="off", border=True)
-        st.metric("Worst fall so far", f"{f['worst_fall']:.0%}", "from a high, in its history", delta_color="off", border=True)
-        st.metric("Plan type", ("Direct" if f["direct"] else "Regular") + " · " + ("Growth" if f["growth"] else "Payout"),
-                  "lower fee" if f["direct"] else "higher fee", delta_color="off" if f["direct"] else "inverse", border=True)
-        if (rk := f.get("rank")) and rk.get("rank"):
-            st.metric(f"Rank in {rk['category']}", f"#{rk['rank']} of {rk['count']}", f"score {rk['score']:.0f}/100", delta_color="off", border=True,
-                      help="Among Direct-Growth funds with 3+ years of history in its AMFI category. Score: 3-year SIP return 35%, Sortino "
-                           "(return per unit of downside swing) 25%, worst fall in 5 years 20%, how often it beat the category's middle fund 20%.")
-    if (rk := f.get("rank")) and rk.get("best"):
-        _rank_block(rk, f["code"], t["id"])
-
-    best = f"{rets[longest]:.1%} a year over {longest}" if longest else "too new to say"
-    with st.expander(f"① How it has done · {best}", icon=":material/trending_up:", key=f"fund_bar1_{t['id']}"):
-        st.caption(f"Yearly growth of the price per unit, after the fund's own fees, and what {_amt(example)} put in back then would be worth today.")
-        with st.container(horizontal=True):
-            for period, r in f["returns"].items():
-                years = int(period.split()[0])
-                st.metric(f"Last {period}", "too new" if r is None else f"{r:.1%} a year",
-                          None if r is None else f"{_amt(example)} → {_amt(example * (1 + r) ** years)}", delta_color="off", border=True,
-                          help="Average yearly growth over that time. Past returns do not promise future ones.")
-    fall = "hardly any fall so far" if f["worst_fall"] > -0.005 else f"fell {-f['worst_fall']:.0%} at its worst"
-    with st.expander(f"② The rough patches · {fall}", icon=":material/trending_down:", key=f"fund_bar2_{t['id']}"):
-        st.caption("How far it has fallen before. A fall like this can happen again.")
-        st.progress(min(1.0, -f["worst_fall"]), text=f"At its worst it fell {-f['worst_fall']:.0%} from a high: {_money(example)} would have dropped to about "
-                                                        f"{_amt(example * (1 + f['worst_fall']))} for a while.")
-    flags = sum([not f["direct"], not f["growth"]])
-    with st.expander("③ Good to know · " + ("all good" if not flags else f"{flags} thing{'s' if flags > 1 else ''} to be careful about"),
-                     icon=":material/checklist:", key=f"fund_bar3_{t['id']}"):
-        st.markdown((":green-badge[Good] Direct plan: lower yearly fee" if f["direct"] else
-                     ":orange-badge[Be careful] Regular plan: the fee includes a distributor commission. The Direct plan of the same fund costs less each year"))
-        st.markdown((":green-badge[Good] Growth option: gains stay invested" if f["growth"] else
-                     ":orange-badge[Be careful] Payout (IDCW) option: payouts are taxed at your slab and are not extra returns"))
-    if o := f.get("official_nav"):
-        st.caption(f":material/verified: Official NAV from AMFI: **₹{o['nav']:.4f}** on {o['date']}. History from mfapi.in, which republishes AMFI's data. " + DECISION_NOTE)
-    else:
-        st.caption("NAVs from AMFI via mfapi.in. " + DECISION_NOTE)
+    from stock_research import fund_rank, report, report_view
+    try:
+        rows = fund_rank.rank_category(f["rank"]["category"])["rows"] if (f.get("rank") or {}).get("rank") else None
+    except Exception:
+        rows = None
+    report_view.render_sections(report.fund_sections(f, v, size, rows), f"f{t['id']}")
+    _note_decision("fund", str(f["code"]), f["name"], f.get("nav"), v["call"], v["hold"], key=f"f{t['id']}")
+    st.caption(DECISION_NOTE)
 
 
 def _rank_block(rk: dict, code: int, key) -> None:

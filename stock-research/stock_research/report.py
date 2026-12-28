@@ -205,3 +205,52 @@ def prose_words(secs: list[dict]) -> int:
     """Words of prose in the report (tables and chart labels not counted)."""
     import re
     return sum(len([w for w in " ".join(s["lines"] + [s.get("note") or ""]).split() if re.search(r"\w", w)]) for s in secs)   # '·' is not a word
+
+
+# ---------------------------------------------------------------- the other types: same section shape, their own facts
+
+def _call_section(v: dict, size: dict | None, extra: list[str] | None = None) -> dict:
+    line = (size or {}).get("line", "")
+    short = line and len(line) <= 40                        # a short size line reads well in the heading; a long one goes below
+    heading = f"{v['call']}: {line[0].lower() + line[1:]}" if short else v["call"]
+    lines = ["" if short else line, f"Hold {v['hold']}." if v.get("hold") else "", *(extra or []), *v.get("reasons", [])[:2]]
+    return {**_section("call", heading, lines=lines), "colour": v["colour"]}
+
+
+def fund_sections(f: dict, v: dict, size: dict | None, rank_rows: list[dict] | None) -> list[dict]:
+    """A mutual fund's report: the call, its returns, its worst fall, its rank in its category, the plan type, the source."""
+    from stock_research import config
+    example = config.MODEL_CAPITAL
+    rets = f.get("returns") or {}
+    rows = [{"Period": p, "Yearly return": "too new" if r is None else f"{r:.1%}",
+             f"{_rs(example)} then is now": "" if r is None else _rs(example * (1 + r) ** int(p.split()[0]))} for p, r in rets.items()]
+    ret_lines = [f"NAV (net asset value) ₹{f['nav']:,.2f} on {f.get('as_of', '')}, after the fund's own fees."]
+    if rets.get("3 years") is None:
+        ret_lines.append("It is too new for a 3-year return.")
+    out = [_call_section(v, size),
+           _section("returns", "How it has done", lines=ret_lines,
+                    tables=[{"title": "Returns", "rows": rows, "alt": "Yearly return over each period and what an example amount grew to"}])]
+    wf = f.get("worst_fall")
+    if wf is not None:
+        out.append(_section("falls", "The rough patches", lines=[f"At its worst it fell {-wf:.0%} from a high: {_rs(example)} would have dropped to "
+                                                                 f"about {_rs(example * (1 + wf))} for a while. A fall like this can happen again."]))
+    rk = f.get("rank") or {}
+    if rk.get("rank"):
+        share = rk["rank"] / rk["count"]
+        table = []
+        if rank_rows:
+            show = rank_rows[:5] + [r for r in rank_rows[5:] if r["code"] == f["code"]]
+            table = [{"title": f"Top of {rk['category']}", "alt": "The best funds in its category with this fund marked",
+                      "rows": [{"Rank": r["rank"], "Fund": ("▶ " if r["code"] == f["code"] else "") + r["name"], "Score": f"{r['score']:.0f}",
+                                "3-yr SIP return": _pct(r.get("sip_xirr")), "Worst fall": _pct(r.get("max_drawdown"))} for r in show]}]
+        out.append(_section("rank", "Compared with its category", "✅" if share <= 0.2 else "⚠️" if share > 0.5 else "",
+                            [f"Rank {rk['rank']} of {rk['count']} in {rk['category']} (score {rk['score']:.0f}/100: SIP (systematic investment "
+                             f"plan) return, steadiness, worst fall)."], table))
+    good_plan = f.get("direct") and f.get("growth")
+    out.append(_section("plan", "Plan type", "✅" if good_plan else "⚠️", [
+        "Direct plan: lower yearly fee." if f.get("direct") else "Regular plan: the fee includes a distributor's commission; the Direct plan costs less.",
+        "Growth option: gains stay invested." if f.get("growth") else "Payout option: payouts are taxed at your slab and are not extra returns."]))
+    o = f.get("official_nav")
+    out.append(_section("sources", "Sources", lines=[f"Official NAV from AMFI: ₹{o['nav']:.4f} on {o['date']}; history from mfapi.in." if o
+                                                     else "NAVs from AMFI via mfapi.in."]))
+    return out

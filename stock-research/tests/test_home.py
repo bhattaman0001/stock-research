@@ -178,11 +178,12 @@ def test_a_mutual_fund_is_listed_and_picking_it_shows_its_returns(app, monkeypat
     app.selectbox(key="inv_type").set_value("fund"); app.chat_input(key="chat_input").set_value("abc flexi").run()
     assert "Mutual fund" in app.button(key="choice_0_0").label
     app.button(key="choice_0_0").click().run()
-    assert not app.exception and app.metric[0].label == "Latest NAV" and app.metric[1].label == "Yearly return, last 3 years" and app.metric[1].value == "6.6%"
-    later = {m.label: m for m in app.metric[4:]}
-    assert later["Last 1 year"].value == "10.0% a year" and later["Last 5 years"].value == "too new" and "→" in later["Last 1 year"].delta
-    bars = [e.label for e in app.expander if e.label[0] in "①②③"]
-    assert bars == ["① How it has done · 6.6% a year over 3 years", "② The rough patches · hardly any fall so far", "③ Good to know · all good"]
+    assert not app.exception and not app.main.expander                                   # one report, no drop-downs
+    returns = app.table[0].value
+    got = dict(zip(returns["Period"], returns["Yearly return"]))
+    assert got == {"1 year": "10.0%", "3 years": "6.6%", "5 years": "too new"} and "→" not in str(returns)
+    text = " ".join(m.value for m in app.markdown)
+    assert "How it has done" in text and "The rough patches" in text and "Plan type" in text
 
 
 
