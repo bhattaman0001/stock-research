@@ -60,3 +60,22 @@ def test_pe_history_divides_each_year_end_price_by_that_years_eps():
     inc, _ = _statements(profit=[1, 1, 1], cash=[1, 1, 1], eps=[10, 8, -1])
     prices = pd.DataFrame({"close": [150.0, 160.0, 200.0]}, index=pd.to_datetime(["2024-03-28", "2025-03-28", "2026-03-31"]))
     assert fundamentals.pe_history("X", prices, inc) == [{"year": "FY2026", "pe": 20.0}, {"year": "FY2025", "pe": 20.0}, {"year": "FY2024", "pe": None}]
+
+
+X = {"ok": True, "start": 1000.0, "growth": 0.10, "cash": 500.0, "debt": 200.0, "shares": 100.0}
+
+
+def test_the_middle_of_the_worth_grid_is_the_base_case():
+    grid = valuation.sensitivity(X)
+    base = (valuation.project(X["start"], X["growth"], valuation.DISCOUNT) + X["cash"] - X["debt"]) / X["shares"]
+    assert grid["discounts"] == [0.11, 0.12, 0.13] and grid["growths"] == [0.05, 0.10, 0.13]
+    assert abs(grid["values"][1][1] - base) < 1e-9
+
+
+def test_worth_rises_with_growth_and_falls_with_the_discount_rate():
+    v = valuation.sensitivity(X)["values"]
+    assert v[0][1] < v[1][1] < v[2][1] and v[1][0] > v[1][1] > v[1][2]
+
+
+def test_no_grid_without_a_cash_flow_value():
+    assert valuation.sensitivity(None) is None and valuation.sensitivity({"ok": False}) is None

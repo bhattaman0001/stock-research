@@ -214,6 +214,18 @@ def is_stretched(v: dict | None) -> bool:
     return st_ is not None and st_[0] > STRETCHED_GAP[st_[1]]
 
 
+GRID_DISCOUNTS = (0.11, DISCOUNT, 0.13)
+
+
+def sensitivity(x: dict | None) -> dict | None:
+    """What moves the worth: value per share at the bear, base and bull growth (rows) and 11%, 12%, 13% discount (columns)."""
+    if not x or not x.get("ok"):
+        return None
+    growths = [round(min(MAX_GROWTH * 1.3, x["growth"] * m), 4) for m, _ in (CASES["bear"], CASES["base"], CASES["bull"])]
+    values = [[max(0.0, (project(x["start"], g, d) + x["cash"] - x["debt"]) / x["shares"]) for d in GRID_DISCOUNTS] for g in growths]
+    return {"growths": growths, "discounts": list(GRID_DISCOUNTS), "values": values}
+
+
 def fair_value(symbol: str, price: float, kind: str = "operating", cyclical: bool = False) -> dict | None:
     """{'cases': {bear, base, bull per share}, 'price', 'margin', 'verdict', 'implied_growth', 'inputs', 'notes'}, or None/'ok': False."""
     fin = financial_kind(symbol) if kind in ("stock", "bank", "operating") else None
@@ -242,7 +254,8 @@ def fair_value(symbol: str, price: float, kind: str = "operating", cyclical: boo
                "around its fair value")
     target_ev = price * x["shares"] - x["cash"] + x["debt"]
     implied = implied_growth(target_ev, x["start"])
-    return {"ok": True, "cases": cases, "price": price, "margin": margin, "verdict": verdict, "implied_growth": implied, "inputs": x}
+    return {"ok": True, "cases": cases, "price": price, "margin": margin, "verdict": verdict, "implied_growth": implied, "inputs": x,
+            "sensitivity": sensitivity(x)}
 
 
 def value_lines(v: dict | None, name: str = "") -> list[str]:
