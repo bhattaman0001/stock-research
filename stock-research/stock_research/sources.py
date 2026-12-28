@@ -17,6 +17,14 @@ SOURCES = {
     "web": "Web search (DuckDuckGo): bond research",
 }
 _last: dict = {}
+_route: dict = {}          # name -> (route, at): which way the last good answer came ("own", "library", "saved")
+
+
+def record(name: str, route: str, at: str = "") -> None:
+    """Note which route gave the last good answer for a source (the NSE gateway calls this)."""
+    _route[name] = (route, at)
+    if route in ("own", "library"):
+        _last[name] = (True, datetime.now(), "")
 
 
 def track(name: str):
@@ -43,8 +51,18 @@ def status() -> list[dict]:
     out = []
     for name, what in SOURCES.items():
         ok, when, err = _last.get(name, (None, None, ""))
-        out.append({"name": name, "what": what, "ok": ok, "when": when, "error": err})
+        out.append({"name": name, "what": what, "ok": ok, "when": when, "error": err, "route": _route.get(name, ("", ""))[0]})
     return out
+
+
+def _route_note(name: str) -> str:
+    route, at = _route.get(name, ("", ""))
+    if route == "library":
+        from stock_research import config
+        return f" (backup: {config.NSE_LIBRARY})"
+    if route == "saved" and at:
+        return f" (saved copy from {datetime.fromisoformat(at):%-d %b})"
+    return ""
 
 
 def lines() -> list[str]:
@@ -55,7 +73,7 @@ def lines() -> list[str]:
         if r["ok"] is None:
             out.append(f":gray[●] **{label}**: not used yet")
         elif r["ok"]:
-            out.append(f":green[●] **{label}**: worked at {r['when']:%H:%M}")
+            out.append(f":green[●] **{label}**: worked at {r['when']:%H:%M}{_route_note(r['name'])}")
         else:
             out.append(f":red[●] **{label}**: failed at {r['when']:%H:%M} ({r['error']})")
     return out

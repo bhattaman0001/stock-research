@@ -80,3 +80,10 @@ def no_market_mood(monkeypatch):
 def no_nse_spacing(monkeypatch):
     """Tests never wait between fake NSE requests."""
     monkeypatch.setattr(config, "NSE_MIN_GAP", 0)
+
+
+@pytest.fixture(autouse=True)
+def fresh_source_routes(monkeypatch):
+    """Which route a source last used is per test, never carried over from another test."""
+    from stock_research import sources
+    monkeypatch.setattr(sources, "_route", {})

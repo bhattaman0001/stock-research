@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timedelta
 
-from stock_research import config, storage
+from stock_research import config, sources, storage
 
 _SCHEMA = "CREATE TABLE IF NOT EXISTS nse_saved (key TEXT PRIMARY KEY, at TEXT, data TEXT);"
 _sleep, _clock = time.sleep, time.monotonic
@@ -73,10 +73,12 @@ def fetch(key: str, own=None, library=None, max_age_days: float = 7, now: dateti
             at = now.isoformat(timespec="seconds")
             _save(key, data, at)
             last_route = route
+            sources.record("nse", route)
             return {"data": data, "route": route, "at": at}
     copy = saved(key)
     if copy and now - datetime.fromisoformat(copy[1]) <= timedelta(days=max_age_days):
         last_route = "saved"
+        sources.record("nse", "saved", copy[1])
         return {"data": copy[0], "route": "saved", "at": copy[1]}
     last_route = "none"
     return {"data": None, "route": "none", "at": ""}

@@ -1,3 +1,4 @@
+from datetime import datetime
 import pytest
 
 from stock_research import sources
@@ -38,3 +39,24 @@ def test_the_status_reads_as_one_short_line_per_source(monkeypatch):
     assert ":green[●] **NSE**: worked at 20:05" in lines
     assert ":red[●] **Web search**: failed at 20:07 (HTTPError: 403 bot check)" in lines
     assert ":gray[●] **Yahoo Finance**: not used yet" in lines
+
+
+def test_the_line_names_a_backup_route(monkeypatch):
+    monkeypatch.setattr(sources, "_last", {"nse": (True, datetime(2026, 12, 28, 16, 30), "")})
+    monkeypatch.setattr(sources, "_route", {})
+    sources.record("nse", "library")
+    assert "(backup: nselib)" in next(l for l in sources.lines() if "**NSE**" in l)
+
+
+def test_the_line_names_a_saved_copy_and_its_date(monkeypatch):
+    monkeypatch.setattr(sources, "_last", {"nse": (True, datetime(2026, 12, 28, 16, 30), "")})
+    monkeypatch.setattr(sources, "_route", {})
+    sources.record("nse", "saved", at="2026-12-26T18:00:00")
+    assert "(saved copy from 26 Dec)" in next(l for l in sources.lines() if "**NSE**" in l)
+
+
+def test_the_gateway_records_its_route(monkeypatch):
+    from stock_research import nse_gateway
+    monkeypatch.setattr(sources, "_route", {})
+    nse_gateway.fetch("k", own=lambda: (_ for _ in ()).throw(RuntimeError("x")), library=lambda: [1])
+    assert sources.status()[0]["route"] == "library"
