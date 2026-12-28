@@ -588,3 +588,17 @@ def cash_vs_profit(symbol: str, inc: pd.DataFrame | None = None, cfs: pd.DataFra
     avg = sum(y["ratio"] for y in years) / len(years)
     mark = "✅" if avg >= CASH_GOOD else "⚠️" if avg >= CASH_WATCH else "❌"
     return {"years": years, "average": avg, "mark": mark, "note": "rule of thumb: 80%+ means the profit is backed by cash"}
+
+
+def pe_history(symbol: str, prices: pd.DataFrame, inc: pd.DataFrame | None = None) -> list[dict]:
+    """Newest first: [{'year': 'FY2026', 'pe'}], the P/E at each year end the statements give: the last close on or before the
+    year end ÷ that year's EPS. A year with EPS of zero or less has pe None (a P/E means nothing there)."""
+    inc = load_statement(symbol, "income") if inc is None else inc
+    eps = series(inc, "Diluted EPS", "Basic EPS")
+    out = []
+    for d in sorted(eps.index, reverse=True):
+        before = prices["close"][prices.index <= d] if len(prices) else pd.Series(dtype=float)
+        if not len(before):
+            continue
+        out.append({"year": f"FY{d.year}", "pe": float(before.iloc[-1] / eps[d]) if eps[d] > 0 else None})
+    return out

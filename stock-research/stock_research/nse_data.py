@@ -225,3 +225,37 @@ def holding(symbol: str, quarters: int = 8, get=None) -> list[dict]:
             continue
         out.append({"quarter": quarter, **got["data"]})
     return out
+
+
+PE_ARCHIVE = "https://nsearchives.nseindia.com/content/equities/peDetail/PE_{stamp}.csv"
+
+
+def _pe_parse(data: bytes) -> list[dict]:
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8", "replace")))
+    out = []
+    for r in reader:
+        r = {(k or "").replace(" ", ""): (v or "").strip() for k, v in r.items()}
+        if r.get("SYMBOL"):
+            out.append({"SYMBOL": r["SYMBOL"], "pe": _num(r.get("SYMBOLP/E"))})
+    return out
+
+
+def _pe_library(day: date) -> list[dict]:
+    from nselib import capital_market
+    return _pe_parse(capital_market.pe_ratio(day.strftime("%d-%m-%Y")).to_csv(index=False).encode())
+
+
+def pe_today(symbol: str, today: date | None = None, get=None) -> dict | None:
+    """{'pe', 'date'}: NSE's own P/E for the share on the last trading day. The P/E file carries no date and NSE answers a
+    holiday's address with another day's file, so only a day the bhavcopy confirms as a trading day is asked for."""
+    days = latest_days(1, today, get)
+    if not days:
+        return None
+    day = days[0]
+    g = _own_get(get) if get is None else get
+    url = PE_ARCHIVE.format(stamp=day.strftime("%d%m%y"))
+    own = (lambda: _pe_parse(g(url, False))) if get is None else (lambda: _pe_parse(get(url)))
+    shaped = lambda d: isinstance(d, list) and any("SYMBOL" in r for r in d)
+    rows = nse_gateway.fetch(f"pe:{day.isoformat()}", own=own, library=lambda: _pe_library(day), max_age_days=3650, valid=shaped)["data"] or []
+    row = next((r for r in rows if r["SYMBOL"] == symbol.upper()), None)
+    return {"pe": row["pe"], "date": day.isoformat()} if row and row["pe"] is not None else None

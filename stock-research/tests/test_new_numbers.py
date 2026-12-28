@@ -29,3 +29,34 @@ def test_a_loss_year_is_left_out_of_cash_against_profit():
 def test_one_usable_year_is_not_enough():
     inc, cfs = _statements(profit=[100, -5], cash=[90, 10])
     assert fundamentals.cash_vs_profit("X", inc, cfs) is None
+
+
+PE24 = b"SYMBOL,SYMBOL P/E,ADJUSTED P/E\nTHERMAX,55.09,59.49\nITC,19.81,19.79\nM&M,20.32,20.12\n"
+BHAV_HEAD = "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
+BHAV24 = (BHAV_HEAD + "ITC, EQ, 24-Dec-2026, 1, 1, 1, 1, 1, 296.5, 1, 2000, 1, 1, 951, 47.57\n").encode()
+
+
+def _files(files: dict):
+    def get(url, *a, **k):
+        for stamp, data in files.items():
+            if stamp in url:
+                return data
+        raise RuntimeError("HTTP 404 Not Found")
+    return get
+
+
+def test_pe_today_comes_from_nse_for_the_last_trading_day():
+    get = _files({"sec_bhavdata_full_24122026": BHAV24, "PE_241226": PE24, "PE_251226": b"SYMBOL,SYMBOL P/E,ADJUSTED P/E\nITC,99,99\n"})
+    assert nse_data.pe_today("ITC", today=date(2026, 12, 26), get=get) == {"pe": 19.81, "date": "2026-12-24"}
+    assert nse_data.pe_today("M&M", today=date(2026, 12, 26), get=get)["pe"] == 20.32
+
+
+def test_pe_today_is_none_when_the_share_is_not_listed_in_the_file():
+    get = _files({"sec_bhavdata_full_24122026": BHAV24, "PE_241226": PE24})
+    assert nse_data.pe_today("ZZZ", today=date(2026, 12, 26), get=get) is None
+
+
+def test_pe_history_divides_each_year_end_price_by_that_years_eps():
+    inc, _ = _statements(profit=[1, 1, 1], cash=[1, 1, 1], eps=[10, 8, -1])
+    prices = pd.DataFrame({"close": [150.0, 160.0, 200.0]}, index=pd.to_datetime(["2024-03-28", "2025-03-28", "2026-03-31"]))
+    assert fundamentals.pe_history("X", prices, inc) == [{"year": "FY2026", "pe": 20.0}, {"year": "FY2025", "pe": 20.0}, {"year": "FY2024", "pe": None}]
