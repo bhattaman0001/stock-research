@@ -158,3 +158,17 @@ def test_dividends_and_owners_are_shown_when_nse_has_no_shareholding(monkeypatch
     secs = {s["key"]: s for s in report.sections(c)}
     assert any("no dividend in the last year" in l for l in secs["today"]["lines"])
     assert any("founders 52%" in l for l in secs["who"]["lines"])
+
+
+def test_worth_grid_growth_rates_are_told_apart():
+    price = {s["key"]: s for s in report.sections(full_card())}["price"]
+    grid = next(t for t in price["tables"] if t["title"] == "What moves the worth")
+    assert [r["Growth a year"] for r in grid["rows"]] == ["1.5%", "3.0%", "3.9%"]
+
+
+def test_meeting_notices_are_left_out_of_news_and_filings():
+    c = full_card()
+    c["official"] = [{"title": "Con. Call Updates: ITC Limited has informed the Exchange about Schedule of meet", "date": "2026-11-04",
+                      "url": "", "kind": "announcement"}] + c["official"]
+    news_sec = {s["key"]: s for s in report.sections(c)}["news"]
+    assert all("Schedule of meet" not in r["What"] for r in news_sec["tables"][0]["rows"])

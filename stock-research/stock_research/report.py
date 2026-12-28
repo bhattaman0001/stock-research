@@ -76,7 +76,7 @@ def _price(card, rows) -> dict | None:
                        + [{"When": h["year"], "P/E": "n/a" if h["pe"] is None else f"{h['pe']:.1f}"} for h in pe.get("history", [])]})
     if (g := v.get("sensitivity")):
         tables.append({"title": "What moves the worth", "alt": "Worth per share at three growth rates and three discount rates",
-                       "rows": [{"Growth a year": _pct(gr)} | {f"Discount {d:.0%}": _rs(val) for d, val in zip(g["discounts"], row)}
+                       "rows": [{"Growth a year": f"{gr:.1%}"} | {f"Discount {d:.0%}": _rs(val) for d, val in zip(g["discounts"], row)}
                                 for gr, row in zip(g["growths"], g["values"])]})
     if card.get("range"):
         tables.append({"title": "What happened before", "alt": "Past returns over each holding period: worst 1 in 10, middle, best 1 in 10",
@@ -171,7 +171,9 @@ def _risks(card) -> dict | None:
 
 
 def _news(card) -> dict | None:
-    heads, docs = card.get("headlines") or [], card.get("official") or []
+    from stock_research import news
+    heads = card.get("headlines") or []
+    docs = [d for d in card.get("official") or [] if not news.SKIP.search(d.get("title", ""))]     # meeting notices say nothing
     rows = [{"Date": d.get("date", ""), "What": d["title"][:90], "Kind": "Filing"} for d in docs[:3]]
     rows += [{"Date": h.get("published", "")[:10], "What": h["title"][:90], "Kind": "News"} for h in heads[:3]]
     if not rows:
