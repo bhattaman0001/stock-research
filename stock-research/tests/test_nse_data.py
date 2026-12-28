@@ -116,3 +116,33 @@ def test_fii_and_dii_have_full_names_and_plain_explanations():
 
 def test_an_unreadable_filing_is_not_kept_as_a_quarter():
     assert nse_data._shp_percentages("<html>Access Denied</html>") == {}
+
+
+def _card(monkeypatch, nse_ok: bool):
+    from stock_research import research
+    from tests.test_research import ohlc, series
+    df = ohlc(series())
+    monkeypatch.setattr(research, "fetch", lambda *a, **k: [{"step": "prices", "ok": True, "detail": "1 new rows", "seconds": 0.1}])
+    monkeypatch.setattr(research.market_data, "load_prices", lambda s: df)
+    monkeypatch.setattr(research, "headlines", lambda s, **k: [])
+
+    def fail(*a, **k):
+        raise RuntimeError("NSE down")
+    monkeypatch.setattr(nse_data, "price_check", (lambda *a, **k: {"nse_close": 101.0, "date": "2026-12-24", "differences": []}) if nse_ok else fail)
+    monkeypatch.setattr(nse_data, "delivery", (lambda *a, **k: {"latest": 50.0, "date": "2026-12-24", "average": 45.0, "days": 20}) if nse_ok else fail)
+    monkeypatch.setattr(nse_data, "holding", (lambda *a, **k: [{"quarter": "Sep 2026", "fii": 20.0, "dii": 15.0, "promoter": 50.0}]) if nse_ok else fail)
+    monkeypatch.setattr(nse_data, "market_flows", (lambda *a, **k: {"date": "2026-12-24", "fii_net": -10.0, "dii_net": 12.0}) if nse_ok else fail)
+    return research.analyse_listed("ABCBEES", "Abc BeES", "etf")
+
+
+def test_the_card_carries_nse_closes_delivery_and_fii_dii(monkeypatch):
+    card = _card(monkeypatch, True)
+    assert card["nse"]["price"]["nse_close"] == 101.0 and card["nse"]["delivery"]["latest"] == 50.0
+    assert card["nse"]["holding"][0]["fii"] == 20.0 and card["market_flows"]["dii_net"] == 12.0
+
+
+def test_nse_data_never_changes_the_call(monkeypatch):
+    up, down = _card(monkeypatch, True), _card(monkeypatch, False)
+    assert down["nse"] == {"price": None, "delivery": None, "holding": []} and down["market_flows"] is None
+    for key in ("verdict", "short", "three", "holding"):
+        assert up.get(key) == down.get(key)
