@@ -79,3 +79,28 @@ def test_worth_rises_with_growth_and_falls_with_the_discount_rate():
 
 def test_no_grid_without_a_cash_flow_value():
     assert valuation.sensitivity(None) is None and valuation.sensitivity({"ok": False}) is None
+
+
+def _prices(n: int, yearly: float) -> pd.Series:
+    days = pd.bdate_range("2018-01-01", periods=n)
+    return pd.Series([100 * (1 + yearly) ** (i / 252) for i in range(n)], index=days)
+
+
+def test_a_steady_rise_shows_its_yearly_gain_and_no_losses():
+    from stock_research import price_range
+    rows = {r["horizon"]: r for r in price_range.holding_range(_prices(1500, 0.10))}
+    one = rows["1 year"]
+    assert abs(one["middle"] - 0.10) < 1e-6 and one["loss_share"] == 0 and one["windows"] == 1500 - 252
+
+
+def test_short_history_leaves_out_the_long_horizons():
+    from stock_research import price_range
+    horizons = [r["horizon"] for r in price_range.holding_range(_prices(300, 0.10))]
+    assert horizons == ["3 months", "6 months"]
+
+
+def test_a_falling_share_mostly_ends_in_a_loss():
+    from stock_research import price_range
+    rows = {r["horizon"]: r for r in price_range.holding_range(_prices(600, -0.20))}
+    assert rows["6 months"]["loss_share"] > 0.5 and rows["6 months"]["worst_10"] <= rows["6 months"]["best_10"]
+    assert "not a forecast" in price_range.RANGE_HELP
