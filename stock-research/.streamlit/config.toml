@@ -1,19 +1,20 @@
-# Stock helper theme: adapted from the skill's bi-dashboard template (Geist fonts, rounded cards, light/dark toggle kept).
-# Primary is a deep teal: money and calm, dark enough for white button text.
+# Stock helper theme: subtle and minimal. Near-white / near-black surfaces, one muted slate-blue accent, Inter.
+# Green, amber and red are for marks and up/down figures only. Light and dark both set, so the appearance toggle stays.
+# Contrast is checked in tests/test_theme.py (white button text on the accent; body text on the background).
 
 [theme]
-font = "'Geist':https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap"
-headingFont = "'Geist':https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap"
-codeFont = "'Geist Mono':https://fonts.googleapis.com/css2?family=Geist+Mono:wght@100..900&display=swap"
-baseFontSize = 14
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 15
 baseFontWeight = 400
 codeFontSize = "13px"
-headingFontSizes = ["28px", "20px", "16px", "15px", "14px", "12px"]
-headingFontWeights = [650, 600, 600, 600, 500, 500]
-metricValueFontSize = "1.85rem"
-metricValueFontWeight = 650
-baseRadius = "0.75rem"
-buttonRadius = "0.6rem"
+headingFontSizes = ["28px", "21px", "17px", "15px", "14px", "12px"]
+headingFontWeights = [600, 600, 600, 600, 500, 500]
+metricValueFontSize = "1.6rem"
+metricValueFontWeight = 600
+baseRadius = "6px"
+buttonRadius = "6px"
 showWidgetBorder = true
 showSidebarBorder = true
 linkUnderline = false
@@ -25,103 +26,63 @@ paddingTop = "1rem"
 paddingBottom = "1.5rem"
 
 [theme.light]
-primaryColor = "#0F766E"
+primaryColor = "#334E68"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F4F4F8"
-codeBackgroundColor = "#F4F4F8"
-textColor = "#14151C"
-linkColor = "#0F766E"
-borderColor = "#E4E4EC"
-codeTextColor = "#3E3F52"
-blueColor = "#0B84E5"
-greenColor = "#16A34A"
-yellowColor = "#CA8A04"
-orangeColor = "#EA580C"
-redColor = "#DC2626"
-violetColor = "#7C5BD6"
-grayColor = "#71727F"
-chartCategoricalColors = [
-    "#0F766E",
-    "#0F9D8A",
-    "#E2590F",
-    "#D6409F",
-    "#0B84E5",
-    "#B87A00",
-    "#8E4EC6",
-    "#E5484D",
-]
-chartSequentialColors = [
-    "#EEF0FF",
-    "#DDE1FE",
-    "#C5CAFB",
-    "#A9AEF5",
-    "#8D91ED",
-    "#7477E3",
-    "#5F5ED1",
-    "#4A49BE",
-    "#3B399E",
-    "#2C2A7A",
-]
-dataframeBorderColor = "#E4E4EC"
-dataframeHeaderBackgroundColor = "#F7F7FA"
-dataframeHeaderTextColor = "#5A5B6B"
+secondaryBackgroundColor = "#F7F7F8"
+codeBackgroundColor = "#F4F5F7"
+textColor = "#111827"
+linkColor = "#334E68"
+borderColor = "#E5E7EB"
+codeTextColor = "#1F2937"
+grayColor = "#6B7280"
+blueColor = "#2F6FB0"
+greenColor = "#15803D"
+yellowColor = "#A16207"
+orangeColor = "#C2410C"
+redColor = "#B91C1C"
+violetColor = "#6D5BB8"
+chartCategoricalColors = ["#334E68", "#94A3B8", "#2F6FB0", "#A16207", "#15803D", "#B91C1C", "#6D5BB8"]
+chartSequentialColors = ["#F1F5F9", "#E2E8F0", "#CBD5E1", "#94A3B8", "#7A8CA3", "#64748B", "#52677F", "#475569", "#334E68", "#1E293B"]
+dataframeBorderColor = "#E5E7EB"
+dataframeHeaderBackgroundColor = "#F7F7F8"
+dataframeHeaderTextColor = "#4B5563"
 
 [theme.dark]
-primaryColor = "#0F766E"
-backgroundColor = "#0B0C11"
-secondaryBackgroundColor = "#16171F"
-codeBackgroundColor = "#16171F"
-textColor = "#E9E9F1"
-linkColor = "#5EEAD4"
-borderColor = "#262833"
-codeTextColor = "#C9CADB"
-blueColor = "#3B9BFF"
-greenColor = "#34D399"
+primaryColor = "#4A6A8C"
+backgroundColor = "#0B0D10"
+secondaryBackgroundColor = "#15181D"
+codeBackgroundColor = "#15181D"
+textColor = "#E5E7EB"
+linkColor = "#9DB7D3"
+borderColor = "#262A31"
+codeTextColor = "#D1D5DB"
+grayColor = "#9CA3AF"
+blueColor = "#7AA7D6"
+greenColor = "#4ADE80"
 yellowColor = "#FACC15"
 orangeColor = "#FB923C"
 redColor = "#F87171"
 violetColor = "#A78BFA"
-grayColor = "#8E90A2"
-chartCategoricalColors = [
-    "#14B8A6",
-    "#14A08C",
-    "#E5641A",
-    "#D9529F",
-    "#2F8FE8",
-    "#BC8000",
-    "#9A6BE0",
-    "#E5534B",
-]
-chartSequentialColors = [
-    "#171833",
-    "#1F2148",
-    "#292B60",
-    "#33357A",
-    "#3F4195",
-    "#4D4FB0",
-    "#5E5FCA",
-    "#7577DE",
-    "#9597EC",
-    "#BABBF6",
-]
-dataframeBorderColor = "#262833"
-dataframeHeaderBackgroundColor = "#12131A"
-dataframeHeaderTextColor = "#A4A5B8"
+chartCategoricalColors = ["#9DB7D3", "#64748B", "#7AA7D6", "#FACC15", "#4ADE80", "#F87171", "#A78BFA"]
+chartSequentialColors = ["#15181D", "#1E2530", "#273244", "#33415A", "#3F5170", "#4A6A8C", "#6483A6", "#7F9DBF", "#9DB7D3", "#C3D4E6"]
+dataframeBorderColor = "#262A31"
+dataframeHeaderBackgroundColor = "#15181D"
+dataframeHeaderTextColor = "#9CA3AF"
 
 [theme.light.sidebar]
-backgroundColor = "#FAFAFC"
-secondaryBackgroundColor = "#F0F0F5"
-codeBackgroundColor = "#F0F0F5"
-textColor = "#14151C"
-borderColor = "#E4E4EC"
-primaryColor = "#0F766E"
-linkColor = "#0F766E"
+backgroundColor = "#FAFAFB"
+secondaryBackgroundColor = "#F1F2F4"
+codeBackgroundColor = "#F1F2F4"
+textColor = "#111827"
+borderColor = "#E5E7EB"
+primaryColor = "#334E68"
+linkColor = "#334E68"
 
 [theme.dark.sidebar]
-backgroundColor = "#0F1016"
-secondaryBackgroundColor = "#1A1B24"
-codeBackgroundColor = "#1A1B24"
-textColor = "#E9E9F1"
-borderColor = "#262833"
-primaryColor = "#0F766E"
-linkColor = "#5EEAD4"
+backgroundColor = "#0F1216"
+secondaryBackgroundColor = "#181C22"
+codeBackgroundColor = "#181C22"
+textColor = "#E5E7EB"
+borderColor = "#262A31"
+primaryColor = "#4A6A8C"
+linkColor = "#9DB7D3"
