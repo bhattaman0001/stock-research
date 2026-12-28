@@ -378,3 +378,22 @@ def test_files_get_a_longer_wait_than_api_answers(monkeypatch):
     _REAL_NSE("https://x/annual.pdf", False)
     _REAL_NSE(news.NSE + "/api/etf")
     assert waits == [news.FILE_TIMEOUT, 30] and news.FILE_TIMEOUT >= 120
+
+
+def test_a_bare_table_row_is_dropped_but_a_sentence_with_numbers_is_kept():
+    from stock_research import reading
+    page = {("results", 7): "PROFIT BEFORE TAX 10241.16 13390.83\nThe company reported total net profit after tax of Rs. 152.59 crores and Rs. 299.21 crores for the half year."}
+    s = {"bad": [{"text": "PROFIT BEFORE TAX 10241.16 13390.83", "quote": "PROFIT BEFORE TAX 10241.16 13390.83", "doc": "results", "page": 7}],
+         "good": [{"text": "Net profit of Rs. 152.59 crores and Rs. 299.21 crores", "quote": "total net profit after tax of Rs. 152.59 crores and Rs. 299.21 crores",
+                   "doc": "results", "page": 7}]}
+    out = reading.check_points(s, page)
+    assert out["bad"] == [] and len(out["good"]) == 1
+
+
+def test_a_change_to_the_reading_rules_reads_documents_again(monkeypatch):
+    from stock_research import reading
+    _store(); ask = _Counter()
+    reading.read_document(reading.official("ITC")[0], ask=ask)
+    monkeypatch.setattr(reading, "READER_VERSION", reading.READER_VERSION + 1)
+    reading.read_document(reading.official("ITC")[0], ask=ask)
+    assert ask.calls == 2

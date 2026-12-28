@@ -59,11 +59,17 @@ def _numbers(text: str) -> set[str]:
     return set(_NUM.findall((text or "").replace(",", "")))
 
 
+def _table_row(quote: str) -> bool:
+    """A bare row of a table ('PROFIT BEFORE TAX 10241.16 13390.83'): two or more numbers and only a few words, so it does not
+    say which number is which period."""
+    return len(_NUM.findall(quote.replace(",", ""))) >= 2 and len(re.findall(r"[A-Za-z]{2,}", quote)) <= 6
+
+
 def _ok(p: dict, page_text: dict) -> bool:
     if not isinstance(p, dict):
         return False
     text, quote = str(p.get("text", "")), str(p.get("quote", ""))
-    if not text or not quote or len(text) > MAX_TEXT or ADVICE.search(text):
+    if not text or not quote or len(text) > MAX_TEXT or ADVICE.search(text) or _table_row(quote):
         return False
     try:
         page = page_text.get((str(p.get("doc", "")), int(p.get("page"))))
@@ -104,6 +110,7 @@ SYSTEM = """You read pages of a company's documents and fill in a fixed form. An
   deals, guidance). watch: what these pages say could change sales, margins, debt or risk.
 - Every point: one short plain line (under 160 characters), a quote copied word for word from one page, the document name
   you were given, and that page's number from its [p. N] marker. Use only numbers that appear in your quote.
+- Quote sentences, not rows of a table: a row of numbers does not say which period each number is.
 - At most 3 points per list. If a list has nothing, leave it empty.
 - tone: how management sounds in these pages, one of confident, steady, cautious, defensive, unclear, and one line why.
 - Never give advice, opinions on the stock, price targets or predictions. Never use the words should, recommend, upside."""
@@ -141,9 +148,13 @@ def _connect():
     return conn
 
 
+READER_VERSION = 2          # raise when the prompt or the checks change, so saved readings are read again under the new rules
+
+
 def _model() -> str:
+    """The key saved readings are kept under: the model and the version of the reading rules."""
     from stock_research import config
-    return config.ASK_MODEL
+    return f"{config.ASK_MODEL}#v{READER_VERSION}"
 
 
 def official(symbol: str) -> list[dict]:
