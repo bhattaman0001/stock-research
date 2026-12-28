@@ -85,3 +85,26 @@ def test_today_signals_hide_setups_without_an_edge(monkeypatch):
     monkeypatch.setattr(swing_jobs, "_capital", lambda: None)
     assert swing_jobs.today_signals() == []
     assert swing_jobs.today_signals(all_setups=True)[0]["shares"] is None
+
+
+def test_a_network_error_is_not_saved_as_a_holiday():
+    def boom(url):
+        raise TimeoutError("NSE slow")
+    swing_jobs._one_day(date(2026, 3, 4), get=boom, today=date(2026, 12, 25))
+    assert date(2026, 3, 4) not in swing_jobs._saved_days()
+
+
+def test_a_day_with_no_rows_is_saved_as_a_holiday(monkeypatch):
+    monkeypatch.setattr(nse_data, "_parse", lambda data, day=None: [])
+    swing_jobs._one_day(date(2026, 3, 3), get=lambda url: b"old file", today=date(2026, 12, 25))
+    assert date(2026, 3, 3) in swing_jobs._saved_days()
+
+
+def test_a_share_whose_prices_stopped_gives_no_signal_today():
+    old = _rising(n=600)
+    new = _rising(n=700)
+    swing_jobs.backtest(symbols=["OLD", "NEW"], prices_fn=lambda s: old if s == "OLD" else new, nifty=new["close"],
+                        delivery_fn=lambda s: pd.Series(dtype=float), results_fn=lambda s: [])
+    with closing(swing_jobs._connect()) as conn:
+        syms = {r[0] for r in conn.execute("SELECT symbol FROM swing_signals")}
+    assert "OLD" not in syms

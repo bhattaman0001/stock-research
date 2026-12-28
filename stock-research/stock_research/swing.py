@@ -120,6 +120,8 @@ def simulate(df: pd.DataFrame, signals: pd.Series) -> list[dict]:
 
 
 def _nifty_move(nifty: pd.Series, start: date, end: date) -> float | None:
+    if nifty.empty:
+        return None
     a, b = nifty.asof(pd.Timestamp(start)), nifty.asof(pd.Timestamp(end))
     return float(b / a - 1) if pd.notna(a) and pd.notna(b) and a else None
 
@@ -141,5 +143,5 @@ def stats(trades: list[dict], nifty: pd.Series) -> dict:
                          "nifty_median": float(np.median(nm)) if nm else None}
     recent = periods["2023–today"]
     shown = all(p["n"] >= MIN_TRADES for p in periods.values())
-    edge = shown and recent["median"] is not None and recent["median"] > (recent["nifty_median"] or 0.0)
+    edge = shown and None not in (recent["median"], recent["nifty_median"]) and recent["median"] > recent["nifty_median"]
     return {"periods": periods, "edge": bool(edge), "shown": bool(shown)}

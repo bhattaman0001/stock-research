@@ -165,3 +165,8 @@ def test_stats_split_periods_and_hide_small_samples():
 def test_no_edge_when_recent_median_not_above_nifty():
     s = swing.stats(_trades(2016, [0.02] * 40) + _trades(2023, [0.01] * 40), _nifty(0.02))
     assert s["periods"]["2023–today"]["nifty_median"] == pytest.approx(0.02) and not s["edge"]
+
+
+def test_no_edge_without_a_nifty_benchmark():
+    s = swing.stats(_trades(2016, [0.02] * 40) + _trades(2023, [0.03] * 40), pd.Series(dtype=float))
+    assert s["shown"] and not s["edge"]

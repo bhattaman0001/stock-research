@@ -54,8 +54,8 @@ def _one_day(day: date, get=None, today: date | None = None) -> None:
     try:
         rows = nse_data._parse(get(nse_data.ARCHIVE.format(stamp=day.strftime("%d%m%Y"))), day)
     except Exception:
-        rows = None                                    # a holiday answers with an error page
-    with closing(_connect()) as conn, conn:
+        return                                         # timeout, refusal, blocked: not a holiday, so the next run asks again
+    with closing(_connect()) as conn, conn:           # an answer with no rows for this date is a holiday (NSE sends the day before's file)
         if rows:
             conn.executemany("INSERT OR REPLACE INTO nse_bhav VALUES (?, ?, ?, ?, ?, ?)",
                              [(day.isoformat(), r["symbol"], r["close"], r["traded_qty"], r["deliv_qty"], r["deliv_pct"]) for r in rows])
@@ -109,6 +109,7 @@ def backtest(symbols=None, prices_fn=None, nifty=None, delivery_fn=None, results
     symbols = symbols if symbols is not None else _symbols()
     trades = {k: [] for k in swing.SETUPS}
     signals = []
+    last_day = nifty.index.max()                        # a share whose prices stopped before this has no signal "today"
     _job.update(total=len(symbols))
     for n, sym in enumerate(symbols):
         _job.update(done=n, current=sym)
@@ -123,7 +124,7 @@ def backtest(symbols=None, prices_fn=None, nifty=None, delivery_fn=None, results
         for name, rule in swing.SETUPS.items():
             sig = rule(ind, res).fillna(False).astype(bool)
             trades[name] += swing.simulate(ind, sig)
-            if sig.iloc[-1]:
+            if sig.iloc[-1] and ind.index[-1] >= last_day:
                 signals.append((ind.index[-1].date().isoformat(), name, sym, float(ind["close"].iloc[-1]), float(ind["atr"].iloc[-1])))
     at = datetime.now().isoformat(timespec="seconds")
     with closing(_connect()) as conn, conn:
