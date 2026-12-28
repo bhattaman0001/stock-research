@@ -71,6 +71,22 @@ def embed(model: str, texts: list[str]) -> list[list[float]]:
     return _call("/api/embed", {"model": model, "input": texts})["embeddings"]
 
 
+def chat_json(model: str, messages: list[dict], schema: dict, timeout: int = 600) -> dict:
+    """One answer held to a JSON schema (Ollama structured output), temperature 0, no hidden reasoning. {} if the answer is not JSON."""
+    payload = {"model": model, "stream": False, "think": False, "messages": messages, "format": schema,
+               "options": {"temperature": 0, "num_ctx": config.NUM_CTX}, "keep_alive": config.KEEP_ALIVE}
+    req = urllib.request.Request(config.OLLAMA_URL + "/api/chat", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = json.loads(resp.read())
+    if body.get("error"):
+        raise RuntimeError(body["error"])
+    try:
+        out = json.loads(body.get("message", {}).get("content", "") or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
 def chat_stream(model: str, messages: list[dict], temperature: float = 0.3, num_ctx: int | None = None, timeout: int = 600, think: bool = False,
                 num_predict: int | None = None):
     """Free-text chat turn, streamed: yields the reply piece by piece (the hidden reasoning, when `think`, is not yielded).

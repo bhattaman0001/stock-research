@@ -116,3 +116,61 @@ def test_company_facts_about_investing_or_selling_are_not_mistaken_for_advice():
          "notice": [{"text": "Selling its paper unit", "quote": "will sell its paper unit", "doc": "ar", "page": 4}]}
     out = reading.check_points(s, page)
     assert len(out["good"]) == 1 and len(out["notice"]) == 1
+
+
+from stock_research import llm
+
+_REAL_CHAT_JSON = llm.chat_json if hasattr(llm, "chat_json") else None     # kept before conftest blocks it
+
+
+def test_chat_json_sends_the_schema_at_temperature_zero(monkeypatch):
+    sent = {}
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps({"message": {"content": '{"good": []}'}}).encode()
+
+    def fake_open(req, timeout):
+        sent.update(json.loads(req.data))
+        return Resp()
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_open)
+    out = _REAL_CHAT_JSON("m", [{"role": "user", "content": "x"}], {"type": "object"})
+    assert out == {"good": []} and sent["format"] == {"type": "object"} and sent["options"]["temperature"] == 0 and sent["stream"] is False
+
+
+def test_tests_never_call_the_model():
+    import pytest
+    with pytest.raises(ConnectionError):
+        llm.chat_json("m", [], {})
+
+
+def test_a_chunk_is_read_with_its_page_markers_and_checked():
+    from stock_research import reading
+    seen = {}
+
+    def ask(model, messages, schema):
+        seen["prompt"], seen["schema"] = messages[-1]["content"], schema
+        return {"good": [{"text": "Hotel revenue up 18%", "quote": "hotel revenue grew 18 per cent", "doc": "concall", "page": 2},
+                         {"text": "Made up", "quote": "not on any page", "doc": "concall", "page": 2}],
+                "tone": {"word": "confident", "line": "Upbeat on hotels"}}
+    chunk = [(2, PAGES[("concall", 2)]), (3, PAGES[("concall", 3)])]
+    out = reading.read_chunk(chunk, "concall", ask=ask)
+    assert "[p. 2]" in seen["prompt"] and "[p. 3]" in seen["prompt"] and seen["schema"] is reading.SCHEMA
+    assert [p["text"] for p in out["good"]] == ["Hotel revenue up 18%"] and out["tone"]["word"] == "confident"
+
+
+def test_a_broken_answer_gives_an_empty_reading():
+    from stock_research import reading
+    for answer in ({}, {"good": "oops"}, None):
+        out = reading.read_chunk([(1, "text")], "d", ask=lambda *a: answer)
+        assert all(out[f] == [] for f in reading.FIELDS) and out["tone"]["word"] == "unclear"
+
+
+def test_a_model_that_is_not_running_is_an_error_not_an_empty_reading():
+    import pytest
+    from stock_research import reading
+    def down(*a):
+        raise ConnectionError("Ollama is not running")
+    with pytest.raises(ConnectionError):
+        reading.read_chunk([(1, "text")], "d", ask=down)

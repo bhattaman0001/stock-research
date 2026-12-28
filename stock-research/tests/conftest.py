@@ -114,3 +114,12 @@ def no_pe_library_downloads(monkeypatch):
     def offline(*a, **k):
         raise ConnectionError("tests do not download through the NSE library")
     monkeypatch.setattr(nse_data, "_pe_library", offline, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_model_calls(monkeypatch):
+    """No test calls the local model for JSON answers; tests that need one pass a fake."""
+    from stock_research import llm
+    def offline(*a, **k):
+        raise ConnectionError("tests do not call the local model")
+    monkeypatch.setattr(llm, "chat_json", offline, raising=False)
