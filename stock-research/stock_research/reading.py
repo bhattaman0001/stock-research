@@ -38,3 +38,52 @@ def chunk_pages(pgs: list[tuple[int, str]], max_chars: int = CHUNK_CHARS) -> lis
     if cur:
         chunks.append(cur)
     return chunks
+
+
+FIELDS = ("good", "bad", "notice", "watch")
+TONES = ("confident", "steady", "cautious", "defensive", "unclear")
+MAX_POINTS, MAX_TEXT = 3, 160
+ADVICE = re.compile(r"\b(should|recommend\w*|target price|price target|will (rise|fall|go up|go down)|undervalued|overvalued|"
+                    r"(good|right|bad) time to (buy|sell|invest)|worth buying|(buy|sell|hold|accumulate) (the|this) (stock|share)s?|"
+                    r"investors (should|must|can)|upside|multibagger)\b", re.I)    # advice and price predictions, not company facts
+_NUM = re.compile(r"\d+(?:\.\d+)?")
+
+
+def normalise(text: str) -> str:
+    """Lower case, plain quotes and dashes, one space: so a quote matches its page despite PDF spacing."""
+    t = (text or "").lower().translate(str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", " ": " "}))
+    return " ".join(t.replace('"', "").split())
+
+
+def _numbers(text: str) -> set[str]:
+    return set(_NUM.findall((text or "").replace(",", "")))
+
+
+def _ok(p: dict, page_text: dict) -> bool:
+    if not isinstance(p, dict):
+        return False
+    text, quote = str(p.get("text", "")), str(p.get("quote", ""))
+    if not text or not quote or len(text) > MAX_TEXT or ADVICE.search(text):
+        return False
+    try:
+        page = page_text.get((str(p.get("doc", "")), int(p.get("page"))))
+    except (TypeError, ValueError):
+        return False
+    if page is None or normalise(quote) not in normalise(page):
+        return False
+    return _numbers(text) <= _numbers(quote)
+
+
+def check_points(summary: dict, page_text: dict) -> dict:
+    """Only the fixed fields; every point whose quote is on its cited page, with no number beyond its quote and no advice or
+    prediction; at most 3 per field. A tone word outside the five allowed becomes 'unclear'."""
+    summary = summary if isinstance(summary, dict) else {}
+    out = {}
+    for f in FIELDS:
+        pts = summary.get(f) if isinstance(summary.get(f), list) else []
+        out[f] = [{k: p[k] for k in ("text", "quote", "doc", "page")} for p in pts if _ok(p, page_text)][:MAX_POINTS]
+    tone = summary.get("tone") if isinstance(summary.get("tone"), dict) else {}
+    word = str(tone.get("word", "")).lower()
+    line = str(tone.get("line", ""))[:MAX_TEXT]
+    out["tone"] = {"word": word if word in TONES else "unclear", "line": "" if ADVICE.search(line) else line}
+    return out

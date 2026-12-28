@@ -62,3 +62,57 @@ def test_a_page_too_long_for_one_chunk_is_split_but_keeps_its_number():
     from stock_research import reading
     chunks = reading.chunk_pages([(7, "y" * 30_000)], max_chars=14_000)
     assert len(chunks) == 3 and all(c[0][0] == 7 for c in chunks) and sum(len(c[0][1]) for c in chunks) == 30_000
+
+
+PAGES = {("concall", 2): "Our hotel revenue grew 18 per cent this quarter, while cigarette volumes were flat.",
+         ("concall", 3): "We remain “cautious” on FMCG   margins given input costs."}
+
+
+def _point(text, quote, page=2, doc="concall"):
+    return {"text": text, "quote": quote, "doc": doc, "page": page}
+
+
+def _check(**fields):
+    from stock_research import reading
+    return reading.check_points({"good": [], "bad": [], "notice": [], "watch": [], "tone": {"word": "steady", "line": ""}, **fields}, PAGES)
+
+
+def test_a_quote_on_its_cited_page_is_kept():
+    assert len(_check(good=[_point("Hotel revenue up 18%", "hotel revenue grew 18 per cent")])["good"]) == 1
+
+
+def test_a_quote_cited_to_the_wrong_page_is_dropped():
+    assert _check(good=[_point("Hotel revenue up 18%", "hotel revenue grew 18 per cent", page=3)])["good"] == []
+
+
+def test_spacing_case_and_curly_quotes_do_not_stop_a_match():
+    assert len(_check(watch=[_point("Cautious on FMCG margins", '"Cautious" on FMCG margins', page=3)])["watch"]) == 1
+
+
+def test_a_number_not_in_the_quote_is_dropped():
+    assert _check(good=[_point("Hotel revenue up 25%", "hotel revenue grew 18 per cent")])["good"] == []
+
+
+def test_advice_and_predictions_are_dropped():
+    out = _check(good=[_point("Investors should buy on hotel growth", "hotel revenue grew 18 per cent")],
+                 bad=[_point("The price will fall as volumes stay flat", "cigarette volumes were flat")])
+    assert out["good"] == [] and out["bad"] == []
+
+
+def test_at_most_three_points_and_no_extra_fields():
+    q = "cigarette volumes were flat"
+    out = _check(bad=[_point(f"Flat volumes {c}", q) for c in "abcd"], score=9)
+    assert len(out["bad"]) == 3 and "score" not in out
+
+
+def test_a_tone_word_outside_the_five_becomes_unclear():
+    assert _check(tone={"word": "bullish", "line": "x"})["tone"]["word"] == "unclear"
+
+
+def test_company_facts_about_investing_or_selling_are_not_mistaken_for_advice():
+    from stock_research import reading
+    page = {("ar", 4): "The company plans to invest Rs 2,000 crore in new hotels and will sell its paper unit."}
+    s = {"good": [{"text": "Plans to invest Rs 2,000 crore in new hotels", "quote": "plans to invest Rs 2,000 crore in new hotels", "doc": "ar", "page": 4}],
+         "notice": [{"text": "Selling its paper unit", "quote": "will sell its paper unit", "doc": "ar", "page": 4}]}
+    out = reading.check_points(s, page)
+    assert len(out["good"]) == 1 and len(out["notice"]) == 1
