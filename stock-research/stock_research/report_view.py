@@ -84,16 +84,21 @@ def _reading_section(card: dict) -> None:
     _live()
 
 
+def render_sections(secs: list[dict], key: str, reading_card: dict | None = None) -> None:
+    """Any report's sections, top to bottom, with a divider between them. A share's reading section checks back while it runs."""
+    for sec in secs:
+        if sec["key"] == "reading" and reading_card is not None:
+            _reading_section(reading_card)
+        else:
+            _draw(sec)
+        st.divider()
+
+
 def render_report(card: dict, key: str) -> None:
     """The whole report for a company share, top to bottom, with a divider between sections."""
     from stock_research import verdict
     from stock_research.card_view import _call_box, _note_decision
-    for sec in report.sections(card):
-        if sec["key"] == "reading":
-            _reading_section(card)
-        else:
-            _draw(sec)
-        st.divider()
+    render_sections(report.sections(card), key, reading_card=card)
     act = verdict.action((card.get("short") or {}).get("call"), card["verdict"]["call"])["action"]
     _note_decision("share", card["symbol"], card["name"], (card.get("facts") or {}).get("close"), act, card["verdict"].get("hold", ""), key=f"r{key}")
     st.markdown("#### Why: the three calls")
