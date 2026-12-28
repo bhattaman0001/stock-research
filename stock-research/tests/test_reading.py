@@ -466,3 +466,39 @@ def test_a_stored_meeting_notice_is_not_read():
     storage.add_document("ITC", "announcement", "Con. Call Updates: ITC Limited has informed the Exchange about Schedule of meet",
                          "2026-11-04", "https://x/m.pdf", "NSE filing", "[p. 1]\nSchedule")
     assert reading.official("ITC") == []
+
+
+# ---------------------------------------------------------------- annual-report boilerplate is not sent to the model
+from stock_research import reading  # noqa: E402
+
+def test_annual_report_boilerplate_pages_are_dropped():
+    pgs = [(1, "Chairman's letter: demand for cigarettes held steady while hotels grew."),
+           (2, "Instructions for remote e-voting. Login method for individual shareholders holding securities in demat mode."),
+           (3, "Independent Auditor's Report. Key Audit Matters are those matters that, in our professional judgment..."),
+           (4, "Business Responsibility and Sustainability Report. Section C: Essential Indicators."),
+           (5, "Management discussion and analysis: the paper business faced cheap imports.")]
+    assert [n for n, _ in reading.useful_pages(pgs, "annual_report")] == [1, 5]
+
+
+def test_other_filings_keep_every_page():
+    pgs = [(1, "Notes: in line with Ind AS 103 the Company completed the acquisition of the paper business."),
+           (2, "For S R B C & CO LLP, Chartered Accountants. Key Audit Matters reviewed.")]
+    assert reading.useful_pages(pgs, "results") == pgs
+
+
+def test_an_all_boilerplate_annual_report_is_kept_whole():
+    pgs = [(1, "Proxy form and attendance slip."), (2, "Remote e-voting instructions.")]
+    assert reading.useful_pages(pgs, "annual_report") == pgs
+
+
+def test_read_document_does_not_send_boilerplate_pages(monkeypatch):
+    sent = []
+    def ask(model, messages, schema):
+        sent.append(messages[-1]["content"])
+        return {}
+    text = "[p. 1]\nChairman's letter: hotels grew.\n[p. 2]\nProxy form and attendance slip for the AGM."
+    monkeypatch.setattr(storage, "document_text", lambda doc_id: text)
+    monkeypatch.setattr(reading, "_saved", lambda doc_id: None)
+    monkeypatch.setattr(reading, "_save", lambda doc_id, s: None)
+    reading.read_document({"doc_id": "x", "kind": "annual_report", "label": "annual report 2026"}, ask=ask)
+    assert sent and all("attendance slip" not in s for s in sent) and any("hotels grew" in s for s in sent)

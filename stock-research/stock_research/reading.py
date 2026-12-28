@@ -9,7 +9,7 @@ Shown in the report only; never used in a call.
 
 import re
 
-CHUNK_CHARS = 14_000          # about 3,500 tokens: room for the prompt and the answer within config.NUM_CTX (8192)
+CHUNK_CHARS = 14_000          # up to about 6,700 tokens of dense filing text: room for the prompt and the answer within config.NUM_CTX (8192)
 _MARK = re.compile(r"^\[p\. (\d+)\]\s*$", re.M)
 
 
@@ -38,6 +38,27 @@ def chunk_pages(pgs: list[tuple[int, str]], max_chars: int = CHUNK_CHARS) -> lis
     if cur:
         chunks.append(cur)
     return chunks
+
+
+# Annual-report pages that never carry a point worth keeping: voting and proxy instructions, the auditor's report, the BRSR,
+# statutory annexures and the notes to the accounts (Python already has the figures). Measured on the saved readings: these pages
+# are 14% of all text read and lost 6 minor points (e-voting dates, an EV charger). Only annual reports: quarterly results put
+# acquisitions and exceptional items on pages that also say "Ind AS" and "Chartered Accountants", so those are read in full.
+BOILERPLATE = re.compile(
+    r"login method|evoting\.nsdl|remote e-?voting|proxy form|attendance slip|none of the directors or key managerial|"
+    r"key audit matters?|business responsibility and sustainability|essential indicators|leadership indicators|"
+    r"secretarial audit report|form (no\.? )?mr-?3|form aoc|report on corporate governance|corporate governance report|"
+    r"notes to (the )?(standalone |consolidated )?financial statements|statement of changes in equity|"
+    r"particulars of employees|conservation of energy", re.I)
+
+
+def useful_pages(pgs: list[tuple[int, str]], kind: str) -> list[tuple[int, str]]:
+    """The pages worth sending to the model: an annual report without its boilerplate pages; any other filing whole.
+    If every page looks like boilerplate the report is kept whole, so a document is never read as empty."""
+    if kind != "annual_report":
+        return pgs
+    keep = [(n, t) for n, t in pgs if not BOILERPLATE.search(t)]
+    return keep or pgs
 
 
 FIELDS = ("good", "bad", "notice", "watch")
@@ -226,7 +247,7 @@ def read_document(doc: dict, ask=None, progress=None) -> dict:
     if not text or not text.strip():                  # stored before whole texts were kept: nothing to read, and nothing saved
         return NOTHING
     pgs = pages(text)
-    chunks = chunk_pages(pgs, CHUNK_CHARS)
+    chunks = chunk_pages(useful_pages(pgs, doc.get("kind", "")), CHUNK_CHARS)    # quotes are still checked against every page
     notes = []
     for i, c in enumerate(chunks, 1):
         if progress:
