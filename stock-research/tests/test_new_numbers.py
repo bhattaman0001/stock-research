@@ -205,3 +205,29 @@ def test_the_new_figures_never_change_the_call(monkeypatch):
     _fakes(monkeypatch, False)
     down = _card(monkeypatch, False)
     assert down["range"] == [] and all(up.get(k) == down.get(k) for k in ("verdict", "short", "three"))
+
+
+def _xbrl(rows: dict, total: str, suffix: str) -> str:
+    tag = "in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares"
+    lines = [f'<{tag} contextRef="{ctx}{suffix}" unitRef="pure" decimals="INF">{v}</{tag}>' for ctx, v in {**rows, "ShareholdingPattern": total}.items()]
+    return "<xbrli:xbrl>" + "".join(lines) + "</xbrli:xbrl>"
+
+
+def test_an_older_filing_with_other_names_and_percents_is_read():
+    old = _xbrl({"InstitutionsForeign": "39.87", "InstitutionsDomestic": "45.19", "ShareholdingOfPromoterAndPromoterGroup": "0"}, "100", "I")
+    assert nse_data._shp_percentages(old) == {"fii": 39.87, "dii": 45.19, "promoter": 0.0}
+
+
+def test_a_newer_filing_written_in_percents_is_not_multiplied_again():
+    mid = _xbrl({"InstitutionsForeign": "37.98", "InstitutionsDomestic": "46.91"}, "100", "_ContextI")
+    assert nse_data._shp_percentages(mid) == {"fii": 37.98, "dii": 46.91, "promoter": None}
+
+
+def test_large_holder_notes_with_no_change_or_older_than_a_year_are_left_out():
+    import json
+    sast = {"data": [{"acquirerName": "Trustee", "acqSaleType": "Sale", "totSaleShare": "0", "totAftShare": "0", "timestamp": "01-Dec-2026 12:24"},
+                     {"acquirerName": "Old Fund", "acqSaleType": "Sale", "totSaleShare": "2.0", "totAftShare": "3.0", "timestamp": "01-Apr-2024 12:24"},
+                     {"acquirerName": "New Fund", "acqSaleType": "Acquisition", "totAcqShare": "2.1", "totAftShare": "5.1", "timestamp": "01-Sep-2026 12:24"}]}
+    get = lambda url, *a, **k: json.dumps(sast if "sast" in url else {"data": []}).encode()
+    big = nse_data.insiders("X", today=date(2026, 12, 28), get=get)["big_holders"]
+    assert [b["name"] for b in big] == ["New Fund"]

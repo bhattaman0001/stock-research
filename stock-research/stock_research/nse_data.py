@@ -186,16 +186,25 @@ def market_flows(get=None) -> dict | None:
 
 
 _SHP_TAG = "ShareholdingAsAPercentageOfTotalNumberOfShares"
-_SHP_CONTEXTS = {"fii": "InstitutionsForeign_ContextI", "dii": "InstitutionsDomestic_ContextI", "promoter": "ShareholdingOfPromoterAndPromoterGroup_ContextI"}
+_SHP_CONTEXTS = {"fii": "InstitutionsForeign", "dii": "InstitutionsDomestic", "promoter": "ShareholdingOfPromoterAndPromoterGroup"}
+
+
+def _shp_value(xml: str, ctx: str) -> float | None:
+    """One group's figure; newer filings name the context '<Group>_ContextI', older ones '<Group>I'."""
+    import re
+    m = re.search(rf'<[\w-]+:{_SHP_TAG}\b[^>]*contextRef="{ctx}(?:_Context)?I"[^>]*>([0-9.]+)<', xml)
+    return float(m.group(1)) if m else None
 
 
 def _shp_percentages(xml: str) -> dict:
-    """FII, DII and promoter holding (% of shares) from one shareholding-pattern XBRL filing; None where the filing has no figure."""
-    import re
+    """FII, DII and promoter holding (% of shares) from one shareholding-pattern XBRL filing; None where the filing has no figure.
+    Some filings write fractions (0.3322) and some percents (33.22); the filing's own total (1 or 100) says which."""
+    total = _shp_value(xml, "ShareholdingPattern")
+    scale = 1.0 if total is not None and total > 1.5 else 100.0
     out = {}
     for key, ctx in _SHP_CONTEXTS.items():
-        m = re.search(rf'<[\w-]+:{_SHP_TAG}\b[^>]*contextRef="{ctx}"[^>]*>([0-9.]+)<', xml)
-        out[key] = round(float(m.group(1)) * 100, 2) if m else None
+        v = _shp_value(xml, ctx)
+        out[key] = round(v * scale, 2) if v is not None else None
     return out if any(v is not None for v in out.values()) else {}     # nothing found: an unreadable file, not a filing to keep
 
 
@@ -308,11 +317,16 @@ def insiders(symbol: str, months: int = 12, today: date | None = None, get=None)
         out[side]["value"] += value
         out["people"].append({"name": r.get("acqName", ""), "role": r.get("personCategory", ""), "side": side[:-1], "value": value, "date": _day(r.get("date"))})
     out["people"] = sorted(out["people"], key=lambda p: p["date"], reverse=True)[:5]
-    for r in sorted(sast.get("data", []), key=lambda r: _day(r.get("timestamp")), reverse=True)[:3]:
+    since = (today - timedelta(days=round(months * 30.5))).isoformat()
+    for r in sorted(sast.get("data", []), key=lambda r: _day(r.get("timestamp")), reverse=True):
         sold = "sale" in str(r.get("acqSaleType", "")).lower()
-        out["big_holders"].append({"name": r.get("acquirerName", ""), "side": "sold" if sold else "bought",
-                                   "change": _num(r.get("totSaleShare") if sold else r.get("totAcqShare")),
-                                   "after": _num(r.get("totAftShare")), "date": _day(r.get("timestamp"))})
+        change, when = _num(r.get("totSaleShare") if sold else r.get("totAcqShare")), _day(r.get("timestamp"))
+        if not change or when < since:                  # no real change (e.g. a trustee's transfer), or older than the window
+            continue
+        out["big_holders"].append({"name": r.get("acquirerName", ""), "side": "sold" if sold else "bought", "change": change,
+                                   "after": _num(r.get("totAftShare")), "date": when})
+        if len(out["big_holders"]) == 3:
+            break
     return out
 
 
