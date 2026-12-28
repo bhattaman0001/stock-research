@@ -152,3 +152,56 @@ def test_the_effect_needs_four_usable_quarters():
 
 def test_the_effect_is_labelled_as_this_shares_past_only():
     assert "not tested as a rule" in nse_data.EFFECT_NOTE.format(n=4) and len(nse_data.EFFECT_HELP.split(". ")) <= 3
+
+
+def _fakes(monkeypatch, ok: bool):
+    from stock_research import price_range
+    def fail(*a, **k):
+        raise RuntimeError("down")
+    fake = lambda v: (lambda *a, **k: v) if ok else fail
+    monkeypatch.setattr(fundamentals, "cash_vs_profit", fake({"average": 0.9}))
+    monkeypatch.setattr(fundamentals, "pe_history", fake([{"year": "FY2026", "pe": 20.0}]))
+    monkeypatch.setattr(nse_data, "pe_today", fake({"pe": 19.8, "date": "2026-12-24"}))
+    monkeypatch.setattr(price_range, "holding_range", fake([{"horizon": "6 months"}]))
+    monkeypatch.setattr(nse_data, "insiders", fake({"buys": {"count": 1}}))
+    monkeypatch.setattr(nse_data, "holding", fake([{"quarter": "Sep 2026", "fii": 20.0, "dii": 15.0, "promoter": 50.0}]))
+    monkeypatch.setattr(nse_data, "institution_effect", fake({"used": 4}))
+    for name in ("price_check", "delivery", "market_flows"):
+        monkeypatch.setattr(nse_data, name, fake(None))
+
+
+def test_a_company_gets_every_new_figure(monkeypatch):
+    from stock_research import research
+    _fakes(monkeypatch, True)
+    card = {"kind": "stock", "value": {"ok": True}}
+    research.new_figures(card, "ITC.NS", pd.DataFrame({"close": [1.0]}))
+    assert card["cash_profit"] == {"average": 0.9} and card["pe"]["today"]["pe"] == 19.8 and card["range"]
+    view, _ = research.nse_view("ITC.NS", None, "stock")
+    assert view["insiders"] == {"buys": {"count": 1}} and view["effect"] == {"used": 4}
+
+
+def test_a_lender_gets_no_cash_against_profit(monkeypatch):
+    from stock_research import research
+    _fakes(monkeypatch, True)
+    card = {"kind": "stock", "value": {"ok": True, "method": "pb"}}
+    research.new_figures(card, "HDFCBANK.NS", pd.DataFrame({"close": [1.0]}))
+    assert card["cash_profit"] is None and card["pe"]["today"]
+
+
+def test_an_etf_gets_the_range_but_no_company_figures(monkeypatch):
+    from stock_research import research
+    _fakes(monkeypatch, True)
+    card = {"kind": "etf"}
+    research.new_figures(card, "NIFTYBEES.NS", pd.DataFrame({"close": [1.0]}))
+    assert card["range"] and card["cash_profit"] is None and card["pe"] is None
+    view, _ = research.nse_view("NIFTYBEES", None, "etf")
+    assert view["insiders"] is None and view["effect"] is None
+
+
+def test_the_new_figures_never_change_the_call(monkeypatch):
+    from tests.test_nse_data import _card
+    _fakes(monkeypatch, True)
+    up = _card(monkeypatch, True)
+    _fakes(monkeypatch, False)
+    down = _card(monkeypatch, False)
+    assert down["range"] == [] and all(up.get(k) == down.get(k) for k in ("verdict", "short", "three"))

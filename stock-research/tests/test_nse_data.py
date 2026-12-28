@@ -143,7 +143,7 @@ def test_the_card_carries_nse_closes_delivery_and_fii_dii(monkeypatch):
 
 def test_nse_data_never_changes_the_call(monkeypatch):
     up, down = _card(monkeypatch, True), _card(monkeypatch, False)
-    assert down["nse"] == {"price": None, "delivery": None, "holding": []} and down["market_flows"] is None
+    assert down["nse"] == {"price": None, "delivery": None, "holding": [], "insiders": None, "effect": None} and down["market_flows"] is None
     for key in ("verdict", "short", "three", "holding"):
         assert up.get(key) == down.get(key)
 

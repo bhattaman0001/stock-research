@@ -69,7 +69,8 @@ def news_view(symbol: str, limit: int = 20) -> pd.DataFrame:
 # latest headlines. No model is involved, and nothing here says "buy" or "sell": the card lays out the evidence on both sides.
 # ====================================================================================================
 
-FUNDAMENTAL_KINDS = ("stock", "bank", "reit")            # etfs, bond funds and indices have no company statements
+FUNDAMENTAL_KINDS = ("stock", "bank", "reit")
+COMPANY_KINDS = ("stock", "bank")                         # companies: shareholding, insiders, P/E            # etfs, bond funds and indices have no company statements
 NEWS_ONE_LINERS = 5
 HORIZONS = {"1 month": 21, "3 months": 63, "6 months": 126, "1 year": 252, "3 years": 756}      # trading days
 
@@ -431,8 +432,25 @@ def nse_view(symbol: str, close, kind: str = "stock") -> tuple[dict, dict | None
     sym = symbol.upper().removesuffix(".NS")
     view = {"price": _quiet(lambda: nse_data.price_check(sym, close), None),
             "delivery": _quiet(lambda: nse_data.delivery(sym), None),
-            "holding": _quiet(lambda: nse_data.holding(sym), []) if kind in FUNDAMENTAL_KINDS and kind != "reit" else []}
+            "holding": [], "insiders": None, "effect": None}
+    if kind in COMPANY_KINDS:
+        view["holding"] = _quiet(lambda: nse_data.holding(sym, 12), [])
+        view["insiders"] = _quiet(lambda: nse_data.insiders(sym), None)
+        view["effect"] = _quiet(lambda: nse_data.institution_effect(view["holding"], close), None)
     return view, _quiet(nse_data.market_flows, None)
+
+
+def new_figures(card: dict, symbol: str, df) -> None:
+    """Cash against profit, P/E today and past, and the holding-period range: added to the card, display only.
+    Lenders (valued on book value) and trusts get no cash against profit; funds and trusts get no P/E."""
+    from stock_research import fundamentals, nse_data, price_range
+    kind, close = card.get("kind"), df["close"]
+    card["range"] = _quiet(lambda: price_range.holding_range(close), [])
+    company = kind in COMPANY_KINDS
+    lender = kind == "bank" or (card.get("value") or {}).get("method") == "pb"
+    card["cash_profit"] = _quiet(lambda: fundamentals.cash_vs_profit(symbol), None) if company and not lender else None
+    card["pe"] = {"today": _quiet(lambda: nse_data.pe_today(symbol.upper().removesuffix(".NS")), None),
+                  "history": _quiet(lambda: fundamentals.pe_history(symbol, df), [])} if company else None
 
 
 def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, progress=None) -> dict:
@@ -510,6 +528,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
     t0 = time.time()
     card["nse"], card["market_flows"] = nse_view(symbol, close, kind)      # display only: added after every call is made
+    new_figures(card, symbol, df)
     steps.append({"step": "NSE figures", "ok": card["nse"]["price"] is not None,
                   "detail": "official close, delivery and FII/DII" if card["nse"]["price"] else "not available now", "seconds": time.time() - t0})
     if kind in ("etf", "bond_fund", "reit"):           # funds and trusts on the exchange: their own rules, the same kind of answer
