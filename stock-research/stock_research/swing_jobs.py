@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS swing_stats (setup TEXT PRIMARY KEY, at TEXT, stats T
 CREATE TABLE IF NOT EXISTS swing_signals (day TEXT, setup TEXT, symbol TEXT, close REAL, atr REAL, PRIMARY KEY (day, setup, symbol));
 """
 BACKFILL_DAYS = 5 * 252
+STALE_DAYS = 7                  # a share's prices may lag Nifty's by a refresh or two; a week behind means they stopped
 RISK = 0.01                     # of the capital you set in your investor profile, lost if the stop is hit
 
 _lock = threading.Lock()
@@ -109,7 +110,7 @@ def backtest(symbols=None, prices_fn=None, nifty=None, delivery_fn=None, results
     symbols = symbols if symbols is not None else _symbols()
     trades = {k: [] for k in swing.SETUPS}
     signals = []
-    last_day = nifty.index.max()                        # a share whose prices stopped before this has no signal "today"
+    last_day = nifty.index.max() - pd.Timedelta(days=STALE_DAYS)   # prices stopped before this (suspended, delisted): no signal "today"
     _job.update(total=len(symbols))
     for n, sym in enumerate(symbols):
         _job.update(done=n, current=sym)

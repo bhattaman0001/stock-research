@@ -108,3 +108,20 @@ def test_a_share_whose_prices_stopped_gives_no_signal_today():
     with closing(swing_jobs._connect()) as conn:
         syms = {r[0] for r in conn.execute("SELECT symbol FROM swing_signals")}
     assert "OLD" not in syms
+
+
+def test_a_share_a_few_days_behind_nifty_still_signals():
+    import pandas as pd
+    share = _rising(n=700)
+    nifty = _rising(n=703)["close"]                             # Nifty refreshed 3 trading days later
+    calls = []
+    import stock_research.swing as sw
+    orig = sw.SETUPS["pullback"]
+    sw.SETUPS["pullback"] = lambda df, r=frozenset(): pd.Series(True, index=df.index)
+    try:
+        swing_jobs.backtest(symbols=["AAA"], prices_fn=lambda s: share, nifty=nifty,
+                            delivery_fn=lambda s: pd.Series(dtype=float), results_fn=lambda s: [])
+    finally:
+        sw.SETUPS["pullback"] = orig
+    with closing(swing_jobs._connect()) as conn:
+        assert conn.execute("SELECT symbol FROM swing_signals WHERE setup = 'pullback'").fetchall() == [("AAA",)]
