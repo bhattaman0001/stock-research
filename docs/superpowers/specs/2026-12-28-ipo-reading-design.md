@@ -15,18 +15,23 @@ its page. Each IPO's view then shows **"What the offer document and news say"**.
 - No "offer document summary" in this RHP, so sections are found from the table of contents.
 - Reading speed is about 155 tokens/s; ~3,500 characters a page.
 
-## Approach (chosen: read capped key sections)
+## Approach (chosen: risk headlines plus short key sections, about 3 minutes per IPO)
 Considered: (a) every page — 549 pages ≈ 2½ hours per IPO, rejected; (b) only the offer-document summary — absent in this RHP,
-rejected; (c) **the first pages of each key section, from the table of contents** — about 30 pages ≈ 8 minutes per IPO. Chosen.
+rejected; (c) the first pages of each key section — ~30 pages ≈ 8 minutes, replaced on request by (d) for speed.
+(d) **Chosen.** Every risk factor in an RHP starts with a numbered bold headline that states the risk in one sentence; reading
+only those headlines covers *all* risks (82 in Oswal Cables: 19,600 characters, against ~42,000 for the first 12 full pages).
 
-| Section (as named in the contents) | Pages read |
+| Part | What is read |
 |---|---|
-| Risk factors (listed most important first) | first 12 |
-| Objects of the offer | first 5 |
-| Summary of financial information | first 4 |
-| Outstanding litigation and material developments | first 3 |
-| Our business | first 3 |
-| Management's discussion and analysis | first 3 |
+| Risk factors | every numbered bold headline (all risks), not the paragraphs |
+| Objects of the offer | first 3 pages (the table of what the money is for) |
+| Summary of financial information | first 2 pages |
+| Outstanding litigation and material developments | first 2 pages (the summary table) |
+| Our business | first 2 pages |
+
+About 50,000 characters ≈ 24,000 tokens ≈ 3 minutes per IPO (was ~8). Management's discussion is dropped: the business
+overview and risk headlines cover it. If fewer than 5 risk headlines are found (a PDF without bold fonts), the first 8 pages of
+risk factors are read instead.
 
 - Points cite the RHP's **printed** page number, so you can open the RHP and find it.
 - If the contents page cannot be found or a section is missing, that section is skipped; if none is found the IPO says

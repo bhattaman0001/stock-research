@@ -11,7 +11,8 @@
 **Spec:** `docs/superpowers/specs/2026-12-28-ipo-reading-design.md`
 
 ## Global Constraints
-- Sections and page budgets: Risk factors 12, Objects of the offer/issue 5, Summary of financial information 4, Outstanding litigation 3, Our business 3, Management's discussion and analysis 3.
+- Risk factors: every numbered bold headline (pdfplumber chars whose fontname contains "Bold", lines starting `^\d{1,3}\.`, continued by following bold lines within 16 pt); fallback to the first 8 pages when fewer than 5 are found.
+- Page budgets: Objects of the offer/issue 3, Summary of financial information 2, Outstanding litigation 2, Our business 2. No MD&A.
 - Points cite the RHP's printed page number; the document label is `RHP`.
 - Ignore the General Information Document (file name containing `GID` or first-page text "General Information Document").
 - Never used in `ipo.verdict`; shown only.
@@ -36,12 +37,13 @@
 - `pick_pdf(zip_bytes: bytes) -> bytes | None` — the largest PDF that is not the GID; a bare PDF (not a zip) is returned as it is.
 - `contents(texts: list[str]) -> dict[str, int]` — section name → printed start page, from the contents page among the first 15 pages.
 - `printed_number(text: str) -> int | None` — the printed page number in a page's footer (last line that is a bare number).
-- `key_pages(texts: list[str]) -> list[tuple[int, str]]` — (printed page, text) for each found section within its budget, stopping at the next section's start; no page twice.
+- `key_pages(texts: list[str]) -> list[tuple[int, str]]` — (printed page, text) for each budgeted section, stopping at the next section's start; no page twice.
+- `risk_headlines(pages: list) -> list[tuple[int, str]]` — (printed page, the page's risk headlines joined) from pdfplumber page objects of the risk section; the fallback above when fewer than 5.
 
-- [ ] **Step 1: Write failing tests** — `test_contents_reads_section_pages` (synthetic contents page with dotted leaders, incl. "OBJECTS OF THE ISSUE" and a curly apostrophe → expected dict); `test_printed_number_from_footer`; `test_key_pages_maps_printed_to_pdf_with_offset` (texts where pdf index = printed + 4, budgets respected, next section stops early); `test_key_pages_falls_back_to_heading_search_without_footer_numbers`; `test_pick_pdf_skips_gid` and `test_pick_pdf_accepts_bare_pdf`; `test_key_pages_empty_when_no_contents`.
+- [ ] **Step 1: Write failing tests** — `test_contents_reads_section_pages` (synthetic contents page with dotted leaders, incl. "OBJECTS OF THE ISSUE" and a curly apostrophe → expected dict); `test_printed_number_from_footer`; `test_key_pages_maps_printed_to_pdf_with_offset` (texts where pdf index = printed + 4, budgets respected, next section stops early); `test_key_pages_falls_back_to_heading_search_without_footer_numbers`; `test_risk_headlines_joins_bold_lines_and_skips_table_headers` (fake page objects with `chars` carrying fontname/top/x0), `test_risk_headlines_falls_back_to_pages_when_few`, `test_pick_pdf_skips_gid` and `test_pick_pdf_accepts_bare_pdf`; `test_key_pages_empty_when_no_contents`.
 - [ ] **Step 2:** `cd stock-research && .venv/bin/python -m pytest -q tests/test_rhp.py` — Expected: FAIL (no module).
 - [ ] **Step 3:** Implement. Offset: for a section's printed start, look ±10 pdf pages around `printed + 4` for the page whose `printed_number` equals it; otherwise the first page from index 15 whose first 300 characters match the section heading; otherwise skip the section.
-- [ ] **Step 4:** Run tests — Expected: PASS. Live check on the Oswal Cables RHP in the scratchpad: six sections found, ~30 pages, risk factors start printed p. 30.
+- [ ] **Step 4:** Run tests — Expected: PASS. Live check on the Oswal Cables RHP in the scratchpad: 82 risk headlines, five parts found, about 50,000 characters, risk factors start printed p. 30.
 - [ ] **Step 5:** Commit.
 
 ### Task 2: Download and store an IPO's RHP once
