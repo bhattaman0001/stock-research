@@ -314,3 +314,52 @@ def insiders(symbol: str, months: int = 12, today: date | None = None, get=None)
                                    "change": _num(r.get("totSaleShare") if sold else r.get("totAcqShare")),
                                    "after": _num(r.get("totAftShare")), "date": _day(r.get("timestamp"))})
     return out
+
+
+EFFECT_HELP = ("Institutions are large buyers who research before they invest, so their buying and selling can move a share. "
+               "Foreign money can leave fast when markets fall. Indian funds' monthly SIP money often buys when foreigners sell.")
+EFFECT_NOTE = "This share's past only, {n} quarters; not tested as a rule."
+EFFECT_STEP = 0.25            # FII+DII holding must move more than this many points in a quarter to count as rising or falling
+
+
+def _quarter_end(label: str) -> pd.Timestamp | None:
+    try:
+        return pd.Timestamp(pd.to_datetime(label, format="%b %Y")) + pd.offsets.MonthEnd(0)
+    except (ValueError, TypeError):
+        return None
+
+
+def _close_on(close: pd.Series, when: pd.Timestamp) -> float | None:
+    before = close[close.index <= when]
+    return float(before.iloc[-1]) if len(before) and (when - before.index[-1]).days <= 10 else None
+
+
+def institution_effect(holding: list[dict], close: pd.Series) -> dict | None:
+    """How this share's price moved in the quarter after institutions (FII+DII) raised or cut their holding.
+    {'rose': {'quarters', 'next_return'}, 'fell': {...}, 'used'}; None with fewer than 4 usable quarters. The newest quarter has
+    no next quarter yet, so it is never used."""
+    if close is None or not len(holding):
+        return None
+    close = close.dropna()
+    groups = {"rose": [], "fell": []}
+    for i in range(1, len(holding) - 1):
+        now, prev, nxt = holding[i], holding[i + 1], holding[i - 1]
+        if None in (now.get("fii"), now.get("dii"), prev.get("fii"), prev.get("dii")):
+            continue
+        change = (now["fii"] + now["dii"]) - (prev["fii"] + prev["dii"])
+        end, next_end = _quarter_end(now["quarter"]), _quarter_end(nxt["quarter"])
+        if end is None or next_end is None:
+            continue
+        a, b = _close_on(close, end), _close_on(close, next_end)
+        if not a or b is None:
+            continue
+        if change > EFFECT_STEP:
+            groups["rose"].append(b / a - 1)
+        elif change < -EFFECT_STEP:
+            groups["fell"].append(b / a - 1)
+    used = len(groups["rose"]) + len(groups["fell"])
+    if used < 4:
+        return None
+    avg = lambda xs: sum(xs) / len(xs) if xs else None
+    return {"rose": {"quarters": len(groups["rose"]), "next_return": avg(groups["rose"])},
+            "fell": {"quarters": len(groups["fell"]), "next_return": avg(groups["fell"])}, "used": used}

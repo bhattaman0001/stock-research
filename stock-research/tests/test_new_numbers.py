@@ -127,3 +127,28 @@ def test_large_holders_show_the_change_and_what_they_hold_now():
 
 def test_insider_trades_have_a_plain_name_and_explanation():
     assert nse_data.INSIDER_NAME == "Insider trades" and "own money" in nse_data.INSIDER_HELP
+
+
+QUARTERS = ["Sep 2026", "Jun 2026", "Mar 2026", "Dec 2025", "Sep 2025", "Jun 2025"]      # newest first
+
+
+def _holding(sums: list[float]) -> list[dict]:
+    return [{"quarter": q, "fii": s - 20, "dii": 20.0, "promoter": None} for q, s in zip(QUARTERS, sums)]
+
+
+QUARTER_CLOSES = pd.Series([100.0, 110.0, 99.0, 108.9, 98.0, 107.8],
+                           index=pd.to_datetime(["2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]))
+
+
+def test_the_effect_compares_the_next_quarter_after_institutions_bought_or_sold():
+    out = nse_data.institution_effect(_holding([50, 49, 50, 49, 50, 49]), QUARTER_CLOSES)
+    assert out["used"] == 4 and out["rose"]["quarters"] == 2 and out["fell"]["quarters"] == 2
+    assert abs(out["rose"]["next_return"] - (-0.1 + (98 / 108.9 - 1)) / 2) < 1e-9 and abs(out["fell"]["next_return"] - (0.1 + 0.1) / 2) < 1e-9
+
+
+def test_the_effect_needs_four_usable_quarters():
+    assert nse_data.institution_effect(_holding([50, 49, 50]), QUARTER_CLOSES) is None
+
+
+def test_the_effect_is_labelled_as_this_shares_past_only():
+    assert "not tested as a rule" in nse_data.EFFECT_NOTE.format(n=4) and len(nse_data.EFFECT_HELP.split(". ")) <= 3
