@@ -257,3 +257,63 @@ def test_points_from_several_chunks_are_combined_by_one_more_call(monkeypatch):
         return {"good": [{"text": "Hotel revenue up 18%", "quote": "Hotel revenue grew 18 per cent", "doc": "transcript 2026-11-10", "page": page}]}
     out = reading.read_document(reading.official("ITC")[0], ask=ask)
     assert len(calls) == 2 + 1 and [p["page"] for p in out["good"]] == [1, 2]
+
+
+def _wait(reading):
+    import time
+    for _ in range(200):
+        if not reading.status()["running"]:
+            return
+        time.sleep(0.02)
+
+
+def test_followed_shares_put_holdings_first_and_drop_repeats(monkeypatch):
+    from stock_research import holdings, journal, reading
+    monkeypatch.setattr(holdings, "lots", lambda: [{"kind": "share", "ident": "ITC"}, {"kind": "fund", "ident": "120503"}])
+    monkeypatch.setattr(journal, "entries", lambda: [{"kind": "share", "ident": "TCS"}, {"kind": "share", "ident": "ITC"}])
+    monkeypatch.setattr(storage, "recent", lambda limit=50, kind=None: [{"meta": {"symbol": "NYKAA", "type": "share"}},
+                                                                        {"meta": {"symbol": "123", "type": "fund"}}])
+    assert reading.followed() == ["ITC", "TCS", "NYKAA"]
+
+
+def test_a_second_start_while_reading_is_refused(monkeypatch):
+    import threading
+    from stock_research import reading
+    gate = threading.Event()
+    monkeypatch.setattr(reading, "_read_one", lambda symbol, ask=None, progress=None: gate.wait(2))
+    assert reading.start(["ITC"]) is True and reading.start(["TCS"]) is False
+    gate.set(); _wait(reading)
+
+
+def test_a_job_reads_each_share_and_a_restart_skips_what_is_done(monkeypatch):
+    from stock_research import news, reading
+    monkeypatch.setattr(news, "fetch_official", lambda symbol, **k: {"status": "cached"})
+    monkeypatch.setattr(reading, "_headlines", lambda symbol: [])
+    _store("AAA"); _store("BBB")
+    ask = _Counter()
+    reading.start(["AAA"], ask=ask); _wait(reading)
+    first = ask.calls
+    reading.start(["AAA", "BBB"], ask=ask); _wait(reading)
+    assert reading.status()["done"] == 2 and reading.latest("AAA") and reading.latest("BBB")
+    assert ask.calls - first == first                         # only BBB was read the second time
+
+
+def test_a_failing_share_is_noted_and_the_job_goes_on(monkeypatch):
+    from stock_research import reading
+    def one(symbol, ask=None, progress=None):
+        if symbol == "BAD":
+            raise ConnectionError("Ollama is not running")
+    monkeypatch.setattr(reading, "_read_one", one)
+    reading.start(["BAD", "OK"]); _wait(reading)
+    st = reading.status()
+    assert st["done"] == 2 and "BAD" in st["errors"][0] and "Ollama" in st["errors"][0]
+
+
+def test_the_sidebar_offers_reading_and_shows_progress(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from stock_research import reading
+    monkeypatch.setattr(reading, "status", lambda: {"running": True, "done": 1, "total": 3, "current": "ITC", "step": "Reading concall", "errors": []})
+    at = AppTest.from_string("from stock_research import sidebar_tools\nsidebar_tools._reading_tool()", default_timeout=30).run()
+    assert not at.exception
+    assert any("Read news and filings" in b.label for b in at.button)
+    assert "1 of 3" in " ".join(str(p.value) + " " + str(getattr(p, "text", "")) for p in at.get("progress"))

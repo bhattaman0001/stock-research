@@ -96,6 +96,7 @@ def _mood(today: str) -> dict | None:
 
 
 from stock_research.sidebar_tools import (  # noqa: F401
+    _reading_tool,
     _discover_dialog, CALL_STYLE, COLOUR_DOT, SLABS, TAX_SLABS, _action_text, _check_ledger, _holdings_dialog, _industry_view, _ipo_build_status, _ipo_closed, _ipo_detail, _ipo_dialog, _ipo_issues, _ipo_recent, _my_journal, _my_money, _scan_status, _scanner_dialog, _slab, _track_record, health_text, horizon_label)
 from stock_research.product_views import (  # noqa: F401
     _fund_view, _listed_view, _log, _rank_block, _scheme_view)
@@ -733,6 +734,7 @@ def _history_sidebar(rows: list[dict]) -> None:
             if st.button("Find investments", icon=":material/travel_explore:", key="open_discover", width="stretch",
                          help="The best names right now in mutual funds, ETFs, REITs and InvITs, bonds (A to AAA) and government schemes"):
                 _discover_dialog()
+            _reading_tool()
             _my_money()
         if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
                 or st.session_state.pop("reopen_ipos", False):

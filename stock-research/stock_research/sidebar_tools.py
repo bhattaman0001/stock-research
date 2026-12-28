@@ -667,3 +667,29 @@ def _discover_dialog() -> None:
                                          "Locked for": discover.years_text(x["years"]), "Who can open it": x["who"], "Call": x["call"]}
                                         for x in rows])),
                    "disc_scheme", lambda i: (rows[i]["name"], "scheme", ("key", rows[i]["key"])))
+
+
+def _reading_tool() -> None:
+    """Read news and filings: the model reads the newest filings and headlines of every share you follow, one at a time, in the
+    background. Leave the laptop on; closing the app stops it, and the next run carries on where it stopped."""
+    from stock_research import reading
+
+    @st.fragment(run_every=2 if reading.status()["running"] else None)
+    def _line() -> None:
+        job = reading.status()
+        if job["running"]:
+            frac = job["done"] / job["total"] if job["total"] else 0.0
+            st.progress(frac, text=f"Reading {job['current']} ({job['done']} of {job['total']} done)" + (f": {job['step']}" if job["step"] else ""))
+        elif job["errors"]:
+            st.caption("Could not read: " + "; ".join(job["errors"][:3]))
+
+    running = reading.status()["running"]
+    if st.button("Read news and filings", icon=":material/menu_book:", key="read_followed", width="stretch", disabled=running,
+                 help="The local model reads the newest filings and headlines of the shares in My holdings, My journal and your searches. "
+                      "It takes a few minutes per share; leave it running."):
+        shares = reading.followed()
+        if shares and reading.start(shares):
+            st.rerun()
+        elif not shares:
+            st.caption("No shares to read yet: look one up or add it to My holdings.")
+    _line()

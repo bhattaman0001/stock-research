@@ -264,3 +264,73 @@ def latest(symbol: str) -> dict | None:
     with closing(_connect()) as conn:
         row = conn.execute("SELECT summary, at, docs FROM share_readings WHERE symbol = ? AND model = ?", (symbol, _model())).fetchone()
     return {"summary": json.loads(row[0]), "at": row[1], "docs": json.loads(row[2])} if row else None
+
+
+# ---------------------------------------------------------------- reading in the background, one share at a time
+
+import threading
+
+_lock = threading.Lock()
+_job: dict = {"running": False, "done": 0, "total": 0, "current": "", "step": "", "errors": [], "started": ""}
+
+
+def followed() -> list[str]:
+    """The listed shares you follow: My holdings first, then My journal, then shares you looked up; no repeats."""
+    from stock_research import holdings, journal, storage
+    out = []
+    add = lambda s: s and s not in out and out.append(str(s).upper())
+    for lot in holdings.lots():
+        if lot.get("kind") == "share":
+            add(lot.get("ident"))
+    for e in journal.entries():
+        if e.get("kind") == "share":
+            add(e.get("ident"))
+    for r in storage.recent(200, kind="analysis"):
+        if (r.get("meta") or {}).get("type") == "share":
+            add((r.get("meta") or {}).get("symbol"))
+    return out
+
+
+def _done_today(symbol: str) -> bool:
+    from datetime import date
+    have = latest(symbol)
+    return bool(have) and have["at"][:10] == date.today().isoformat() and have["docs"] == [d["doc_id"] for d in official(symbol)]
+
+
+def _read_one(symbol: str, ask=None, progress=None) -> None:
+    """Fetch the share's newest filings (once a day), then read whatever is not read yet."""
+    from stock_research import news
+    if progress:
+        progress("Fetching filings from NSE")
+    news.fetch_official(symbol)
+    if _done_today(symbol):
+        return
+    read_share(symbol, ask=ask, progress=progress)
+
+
+def start(symbols: list[str], ask=None) -> bool:
+    """Read these shares in the background, one at a time. False if a reading job is already running."""
+    from datetime import datetime
+    with _lock:
+        if _job["running"]:
+            return False
+        _job.update(running=True, done=0, total=len(symbols), current="", step="", errors=[], started=datetime.now().isoformat(timespec="seconds"))
+
+    def work():
+        try:
+            for sym in symbols:
+                _job.update(current=sym, step="")
+                try:
+                    _read_one(sym, ask=ask, progress=lambda m: _job.update(step=m))
+                except Exception as exc:
+                    _job["errors"].append(f"{sym}: {type(exc).__name__}: {str(exc)[:100]}")
+                _job["done"] += 1
+        finally:
+            _job.update(running=False, current="", step="")
+    threading.Thread(target=work, name="reading", daemon=True).start()
+    return True
+
+
+def status() -> dict:
+    """{'running', 'done', 'total', 'current', 'step', 'errors', 'started'} of the reading job."""
+    return {**_job, "errors": list(_job["errors"])}
