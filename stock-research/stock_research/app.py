@@ -97,7 +97,7 @@ def _mood(today: str) -> dict | None:
 
 from stock_research.sidebar_tools import (  # noqa: F401
     _reading_tool,
-    _discover_dialog, CALL_STYLE, COLOUR_DOT, SLABS, TAX_SLABS, _action_text, _check_ledger, _holdings_dialog, _industry_view, _ipo_build_status, _ipo_closed, _ipo_detail, _ipo_dialog, _ipo_issues, _ipo_recent, _my_journal, _my_money, _scan_status, _scanner_dialog, _slab, _track_record, health_text, horizon_label)
+    _discover_dialog, CALL_STYLE, COLOUR_DOT, SLABS, TAX_SLABS, _action_text, _check_ledger, _holdings_dialog, _industry_view, _ipo_build_status, _ipo_closed, _ipo_detail, _ipo_dialog, _ipo_issues, _ipo_recent, _swing_dialog, _my_journal, _my_money, _scan_status, _scanner_dialog, _slab, _track_record, health_text, horizon_label)
 from stock_research.product_views import (  # noqa: F401
     _fund_view, _listed_view, _log, _rank_block, _scheme_view)
 from stock_research.card_view import (  # noqa: F401  the share card lives in card_view.py
@@ -727,6 +727,10 @@ def _history_sidebar(rows: list[dict]) -> None:
         if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
                 or st.session_state.pop("reopen_ipos", False):
             _ipo_dialog()
+        if st.button("Swing signals", icon=":material/swap_vert:", key="open_swing", width="stretch",
+                     help="Four rule-based setups for holding days to weeks, each tested on 10 years of prices, and today's signals") \
+                or st.session_state.pop("reopen_swing", False):
+            _swing_dialog()
         _track_record()
         if st.session_state.get("role") != "guest":
             _my_journal()

@@ -64,6 +64,7 @@ Pick a type, type a name, and pick the match you mean. You get its full analysis
 - **IPOs:** open, upcoming and recently listed IPOs from NSE.
   - **Apply or skip,** based on about 580 past mainboard IPOs.
   - **Read IPO documents:** a background scan that reads each open and upcoming IPO's offer document (every risk headline, what the money is for, finances, business, litigation) and recent news, about 5 minutes each. Points cite the RHP's printed page.
+- **Swing signals:** four rule-based setups (breakout, pullback in an uptrend, delivery surge, results drift), each tested on 10 years of prices with costs and a separate 2023-onward check; only setups that beat Nifty since 2023 show today's signals, with stop, target and a size risking 1% of your capital.
   - **Listing day:** the likely range, and how long to hold.
   - **Lock-in** dates.
 

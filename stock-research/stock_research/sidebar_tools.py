@@ -332,6 +332,13 @@ CALL_STYLE = {"Apply": ("success", ":material/check_circle:"), "Skip": ("error",
               "Optional": ("warning", ":material/help:"), "Wait": ("info", ":material/schedule:"), "Not": ("info", ":material/info:")}
 
 
+@st.dialog("Swing signals", width="large")
+def _swing_dialog() -> None:
+    """Swing setups tested on 10 years of prices, and today's signals (swing_view.py)."""
+    from stock_research import swing_view
+    swing_view.render_swing()
+
+
 @st.dialog("IPOs: apply or skip?", width="large")
 def _ipo_dialog() -> None:
     """Open, upcoming and recently listed IPOs; for the one picked, the call (apply or skip), the likely listing-day range, the hold plan
