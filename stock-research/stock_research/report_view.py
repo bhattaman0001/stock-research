@@ -9,7 +9,8 @@ from stock_research import report
 
 def _heading(sec: dict) -> None:
     mark = f"{sec['mark']} " if sec["mark"] else ""
-    st.markdown(f"#### {mark}{sec['heading']}")
+    text = f":{sec['colour']}[{sec['heading']}]" if sec.get("colour") else sec["heading"]     # the call keeps its colour
+    st.markdown(f"#### {mark}{text}")
 
 
 def _lines(sec: dict) -> None:

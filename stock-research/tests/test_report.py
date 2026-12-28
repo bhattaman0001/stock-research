@@ -133,3 +133,28 @@ def test_the_report_draws_every_section_with_no_drop_downs():
 
 def test_a_bank_and_a_new_listing_draw_without_errors():
     assert not _app("bank_card").exception and not _app("bare_card").exception
+
+
+def test_a_company_share_opens_as_the_report_and_an_etf_keeps_its_screen():
+    from streamlit.testing.v1 import AppTest
+    share = AppTest.from_string("from stock_research import card_view\nfrom tests.test_report import full_card\n"
+                                "card_view.render_card(full_card(), 's')", default_timeout=30).run()
+    assert not share.exception and not share.expander and "The business" in " ".join(m.value for m in share.markdown)
+    etf = AppTest.from_string("from stock_research import card_view\nfrom tests.test_home import card\n"
+                              "card_view.render_card(card('etf'), 'e')", default_timeout=30).run()
+    assert not etf.exception and etf.expander
+
+
+def test_the_call_says_how_long_to_hold_and_keeps_its_colour():
+    c = full_card(); c["verdict"] = {**c["verdict"], "call": "Invest", "colour": "green", "hold": "5+ years"}
+    call = report.sections(c)[0]
+    assert "Hold 5+ years." in call["lines"] and call["colour"]
+
+
+def test_dividends_and_owners_are_shown_when_nse_has_no_shareholding(monkeypatch):
+    from stock_research import card_view
+    monkeypatch.setattr(card_view, "_giving_back", lambda card: "no dividend in the last year")
+    c = bare_card(); c["metrics"] = {"promoter_holding": 0.52, "institutional_holding": 0.31}
+    secs = {s["key"]: s for s in report.sections(c)}
+    assert any("no dividend in the last year" in l for l in secs["today"]["lines"])
+    assert any("founders 52%" in l for l in secs["who"]["lines"])

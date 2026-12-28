@@ -357,11 +357,10 @@ def test_a_share_opens_with_one_verdict_and_no_time_frames(monkeypatch):
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
     text = md(at)
-    assert not at.exception and "### :green[Buy in parts over 3 months]" in text and "Hold 5+ years" in text and "30% above it" in text
-    assert "52%" in text and "no dividend in the last year" in text and " ".join(m.value for m in at.markdown).count("80/100") == 1   # said once on the card
+    assert not at.exception and "#### :green[Buy in parts over 3 months" in text and "Hold 5+ years" in text and "30% above it" in text
+    assert "52%" in text and "no dividend in the last year" in text and "Business health 80/100" in text
     assert not any((s.key or "").startswith("hz_") for s in at.get("segmented_control"))
-    labels = [e.label for e in at.expander]
-    assert any("Is it a good business?" in l for l in labels) and not any("Should you buy" in l for l in labels)
+    assert not at.main.expander and "The business" in text and "Should you buy" not in text   # one report, no drop-downs
 
 
 def test_an_etf_has_no_verdict_box(app, monkeypatch):
@@ -378,7 +377,7 @@ def test_a_verdict_card_has_no_old_checklist_bar(monkeypatch):
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | wait | {"symbol": sym, "name": name})
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
-    assert not at.exception and "### :gray[Wait]" in md(at) and not any("Before you decide" in e.label for e in at.expander)
+    assert not at.exception and "#### :gray[Wait" in md(at) and not at.main.expander and "Before you decide" not in md(at)
     assert "" not in [m.value for m in at.markdown]                                       # no empty line when there is no hold or timing
 
 

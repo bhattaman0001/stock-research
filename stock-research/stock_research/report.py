@@ -41,7 +41,10 @@ def _call(card) -> dict:
     calls = " · ".join(x for x in (f"3 months: {t['call']} (weaker)" if t else "", f"6 months: {s['call']}" if s else "",
                                    f"long run: {v['call']}") if x)
     heading = f"{act['action']}: {size[0].lower() + size[1:]}" if size else act["action"]
-    return _section("call", heading, lines=[act["says"] + ".", calls])
+    hold = v.get("hold") or ("6 months" if act["action"].startswith("Short-term") else "")
+    if (card.get("size") or {}).get("shares") == 0:          # cannot afford one share: no hold period next to 'put in nothing'
+        hold = ""
+    return {**_section("call", heading, lines=[act["says"] + ".", f"Hold {hold}." if hold else "", calls]), "colour": act["colour"]}
 
 
 def _business(card, rows) -> dict | None:
@@ -87,9 +90,12 @@ def _who(card) -> dict | None:
     from stock_research import nse_data
     n = card.get("nse") or {}
     d, h, e, ins, flows = n.get("delivery"), n.get("holding") or [], n.get("effect"), n.get("insiders"), card.get("market_flows")
-    if not (d or h or ins):
+    m = card.get("metrics") or {}
+    owners = (f"Owners: founders {_pct(m['promoter_holding'])}, institutions {_pct(m.get('institutional_holding'))}."
+              if not h and m.get("promoter_holding") is not None else "")
+    if not (d or h or ins or owners):
         return None
-    lines = []
+    lines = [owners]
     if d:
         arrow = "above" if d["latest"] > d["average"] else "below"
         lines.append(f"Delivery: {d['latest']:.0f}% of traded shares bought to keep, {arrow} its {d['days']}-day usual {d['average']:.0f}%.")
@@ -146,6 +152,8 @@ def _today(card, rows) -> dict | None:
         lines.append(f"NSE's close and Yahoo's differ by {g['gap']:+.1%} on {g['date']}.")
     if (r6 := rows.get("Last 6 months")):
         lines.append(f"Last 6 months: {r6['value']}, {r6['note']}.")
+    from stock_research.card_view import _giving_back
+    lines.append(f"Dividends: {_giving_back(card)}.")
     return _section("today", "Price today", lines=lines)
 
 
