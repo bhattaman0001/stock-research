@@ -136,3 +136,34 @@ def test_etf_and_reit_reports_read_in_about_a_minute():
 def test_an_etf_card_opens_as_a_report_with_no_drop_downs():
     at = _draw("from stock_research import card_view\nfrom tests.test_report_types import etf_card\ncard_view.render_card(etf_card(), 'e')")
     assert not at.exception and not at.expander and "Price against its real value" in " ".join(m.value for m in at.markdown)
+
+
+def bond_result(**kw) -> dict:
+    r = {"issuer": "Navi Finserv", "blocked": False, "new_docs": 3,
+         "size": {"line": "Buy 5 bonds", "reasons": []},
+         "docs": [{"url": "https://crisil.com/a.pdf", "title": "Rating rationale", "source": "CRISIL (rating agency)", "official": True, "pdf": True},
+                  {"url": "https://x.com/b", "title": "News piece", "source": "x.com", "official": False, "pdf": False}],
+         "picked": {"ytm": 10.4, "maturity": "2028-05-15", "years": 1.4, "freq_text": "monthly", "price": 1002.0},
+         "gsec": 0.065,
+         "facts": {"ratings": {"CRISIL": {"rating": "A", "outlook": "Stable", "source": "CRISIL (rating agency)"}},
+                   "worst": {"rating": "A", "outlook": "Stable", "source": "CRISIL (rating agency)"},
+                   "warnings": [{"word": "default", "context": "no default so far", "source": "CRISIL (rating agency)", "url": ""}], "secured": ["secured"]},
+         "verdict": {"call": "Buy a small part", "colour": "orange", "hold": "", "reasons": ["Rated A: a small part only."]}}
+    r.update(kw)
+    return r
+
+
+def test_a_bond_report_has_its_terms_warnings_and_documents():
+    secs = report.bond_sections(bond_result(), 30.0)
+    assert [s["key"] for s in secs] == ["call", "terms", "watch", "documents", "sources"]
+    assert secs[0]["heading"].startswith("Buy a small part") and secs[0]["colour"] == "orange"
+    assert any("YTM (yield to maturity)" in l for l in secs[1]["lines"]) and secs[2]["mark"] == "⚠️"
+
+
+def test_a_blocked_bond_research_says_saved_documents_were_used():
+    secs = {s["key"]: s for s in report.bond_sections(bond_result(blocked=True, new_docs=0), 30.0)}
+    assert any("saved documents were used" in l for l in secs["sources"]["lines"])
+
+
+def test_a_bond_report_reads_in_about_a_minute():
+    assert report.prose_words(report.bond_sections(bond_result(), 30.0)) <= 220

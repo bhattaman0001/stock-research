@@ -338,9 +338,9 @@ def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(a
     monkeypatch.setattr(bond_research, "research", lambda name, progress=None: progress("search", "“x”: 3 results") or result)
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** Buy a small part.\n\n**Key numbers:**\n\n**Watch out:**"]))
     app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
-    facts = {x["Fact"]: x["Value"] for x in app.main.dataframe[0].value.to_dict("records")}
+    facts = {x["Fact"]: x["Value"] for x in app.main.table[0].value.to_dict("records")}
     assert not app.exception and "Buy a small part" in md(app) and facts["Rating"] == "A+ stable · CARE" and facts["Security"] == "secured"
-    assert "From 1 document (1 official)" in md(app) and [e.label for e in app.main.expander][-1].startswith("More")        # details folded away
+    assert "1 document (1 official)" in md(app) and not app.main.expander and "A written explanation" in md(app)   # one report, no drop-downs
 
 
 VERDICT_CARD = {"verdict": {"call": "Invest", "colour": "green", "hold": "5+ years", "timing": "Buy now", "business": "strong", "price": "cheap",
@@ -408,7 +408,7 @@ def test_a_bond_shows_a_fact_table_with_after_tax_pay_and_maturity(app, monkeypa
     monkeypatch.setattr(bond_research, "research", lambda name, progress=None: result)
     monkeypatch.setattr(assistant, "reply", lambda h, q, sym, model, stream=None, subject=None: iter(["**Bottom line:** ok.\n\n**Key numbers:**\n\n**Watch out:**"]))
     app.selectbox(key="inv_type").set_value("bond"); app.chat_input(key="chat_input").set_value("Navi Finserv NCD").run()
-    facts = {r["Fact"]: r["Value"] for r in app.main.dataframe[0].value.to_dict("records")}
+    facts = {r["Fact"]: r["Value"] for r in app.main.table[0].value.to_dict("records")}
     assert facts["Rating"] == "A+ stable · CARE, India Ratings agree" and facts["Pays"] == "10.5% a year · 7.2% after your 30% tax · Monthly"
     assert facts["Until"] == "May 2028 (about 1.4 years)" and facts["vs govt bond"].startswith("+3.3 points before tax · +2.2 after")
     assert "hard to sell" in facts["Selling early"] and "Put in up to ₹20,000" in md(app)

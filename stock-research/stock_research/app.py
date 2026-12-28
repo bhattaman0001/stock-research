@@ -575,25 +575,13 @@ def _bond_research_view(t: dict, model: str) -> None:
     r = t.get("result")
     if not r:
         return
-    v, f, tm, w = r["verdict"], r["facts"], r["picked"], r["facts"]["worst"]
-    watch = (f"{f['warnings'][0]['word'].capitalize()} in {f['warnings'][0]['source']}" if f["warnings"] else v["reasons"][-1])
-    with st.container(border=True):
-        st.markdown(f"### :{v['colour']}[{v['call']}]")
-        from stock_research import allocation
-        st.dataframe(pd.DataFrame(bond_research.fact_rows(r, allocation.profile()["slab"])), hide_index=True, width="stretch",
-                     alt="The bond's rating, what it pays before and after tax, until when, against the government bond, and selling early")
-        st.markdown(f":orange[:material/warning:] {watch}")
-        if r.get("size"):
-            st.markdown(f"**:material/payments: {r['size']['line']}**", help=" ".join(r["size"]["reasons"]))
-        st.caption(f"From {len(r['docs'])} document{'' if len(r['docs']) == 1 else 's'} ({sum(d['official'] for d in r['docs'])} official)"
-                   + (" · fresh from the rating agencies' own sites" if r.get("new_docs") else
-                      " · nothing new could be fetched, so saved documents were used" if r.get("blocked") else "")
-                   + (f" · :orange[{tm['check']}]" if tm and tm.get("check") else ""))
-    _note_decision("bond", r["issuer"].lower(), t["text"], (tm or {}).get("price"), v["call"], "", key=f"b{t['id']}")
-    with st.expander("More: the documents and a written explanation", icon=":material/expand_more:"):
-        for d in r["docs"]:
-            st.markdown(f"{':green-badge[Official]' if d['official'] else ':gray-badge[Unofficial]'} [{d['title'][:90] or d['url']}]({d['url']}) · {d['source']}")
-        _question_answer(t, model, bond_research.subject(r, t["text"]))
+    from stock_research import allocation, report
+    from stock_research.report_view import render_sections
+    render_sections(report.bond_sections(r, allocation.profile()["slab"]), f"b{t['id']}")
+    tm = r["picked"]
+    _note_decision("bond", r["issuer"].lower(), t["text"], (tm or {}).get("price"), r["verdict"]["call"], "", key=f"b{t['id']}")
+    st.markdown("#### A written explanation")
+    _question_answer(t, model, bond_research.subject(r, t["text"]))
 
 
 def _summary(text: str, n: int = 110) -> str:

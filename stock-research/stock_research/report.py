@@ -295,3 +295,28 @@ def listed_fund_sections(card: dict) -> list[dict]:
             "caption": "Every past stretch of its own history; not a forecast."}]))
     out += [_today(card, {}), _news(card), _sources(card)]
     return [s for s in out if s]
+
+
+def bond_sections(r: dict, slab: float) -> list[dict]:
+    """A bond's or NCD's report: the call, its terms, warning words in its documents, the documents read, sources."""
+    from stock_research import bond_research
+    out = [_call_section(r["verdict"], r.get("size"))]
+    out.append(_section("terms", "The terms", lines=["YTM (yield to maturity) is what it pays a year if held to the end; G-Sec is the government bond."],
+                        tables=[{"title": "The bond in short", "rows": bond_research.fact_rows(r, slab),
+                                 "alt": "The bond's rating, what it pays before and after tax, until when, against the government bond, and selling early"}]))
+    warns = (r.get("facts") or {}).get("warnings") or []
+    if warns:
+        out.append(_section("watch", "Watch", "⚠️", [f"'{w['word']}' in {w['source'].replace(' (rating agency)', '')}: \"{w['context'][:90]}\""
+                                                     for w in warns[:2]]))
+    docs = r.get("docs") or []
+    if docs:
+        out.append(_section("documents", "What was read", tables=[{
+            "title": "Documents", "alt": "The documents read about this bond, official or not, with their source",
+            "rows": [{"": "Official" if d["official"] else "Unofficial", "Title": (d.get("title") or d["url"])[:80],
+                      "Source": d.get("source", ""), "Link": d["url"]} for d in docs]}]))
+    n, official = len(docs), sum(bool(d.get("official")) for d in docs)
+    line = (f"{n} document{'s' if n != 1 else ''} ({official} official)"
+            + ("; fresh from the rating agencies' own sites." if r.get("new_docs") else
+               "; nothing new could be fetched, so saved documents were used." if r.get("blocked") else "."))
+    out.append(_section("sources", "Sources", lines=[line]))
+    return out
