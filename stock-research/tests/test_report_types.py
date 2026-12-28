@@ -167,3 +167,35 @@ def test_a_blocked_bond_research_says_saved_documents_were_used():
 
 def test_a_bond_report_reads_in_about_a_minute():
     assert report.prose_words(report.bond_sections(bond_result(), 30.0)) <= 220
+
+
+def _scheme(key="ppf", result=False):
+    from stock_research import fixed_income, verdict
+    s = fixed_income.SCHEMES[key]
+    v = verdict.scheme_decide(s, 30.0, 0.065)
+    res = fixed_income.analyse_scheme(key, max(s.min_amount, 50_000), 30.0) if result else None
+    return s, v, res
+
+
+def test_a_scheme_report_shows_its_terms_and_facts_before_the_calculator_runs():
+    s, v, _ = _scheme()
+    secs = report.scheme_sections(s, v, {"line": "Put in up to ₹1,50,000"}, None, facts=["Fact one.", "Fact two."])
+    assert [x["key"] for x in secs] == ["call", "terms", "facts"] and secs[0]["heading"].startswith(v["call"])
+    assert any(f"{s.rate}%" in l for l in secs[1]["lines"])
+
+
+def test_a_scheme_report_shows_the_calculators_result():
+    s, v, res = _scheme(result=True)
+    secs = report.scheme_sections(s, v, None, res, facts=res["facts"])
+    result = next(x for x in secs if x["key"] == "result")
+    assert {r["What"] for r in result["tables"][0]["rows"]} >= {"You put in", "Tax on the interest", "Back to you at the end"}
+
+
+def test_a_scheme_report_reads_in_about_a_minute():
+    s, v, res = _scheme(result=True)
+    assert report.prose_words(report.scheme_sections(s, v, None, res, facts=res["facts"])) <= 220
+
+
+def test_the_scheme_screen_keeps_its_calculator_and_has_no_drop_downs():
+    at = _draw("from stock_research import product_views\nproduct_views._scheme_view({'id': 1, 'scheme': 'ppf', 'text': 'ppf'})")
+    assert not at.exception and not at.expander and at.number_input and any("Work it out" in b.label for b in at.button)

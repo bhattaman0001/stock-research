@@ -17,7 +17,7 @@ def _pct(x, signed: bool = False) -> str:
 
 def _rs(x) -> str:
     from stock_research.allocation import indian
-    return "n/a" if x is None else f"₹{indian(round(x))}" if abs(x) >= 1000 else f"₹{x:,.0f}"
+    return "n/a" if x is None else indian(round(x)) if abs(x) >= 1000 else f"₹{x:,.0f}"     # indian() already adds the ₹
 
 
 def _crore(x) -> str:
@@ -319,4 +319,27 @@ def bond_sections(r: dict, slab: float) -> list[dict]:
             + ("; fresh from the rating agencies' own sites." if r.get("new_docs") else
                "; nothing new could be fetched, so saved documents were used." if r.get("blocked") else "."))
     out.append(_section("sources", "Sources", lines=[line]))
+    return out
+
+
+def scheme_sections(s, v: dict, size: dict | None, result: dict | None, facts: list[str] | None = None) -> list[dict]:
+    """A government scheme's report: the call, its terms, the calculator's result (once it has run), the scheme's facts.
+    The calculator itself is drawn by the view between 'terms' and 'result'."""
+    from stock_research import fixed_income
+    mark = {"green": "✅", "orange": "⚠️", "red": "❌"}.get(v["colour"], "")       # the after-tax rule scheme_decide already applies
+    out = [_call_section(v, size),
+           _section("terms", "The terms", mark, [f"{s.rate}% a year for {s.years:g} years; "
+                                                 + ("tax-free." if s.tax_free else "interest is taxed at your slab."),
+                                                 f"Rates for {fixed_income.RATES_AS_OF}; the government resets them every quarter."])]
+    if result:
+        o = result
+        rows = [{"What": "You put in", "Amount": _rs(o["invested"])},
+                {"What": f"Paid to you every {o['every']}" if o["periodic"] else "Interest earned", "Amount": _rs(o["periodic"] or o["interest"])},
+                {"What": "Tax on the interest", "Amount": _rs(o["tax"])},
+                {"What": "Back to you at the end", "Amount": _rs(o["maturity"])}]
+        out.append(_section("result", "What it would pay you", tables=[{"title": "Your amount", "rows": rows,
+                                                                         "alt": "What you put in, what it pays, the tax and what comes back"}],
+                            note=f"Total interest over {s.years:g} years: {_rs(o['interest'])} before tax, {_rs(o['after_tax_interest'])} after."))
+    if facts:
+        out.append(_section("facts", "Good to know", lines=[f for f in facts[:4]]))
     return out

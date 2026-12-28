@@ -68,9 +68,13 @@ def _scheme_view(t: dict) -> None:
     except Exception:
         g = None
     v = verdict.scheme_decide(s, prof["slab"], g[0] if g else None)
-    _simple_verdict(v, allocation.size_scheme(s, v["call"], prof))
-    _note_decision("scheme", s.key, s.name, None, v["call"], v["hold"], key=f"s{i}")
-    st.caption(f"{s.rate}% a year · {s.years:g} years · rates for {fixed_income.RATES_AS_OF}. The government resets them every quarter: check indiapost.gov.in.")
+    from stock_research import report
+    from stock_research.report_view import render_sections
+    o = t.get("scheme_result")
+    facts = (o or fixed_income.analyse_scheme(s.key, max(s.min_amount, 1), 30))["facts"]
+    secs = report.scheme_sections(s, v, allocation.size_scheme(s, v["call"], prof), o, facts)
+    render_sections([x for x in secs if x["key"] in ("call", "terms")], f"s{i}")
+    st.markdown("#### Work out your amount")
     with st.form(f"scheme_form_{i}", border=True):
         c = st.columns(2)
         amount = c[0].number_input(fixed_income.AMOUNT_LABEL[s.how], min_value=0.0, value=min(fixed_income.DEFAULT_AMOUNT[s.how], s.max_amount or 1e12), format="%.0f",
@@ -81,22 +85,12 @@ def _scheme_view(t: dict) -> None:
             try:
                 t["scheme_result"] = fixed_income.analyse_scheme(s.key, amount, tax)
                 _log("analysis", t["text"], "\n".join(t["scheme_result"]["notes"]), picked=s.name, category="scheme", inputs={"amount": amount, "slab": tax})
+                st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-    o = t.get("scheme_result")
-    if o:
-        cols = st.columns(4)
-        cols[0].metric("You put in", _amt(o["invested"]), border=True)
-        if o["periodic"]:
-            cols[1].metric(f"Paid to you every {o['every']}", _amt(o["periodic"]), border=True, help="Before tax. The deposit itself comes back at the end.")
-        else:
-            cols[1].metric("Interest earned", _amt(o["interest"]), border=True, help="Added to the account and paid at the end.")
-        cols[2].metric("Tax on the interest", _amt(o["tax"]), border=True)
-        cols[3].metric("Back to you at the end", _amt(o["maturity"]), border=True,
-                       help="Only the deposit: the interest was already paid out along the way." if o["periodic"] else "Deposit plus interest, before tax.")
-        st.caption(f"Total interest over {s.years:g} years: {_amt(o['interest'])} before tax, {_amt(o['after_tax_interest'])} after.")
-    for f in (o or fixed_income.analyse_scheme(s.key, max(s.min_amount, 1), 30))["facts"]:
-        st.markdown(f"- {f}")
+    st.divider()
+    render_sections([x for x in secs if x["key"] in ("result", "facts")], f"s{i}r")
+    _note_decision("scheme", s.key, s.name, None, v["call"], v["hold"], key=f"s{i}")
     st.caption(DECISION_NOTE)
 
 

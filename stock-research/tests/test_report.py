@@ -228,3 +228,7 @@ def test_the_reading_state_comes_from_the_job_not_the_saved_card(monkeypatch):
     assert running is False and live["reading"] == saved
     monkeypatch.setattr(reading, "status", lambda: {"running": True, "current": "ITC"})
     assert report_view.reading_state(card)[1] is True
+
+
+def test_rupee_amounts_have_one_rupee_sign_and_indian_grouping():
+    assert report._rs(617.0) == "₹617" and report._rs(100000.0) == "₹1,00,000" and report._rs(2475.4) == "₹2,475"

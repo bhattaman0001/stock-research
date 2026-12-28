@@ -122,8 +122,9 @@ def test_an_earlier_answer_still_works_after_a_new_query(app, monkeypatch):
     app.button(key="choice_0_0").click().run()
     app.selectbox(key="inv_type").set_value("scheme"); app.chat_input(key="chat_input").set_value("PPF").run()
     app.button(key="choice_1_0").click().run()
-    app.main.get("form_submit_button")[-1].click().run()                        # the MIS form from the first query (newest is on top)
-    assert not app.exception and "Paid to you every month" in [m.label for m in app.metric] and "PPF" in md(app)
+    [b for b in app.main.get("form_submit_button") if b.label == "Work it out"][-1].click().run()   # the MIS form from the first query (newest is on top)
+    whats = [w for t in app.main.table if "What" in t.value for w in t.value["What"]]
+    assert not app.exception and "Paid to you every month" in whats and "PPF" in md(app)
 
 
 
@@ -209,8 +210,9 @@ def test_post_office_monthly_income_scheme_is_found_and_pays_monthly(app, monkey
     app.button(key="choice_0_0").click().run()
     next(n for n in app.number_input if not (n.key or "").startswith("jn_")).set_value(100000.0)
     app.get("form_submit_button")[[b.label for b in app.get("form_submit_button")].index("Work it out")].click().run()
-    assert not app.exception and [m.label for m in app.metric] == ["You put in", "Paid to you every month", "Tax on the interest", "Back to you at the end"]
-    assert app.metric[1].value == "₹617" and app.metric[3].value == "₹1,00,000"           # 7.4% of ₹1 lakh / 12; the deposit comes back
+    paid = dict(zip(app.main.table[-1].value["What"], app.main.table[-1].value["Amount"]))      # the result table
+    assert not app.exception and list(paid) == ["You put in", "Paid to you every month", "Tax on the interest", "Back to you at the end"]
+    assert paid["Paid to you every month"] == "₹617" and paid["Back to you at the end"] == "₹1,00,000"   # 7.4% of ₹1 lakh / 12; the deposit comes back
 
 
 def test_scheme_limits_are_enforced(app, monkeypatch):
