@@ -1,0 +1,9 @@
+{"acqNameList": [], "data": [
+ {"acqName": "A Director", "personCategory": "Director", "acqMode": "Market Purchase", "tdpTransactionType": "Buy", "secVal": "1,000,000", "secAcq": "500", "date": "10-Nov-2026 18:00"},
+ {"acqName": "B Family Trust", "personCategory": "Promoter Group", "acqMode": "Market Sale", "tdpTransactionType": "Sell", "secVal": "5000000", "secAcq": "2000", "date": "05-Oct-2026 18:00"},
+ {"acqName": "C Relative", "personCategory": "Immediate relative", "acqMode": "Market Purchase", "tdpTransactionType": "Buy", "secVal": "300000", "secAcq": "100", "date": "01-Oct-2026 18:00"},
+ {"acqName": "D Officer", "personCategory": "Key Managerial Personnel", "acqMode": "ESOP", "tdpTransactionType": "Buy", "secVal": "900000", "secAcq": "300", "date": "01-Sep-2026 18:00"},
+ {"acqName": "E Promoter", "personCategory": "Promoters", "acqMode": "Gift", "tdpTransactionType": "Buy", "secVal": "-", "secAcq": "40000", "date": "01-Aug-2026 18:00"},
+ {"acqName": "F Promoter", "personCategory": "Promoters", "acqMode": "Pledge Creation", "tdpTransactionType": "-", "secVal": "-", "secAcq": null, "date": "01-Jul-2026 18:00"},
+ {"acqName": "G Director", "personCategory": "Director", "acqMode": "Market Purchase", "tdpTransactionType": "Buy", "secVal": "-", "secAcq": "10", "date": "01-Jun-2026 18:00"}
+]}

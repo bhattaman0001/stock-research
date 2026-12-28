@@ -104,3 +104,26 @@ def test_a_falling_share_mostly_ends_in_a_loss():
     rows = {r["horizon"]: r for r in price_range.holding_range(_prices(600, -0.20))}
     assert rows["6 months"]["loss_share"] > 0.5 and rows["6 months"]["worst_10"] <= rows["6 months"]["best_10"]
     assert "not a forecast" in price_range.RANGE_HELP
+
+
+FIX = __import__("pathlib").Path(__file__).parent / "fixtures" / "nse"
+
+
+def _insider_get(url, *a, **k):
+    return (FIX / ("pit.json" if "corporates-pit" in url else "sast.json")).read_bytes()
+
+
+def test_insider_trades_count_only_open_market_deals_by_insiders():
+    out = nse_data.insiders("ITC", today=date(2026, 12, 28), get=_insider_get)
+    assert out["buys"] == {"count": 2, "value": 1_000_000.0} and out["sells"] == {"count": 1, "value": 5_000_000.0}
+    assert out["pledges"] == 1 and [p["name"] for p in out["people"]] == ["A Director", "B Family Trust", "G Director"]
+
+
+def test_large_holders_show_the_change_and_what_they_hold_now():
+    big = nse_data.insiders("ITC", today=date(2026, 12, 28), get=_insider_get)["big_holders"]
+    assert big[0] == {"name": "GQG Partners LLC", "side": "sold", "change": 0.32, "after": 3.17, "date": "2026-10-27"}
+    assert big[1]["side"] == "bought" and big[1]["change"] == 2.10
+
+
+def test_insider_trades_have_a_plain_name_and_explanation():
+    assert nse_data.INSIDER_NAME == "Insider trades" and "own money" in nse_data.INSIDER_HELP

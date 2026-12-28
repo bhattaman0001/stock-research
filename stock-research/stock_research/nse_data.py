@@ -259,3 +259,58 @@ def pe_today(symbol: str, today: date | None = None, get=None) -> dict | None:
     rows = nse_gateway.fetch(f"pe:{day.isoformat()}", own=own, library=lambda: _pe_library(day), max_age_days=3650, valid=shaped)["data"] or []
     row = next((r for r in rows if r["SYMBOL"] == symbol.upper()), None)
     return {"pe": row["pe"], "date": day.isoformat()} if row and row["pe"] is not None else None
+
+
+INSIDER_NAME = "Insider trades"
+INSIDER_HELP = ("Promoters, directors and top managers buying or selling the company's shares with their own money, "
+                "as they must report to NSE.")
+INSIDERS = ("promoter", "director", "key managerial")       # categories counted; relatives and others are left out
+
+
+def _day(text) -> str:
+    from datetime import datetime
+    try:
+        return datetime.strptime(str(text).strip()[:11].title(), "%d-%b-%Y").date().isoformat()
+    except ValueError:
+        return ""
+
+
+def insiders(symbol: str, months: int = 12, today: date | None = None, get=None) -> dict:
+    """Open-market buys and sells by promoters, directors and key managers over the last `months`, pledges, and the latest
+    large holders crossing SEBI's 5%/2% steps. From NSE's insider-trading (PIT) and takeover (SAST) disclosures."""
+    import json
+    import urllib.parse
+    from stock_research import news
+    today = today or date.today()
+    g = _own_get(get)
+    sym = urllib.parse.quote(symbol)
+    frm, to = (today - timedelta(days=round(months * 30.5))).strftime("%d-%m-%Y"), today.strftime("%d-%m-%Y")
+    shaped = lambda d: isinstance(d, dict) and isinstance(d.get("data"), list)
+    pit = nse_gateway.fetch(f"pit:{symbol}", own=lambda: json.loads(g(f"{news.NSE}/api/corporates-pit?index=equities&symbol={sym}&from_date={frm}&to_date={to}")),
+                            max_age_days=7, valid=shaped)["data"] or {}
+    sast = nse_gateway.fetch(f"sast:{symbol}", own=lambda: json.loads(g(f"{news.NSE}/api/corporate-sast-reg29?index=equities&symbol={sym}")),
+                             max_age_days=7, valid=shaped)["data"] or {}
+    out = {"buys": {"count": 0, "value": 0.0}, "sells": {"count": 0, "value": 0.0}, "pledges": 0, "people": [], "big_holders": []}
+    for r in pit.get("data", []):
+        who, mode = str(r.get("personCategory", "")).lower(), str(r.get("acqMode", "")).lower()
+        if not any(k in who for k in INSIDERS):
+            continue
+        if "pledge" in mode:
+            out["pledges"] += 1
+            continue
+        if "market" not in mode:
+            continue
+        side = "buys" if "purchase" in mode or "buy" in mode else "sells" if "sale" in mode or "sell" in mode else None
+        if not side:
+            continue
+        value = _num(r.get("secVal")) or 0.0
+        out[side]["count"] += 1
+        out[side]["value"] += value
+        out["people"].append({"name": r.get("acqName", ""), "role": r.get("personCategory", ""), "side": side[:-1], "value": value, "date": _day(r.get("date"))})
+    out["people"] = sorted(out["people"], key=lambda p: p["date"], reverse=True)[:5]
+    for r in sorted(sast.get("data", []), key=lambda r: _day(r.get("timestamp")), reverse=True)[:3]:
+        sold = "sale" in str(r.get("acqSaleType", "")).lower()
+        out["big_holders"].append({"name": r.get("acquirerName", ""), "side": "sold" if sold else "bought",
+                                   "change": _num(r.get("totSaleShare") if sold else r.get("totAcqShare")),
+                                   "after": _num(r.get("totAftShare")), "date": _day(r.get("timestamp"))})
+    return out
