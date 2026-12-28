@@ -10,8 +10,8 @@ def base_card(kind="stock") -> dict:
     return {
         "symbol": "ITC", "name": "ITC Limited", "kind": kind, "sector": "Consumer Defensive", "made": "2026-12-28",
         "facts": {"as_of": "24 Dec 2026", "close": 296.5, "change_pct": -2.43}, "steps": [], "note": "",
-        "verdict": _verdict(), "short": {"call": "Don't invest", "colour": "red", "rank": 0.6},
-        "three": {"call": "Don't invest", "colour": "red"}, "size": {"line": "Put in nothing for now", "reasons": []},
+        "verdict": _verdict(), "short": {"call": "Don't invest", "colour": "red", "rank": 0.6, "hold": "", "reasons": ["Ranks in the middle of Nifty 200"]},
+        "three": {"call": "Don't invest", "colour": "red", "hold": "", "reasons": ["Follows the 6-month ranking; weaker"]}, "size": {"line": "Put in nothing for now", "reasons": []},
         "quality": {"score": 75}, "metrics": {"roe": 0.29, "debt_equity": 0.0, "profit_cagr_all": 0.03}, "return_6m": 0.02,
         "flags": [], "headlines": [], "official": [], "checklists": None,
     }
@@ -113,3 +113,23 @@ def test_the_fii_dii_effect_reads_plainly():
     who = {s["key"]: s for s in report.sections(full_card())}["who"]
     line = next(l for l in who["lines"] if "next quarter" in l)
     assert "When institutions' holding rose, the next quarter averaged -7% (1 quarter)" in line and "(3 quarters)" in line
+
+
+def _app(card_fn: str):
+    from streamlit.testing.v1 import AppTest
+    script = f"from stock_research import report_view\nfrom tests.test_report import {card_fn}\nreport_view.render_report({card_fn}(), 't')"
+    return AppTest.from_string(script, default_timeout=30).run()
+
+
+def test_the_report_draws_every_section_with_no_drop_downs():
+    at = _app("full_card")
+    assert not at.exception and not at.expander
+    text = " ".join(m.value for m in at.markdown)
+    order = [h for h in ("Wait: put in nothing for now", "The business", "The price", "Who is buying", "What the filings and news say",
+                         "Price today", "Famous investors' checks", "Risks", "News and filings", "Sources") if h in text]
+    assert len(order) == 10 and [text.index(h) for h in order] == sorted(text.index(h) for h in order)
+    assert len(at.table) >= 5
+
+
+def test_a_bank_and_a_new_listing_draw_without_errors():
+    assert not _app("bank_card").exception and not _app("bare_card").exception
