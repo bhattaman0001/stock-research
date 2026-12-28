@@ -3,6 +3,8 @@ from contextlib import closing
 
 from stock_research import news, storage
 
+_REAL_NSE = news._nse          # kept before the test fixtures swap it for an offline stand-in
+
 
 class _Page:
     def __init__(self, text): self.text = text
@@ -340,3 +342,39 @@ def test_reading_never_changes_the_call(monkeypatch):
     monkeypatch.setattr(reading, "latest", boom)
     down = _card(monkeypatch, True)
     assert all(up.get(k) == down.get(k) for k in ("verdict", "short", "three"))
+
+
+def test_filings_are_asked_for_the_last_twelve_months():
+    seen = []
+    get = lambda url, *a: seen.append(url) or json.dumps([] if "announcements" in url else {"data": []}).encode()
+    news.nse_filings("ITC", get)
+    assert "from_date=" in seen[0] and "to_date=" in seen[0]
+
+
+def test_meeting_schedules_conferences_and_audio_recordings_are_skipped():
+    ann = [{"desc": "Analysts/Institutional Investor Meet/Con. Call Updates", "attchmntText": t, "attchmntFile": f"https://x/{i}.pdf",
+            "an_dt": "04-Nov-2026 10:00:00"} for i, t in enumerate([
+                "ITC Limited has informed the Exchange about Schedule of meet",
+                "ITC Limited has informed the Exchange about participation in Investor Conference",
+                "Audio recording of the discussion on the Unaudited Financial Results",
+                "Transcript of the discussion on the Unaudited Financial Results"])]
+    get = lambda url, *a: json.dumps(ann if "announcements" in url else {"data": []}).encode()
+    assert [f["kind"] for f in news.nse_filings("RELIANCE", get)] == ["transcript"]
+
+
+def test_files_get_a_longer_wait_than_api_answers(monkeypatch):
+    waits = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b"%PDF"
+
+    class Opener:
+        def open(self, req, timeout):
+            waits.append(timeout)
+            return Resp()
+    monkeypatch.setattr(news, "_nse_opener", Opener())
+    _REAL_NSE("https://x/annual.pdf", False)
+    _REAL_NSE(news.NSE + "/api/etf")
+    assert waits == [news.FILE_TIMEOUT, 30] and news.FILE_TIMEOUT >= 120

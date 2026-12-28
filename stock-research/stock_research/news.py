@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -144,7 +144,9 @@ BROWSER = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 IMPORTANT = re.compile(r"financial result|investor presentation|transcript|earnings call|analyst|press release|credit rating|dividend|"
                        r"acquisition|amalgamation|merger|order|outcome of board", re.I)
 SKIP = re.compile(r"trading window|loss of share certificate|duplicate share|esop|esps|newspaper|compliance certificate|"
-                  r"regulation 74|book closure|change in director|intimation of record", re.I)
+                  r"regulation 74|book closure|change in director|intimation of record|schedule of (analyst|investor|the )?meet|"
+                  r"participation in (an |the )?investor conference|audio recording", re.I)   # notices about a meeting, not its content
+FILE_TIMEOUT = 120                                   # seconds to download a filing (an annual report can be tens of MB)
 MAX_PDF_BYTES = 30_000_000
 _nse_opener = None
 
@@ -163,7 +165,7 @@ def _nse(url: str, accept_json: bool = True) -> bytes:
     from stock_research import nse_gateway
     nse_gateway.space()                                   # one shared pace for every NSE request
     headers = BROWSER | {"Referer": f"{NSE}/get-quotes/equity"} | ({} if accept_json else {"Accept": "application/pdf,*/*"})
-    with _nse_opener.open(urllib.request.Request(url, headers=headers), timeout=30) as r:
+    with _nse_opener.open(urllib.request.Request(url, headers=headers), timeout=30 if accept_json else FILE_TIMEOUT) as r:
         data = r.read(MAX_PDF_BYTES + 1)
     if len(data) > MAX_PDF_BYTES:
         raise ValueError("file too large")
@@ -183,15 +185,17 @@ def nse_filings(symbol: str, get=None, limit: int = 8) -> list[dict]:
     """The newest important filings for a listed share: [{title, date, url, kind}], newest first. Routine notices are skipped."""
     get = get or _nse
     out = []
-    ann = json.loads(get(f"{NSE}/api/corporate-announcements?index=equities&symbol={urllib.parse.quote(symbol)}"))
+    to = date.today()
+    span = f"&from_date={(to - timedelta(days=365)):%d-%m-%Y}&to_date={to:%d-%m-%Y}"       # NSE's default list is only the latest few
+    ann = json.loads(get(f"{NSE}/api/corporate-announcements?index=equities&symbol={urllib.parse.quote(symbol)}{span}"))
     for a in ann if isinstance(ann, list) else ann.get("data", []):
         text = f"{a.get('desc', '')} {a.get('attchmntText', '')}"
         url = a.get("attchmntFile") or ""
         if not url.lower().endswith(".pdf") or SKIP.search(text) or not IMPORTANT.search(text):
             continue
         low = text.lower()
-        kind = ("results" if "financial result" in low else "presentation" if "presentation" in low else "transcript" if "transcript" in low
-                else "rating" if "credit rating" in low else "announcement")
+        kind = ("transcript" if "transcript" in low else "results" if "financial result" in low else "presentation" if "presentation" in low
+                else "rating" if "credit rating" in low else "announcement")  # a call's transcript mentions results too: transcript first
         out.append({"title": (a.get("desc") or "Announcement").strip()[:120] + (": " + a["attchmntText"][:160] if a.get("attchmntText") else ""),
                     "date": _nse_date(a.get("an_dt", "")), "url": url, "kind": kind})
     try:
