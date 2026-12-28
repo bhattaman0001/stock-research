@@ -161,3 +161,28 @@ Replaces the word-counted news mood and item #6 (management tone); it is their l
 - How the saved copy is stored (the existing `discover_saved`-style JSON table is a reasonable pattern).
 - Chart choice per visual (Streamlit native charts, Altair, or text bars), as long as each is small and readable.
 - The tone prompt's wording, as long as it returns JSON with page citations and the app rejects any claim without one.
+
+## Additions (2026-12-28, after Plan 1)
+
+Asked for by the user: insider trades, the holding-period range, and the effect of FII and DII on the investment, in the report.
+
+- **Insider trades** ("Who is buying"): from NSE's insider-trading disclosures (SEBI's PIT rules, `/api/corporates-pit`) for the
+  last 12 months: promoters, directors and key managers, open-market buys and sells only (gifts, ESOPs and transfers left out),
+  as counts and ₹ value per side; pledges listed separately. Large holders crossing 5%/2% steps (SEBI's takeover rules, SAST
+  Reg 29, `/api/corporate-sast-reg29`): the latest 3, e.g. "GQG Partners sold 0.32%, now 3.17% (Oct 2026)". No mark (untested here).
+- **Holding-period range** ("The price"): from the share's own Yahoo price history (the same history the calls use), every past
+  window of the call's length (3 months, 6 months, 1 year, and 3 years when there are 6+ years of history): the 1-in-10 worst,
+  the middle, the 1-in-10 best return, and how often it ended in a loss. Labelled "what happened before, not a forecast";
+  windows overlap, said in the help text. No mark.
+- **Effect of FII and DII** ("Who is buying", my reading of the request, for the user to correct): (1) a fixed plain explanation
+  of why it matters (large, research-led buyers; foreign money can leave fast in a market fall; Indian funds' steady monthly SIP
+  money often buys when foreigners sell); (2) this share's own past: over the shareholding filings available (up to 12 quarters),
+  the quarters when FII+DII holding rose against those when it fell, and the share's average price change in the following
+  quarter for each group, with the count. Labelled "this share's past, n quarters, not tested as a rule". No mark, not in any call.
+  Market-wide flows stay one line in the market strip.
+- **Cash against profit**: not shown for lenders and REITs/InvITs (their cash flows mix in deposits, loans or payouts).
+- **What moves the worth**: the 3×3 grid is growth (the base case's ×0.5, ×1.0, ×1.3, as in the bear/base/bull cases)
+  against discount rate (11%, 12%, 13%), per share, with today's price for reference. Not shown for lenders (valued on
+  book value) or where no cash-flow value exists.
+- **P/E history**: today's P/E from NSE's daily P/E file (nselib `pe_ratio`, own route the NSE archive file) against the P/E at
+  each of the last 4 year ends (year-end price ÷ that year's EPS from the statements); shown as numbers, no mark.
