@@ -79,3 +79,89 @@ def test_results_after_the_close_count_from_the_next_trading_day():
     days = pd.bdate_range("2026-11-02", periods=5)
     got = swing.public_days([datetime(2026, 11, 3, 17, 30), datetime(2026, 11, 4, 11, 0), datetime(2026, 11, 6, 19, 0)], days)
     assert got == {date(2026, 11, 4)}                               # 3rd after close -> 4th; 4th in market hours -> 4th; 6th (last day) -> none
+
+
+# ---------------------------------------------------------------- trades
+
+def _trade_frame(path, atr_rows=20):
+    """atr_rows flat days (ATR = 2) then the path given as (open, high, low, close) rows."""
+    flat = [(100.0, 101.0, 99.0, 100.0)] * atr_rows
+    rows = flat + path
+    idx = pd.bdate_range("2023-01-02", periods=len(rows))
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+    df["volume"] = 1.0
+    return swing.indicators(df)
+
+
+def _signal_on(df, i):
+    s = pd.Series(False, index=df.index)
+    s.iloc[i] = True
+    return s
+
+
+def test_entry_is_next_open_not_signal_close():
+    df = _trade_frame([(103.0, 104.0, 102.0, 103.0)] * 12)
+    t = swing.simulate(df, _signal_on(df, 19))[0]
+    assert t["entry_date"] == df.index[20].date() and t["entry"] == 103.0
+
+
+def test_target_stop_and_time_exits():
+    up = _trade_frame([(100.0, 101.0, 99.5, 100.0), (100.0, 107.0, 99.5, 106.0)] + [(106.0, 106.5, 105.5, 106.0)] * 10)
+    t = swing.simulate(up, _signal_on(up, 19))[0]
+    assert t["reason"] == "target" and t["exit"] == pytest.approx(100.0 + 3 * up["atr"].iloc[19])
+    down = _trade_frame([(100.0, 100.5, 99.5, 100.0), (100.0, 100.5, 95.0, 96.0)] + [(96.0, 96.5, 95.5, 96.0)] * 10)
+    assert swing.simulate(down, _signal_on(down, 19))[0]["reason"] == "stop"
+    flat = _trade_frame([(100.0, 100.5, 99.5, 100.5)] * 12)
+    t = swing.simulate(flat, _signal_on(flat, 19))[0]
+    assert t["reason"] == "time" and t["exit_date"] == flat.index[29].date() and t["exit"] == 100.5
+
+
+def test_stop_wins_when_both_hit_same_day():
+    df = _trade_frame([(100.0, 100.5, 99.5, 100.0), (100.0, 110.0, 90.0, 100.0)] + [(100.0, 100.5, 99.5, 100.0)] * 10)
+    assert swing.simulate(df, _signal_on(df, 19))[0]["reason"] == "stop"
+
+
+def test_a_gap_through_the_stop_exits_at_the_open():
+    df = _trade_frame([(100.0, 100.5, 99.5, 100.0), (90.0, 91.0, 89.0, 90.0)] + [(90.0, 90.5, 89.5, 90.0)] * 10)
+    assert swing.simulate(df, _signal_on(df, 19))[0]["exit"] == 90.0
+
+
+def test_costs_taken_off_each_trade():
+    flat = _trade_frame([(100.0, 100.5, 99.5, 100.0)] * 12)
+    assert swing.simulate(flat, _signal_on(flat, 19))[0]["ret"] == pytest.approx(-swing.COST)
+
+
+def test_open_trade_at_end_is_left_out():
+    df = _trade_frame([(100.0, 100.5, 99.5, 100.0)] * 5)
+    assert swing.simulate(df, _signal_on(df, 19)) == []
+
+
+def test_no_second_trade_while_one_is_open():
+    df = _trade_frame([(100.0, 100.5, 99.5, 100.0)] * 22)
+    s = pd.Series(False, index=df.index)
+    s.iloc[[19, 21, 30]] = True
+    assert [t["signal_date"] for t in swing.simulate(df, s)] == [df.index[19].date(), df.index[30].date()]
+
+
+# ---------------------------------------------------------------- statistics
+
+def _trades(year, rets):
+    return [{"signal_date": date(year, 3, 1), "entry_date": date(year, 3, 2), "exit_date": date(year, 3, 10), "ret": r, "days": 6} for r in rets]
+
+
+def _nifty(change):
+    idx = pd.to_datetime(["2016-03-01", "2016-03-10", "2023-03-01", "2023-03-10"])
+    return pd.Series([100.0, 100.0 * (1 + change), 100.0, 100.0 * (1 + change)], index=idx)
+
+
+def test_stats_split_periods_and_hide_small_samples():
+    s = swing.stats(_trades(2016, [0.02] * 40) + _trades(2023, [0.03] * 35 + [-0.01] * 5), _nifty(0.0))
+    old, new = s["periods"]["2016–2022"], s["periods"]["2023–today"]
+    assert old["n"] == 40 and new["n"] == 40 and new["win"] == pytest.approx(35 / 40) and new["median"] == pytest.approx(0.03)
+    assert s["shown"] and s["edge"]
+    assert not swing.stats(_trades(2016, [0.02] * 40) + _trades(2023, [0.03] * 10), _nifty(0.0))["shown"]
+
+
+def test_no_edge_when_recent_median_not_above_nifty():
+    s = swing.stats(_trades(2016, [0.02] * 40) + _trades(2023, [0.01] * 40), _nifty(0.02))
+    assert s["periods"]["2023–today"]["nifty_median"] == pytest.approx(0.02) and not s["edge"]

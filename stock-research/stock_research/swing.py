@@ -76,3 +76,70 @@ def public_days(filed: list[datetime], trading_days) -> set[date]:
         if day:
             out.add(day)
     return out
+
+
+# ---------------------------------------------------------------- trades and their record
+
+TARGET_ATR, STOP_ATR, HOLD_DAYS = 3.0, 2.0, 10
+COST = 0.0025                 # per round trip: STT, exchange and broker charges, stamp duty, GST (about 0.25%)
+MIN_TRADES = 30
+SPLIT_YEAR = 2022             # rules fixed on 2016-2022; 2023 onward is the check they never saw
+
+
+def simulate(df: pd.DataFrame, signals: pd.Series) -> list[dict]:
+    """The trades the signals would have made, one at a time per share: enter at the next day's open; leave at the first of
+    the target (+3 ATR), the stop (-2 ATR) or the 10th day's close. Daily bars do not say which came first, so a day touching
+    both counts as the stop; a day opening beyond a level leaves at that open. Returns after costs; a trade still open when
+    the data ends is left out."""
+    o, h, lo, c, atr = (df[k].to_numpy() for k in ("open", "high", "low", "close", "atr"))
+    days = [d.date() for d in df.index]
+    sig = signals.reindex(df.index, fill_value=False).to_numpy()
+    out, free_from = [], 0
+    for i in np.flatnonzero(sig):
+        if i < free_from or i + 1 >= len(df) or not np.isfinite(atr[i]) or atr[i] <= 0:
+            continue
+        entry = o[i + 1]
+        target, stop = entry + TARGET_ATR * atr[i], entry - STOP_ATR * atr[i]
+        last = i + HOLD_DAYS
+        if last >= len(df):
+            continue                                   # would still be open at the end of the data
+        exit_, reason, k = None, None, None
+        for k in range(i + 1, last + 1):
+            if lo[k] <= stop:
+                exit_, reason = min(o[k], stop) if k > i + 1 else stop, "stop"
+                break
+            if h[k] >= target:
+                exit_, reason = max(o[k], target) if k > i + 1 else target, "target"
+                break
+        if exit_ is None:
+            exit_, reason, k = c[last], "time", last
+        out.append({"signal_date": days[i], "entry_date": days[i + 1], "entry": float(entry), "exit_date": days[k], "exit": float(exit_),
+                    "reason": reason, "days": k - i, "ret": float(exit_ / entry - 1 - COST)})
+        free_from = k + 1
+    return out
+
+
+def _nifty_move(nifty: pd.Series, start: date, end: date) -> float | None:
+    a, b = nifty.asof(pd.Timestamp(start)), nifty.asof(pd.Timestamp(end))
+    return float(b / a - 1) if pd.notna(a) and pd.notna(b) and a else None
+
+
+def stats(trades: list[dict], nifty: pd.Series) -> dict:
+    """{'periods': {'2016–2022': {...}, '2023–today': {...}}, 'edge', 'shown'}. Each period: n, win (share of trades that made
+    money after costs), median, p10, p90, days, and nifty_median (Nifty 50 over the same days). Shown only with MIN_TRADES in
+    both periods; an edge only if the recent median beats Nifty's."""
+    nifty = nifty.sort_index()
+    periods = {}
+    for name, keep in (("2016–2022", lambda t: t["entry_date"].year <= SPLIT_YEAR), ("2023–today", lambda t: t["entry_date"].year > SPLIT_YEAR)):
+        ts = [t for t in trades if keep(t)]
+        r = np.array([t["ret"] for t in ts])
+        nm = [m for m in (_nifty_move(nifty, t["signal_date"], t["exit_date"]) for t in ts) if m is not None]
+        periods[name] = {"n": len(ts), "win": float((r > 0).mean()) if len(r) else None,
+                         "median": float(np.median(r)) if len(r) else None,
+                         "p10": float(np.percentile(r, 10)) if len(r) else None, "p90": float(np.percentile(r, 90)) if len(r) else None,
+                         "days": float(np.median([t["days"] for t in ts])) if ts else None,
+                         "nifty_median": float(np.median(nm)) if nm else None}
+    recent = periods["2023–today"]
+    shown = all(p["n"] >= MIN_TRADES for p in periods.values())
+    edge = shown and recent["median"] is not None and recent["median"] > (recent["nifty_median"] or 0.0)
+    return {"periods": periods, "edge": bool(edge), "shown": bool(shown)}
