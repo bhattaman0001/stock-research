@@ -87,3 +87,12 @@ def fresh_source_routes(monkeypatch):
     """Which route a source last used is per test, never carried over from another test."""
     from stock_research import sources
     monkeypatch.setattr(sources, "_route", {})
+
+
+@pytest.fixture(autouse=True)
+def no_library_downloads(monkeypatch):
+    """No test reaches NSE through the backup library either; a test that needs it passes a fake."""
+    from stock_research import nse_data
+    def offline(*a, **k):
+        raise ConnectionError("tests do not download through the NSE library")
+    monkeypatch.setattr(nse_data, "_library", offline)

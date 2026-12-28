@@ -1,0 +1,54 @@
+from datetime import date
+
+import pandas as pd
+
+from stock_research import nse_data
+
+HEAD = "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
+
+
+def _csv(day: str, rows: list[tuple]) -> bytes:
+    body = "".join(f"{s}, {ser}, {day}, 1, 1, 1, 1, 1, {c}, 1, {q}, 1, 1, {dq}, {dp}\n" for s, ser, c, q, dq, dp in rows)
+    return (HEAD + body).encode()
+
+
+DAY24 = _csv("24-Dec-2026", [("M&M", "EQ", 3150.5, 1000, 480, 48.00), ("M&M", "BE", 1, 1, 1, 1), ("ITC", "EQ", 296.5, 2000, 951, 47.57)])
+
+
+def _get_for(files: dict):
+    def get(url, *a, **k):
+        for stamp, data in files.items():
+            if stamp in url:
+                return data
+        raise RuntimeError("HTTP 404 Not Found")
+    return get
+
+
+def test_the_bhavcopy_keeps_eq_rows_with_spaces_stripped():
+    rows = nse_data.bhavcopy(date(2026, 12, 24), get=_get_for({"24122026": DAY24}))
+    mm = [r for r in rows if r["symbol"] == "M&M"]
+    assert len(mm) == 1 and mm[0]["close"] == 3150.5 and mm[0]["deliv_pct"] == 48.0 and mm[0]["series"] == "EQ"
+
+
+def test_a_saved_day_is_not_downloaded_again():
+    nse_data.bhavcopy(date(2026, 12, 24), get=_get_for({"24122026": DAY24}))
+    again = nse_data.bhavcopy(date(2026, 12, 24), get=_get_for({}))
+    assert {r["symbol"] for r in again} == {"M&M", "ITC"}
+
+
+def test_a_holiday_steps_back_to_the_last_trading_day():
+    days = nse_data.latest_days(1, today=date(2026, 12, 26), get=_get_for({"24122026": DAY24}))
+    assert days == [date(2026, 12, 24)]
+
+
+def test_a_gap_over_one_percent_on_a_matching_day_is_listed():
+    yahoo = pd.Series([290.0], index=pd.to_datetime(["2026-12-24"]))
+    out = nse_data.price_check("ITC", yahoo, days=1, today=date(2026, 12, 26), get=_get_for({"24122026": DAY24}))
+    assert out["nse_close"] == 296.5 and out["date"] == "2026-12-24"
+    assert len(out["differences"]) == 1 and round(out["differences"][0]["gap"], 4) == round(296.5 / 290 - 1, 4)
+
+
+def test_no_overlap_means_no_differences():
+    yahoo = pd.Series([290.0], index=pd.to_datetime(["2026-12-20"]))
+    out = nse_data.price_check("ITC", yahoo, days=1, today=date(2026, 12, 26), get=_get_for({"24122026": DAY24}))
+    assert out["nse_close"] == 296.5 and out["differences"] == []
