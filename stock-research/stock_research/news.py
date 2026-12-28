@@ -81,9 +81,14 @@ def clean(text: str) -> str:
     return "\n".join(l for l in text.splitlines() if not _BOILERPLATE.search(l))
 
 
+def _marked(pages) -> str:
+    """The pages' text, each page headed by its number ([p. 3]) so a reader can cite the page."""
+    return "\n\n".join(f"[p. {i}]\n{clean(p.extract_text() or '')}" for i, p in enumerate(pages, 1))
+
+
 def pdf_text(path: Path) -> str:
     with pdfplumber.open(path) as pdf:
-        return clean("\n\n".join((p.extract_text() or "") for p in pdf.pages))
+        return _marked(pdf.pages)
 
 
 FILE_KINDS = {"earnings": "results", "results": "results", "result": "results", "concall": "transcript", "transcript": "transcript",
@@ -202,6 +207,11 @@ def nse_filings(symbol: str, get=None, limit: int = 8) -> list[dict]:
     for f in out:                                       # variety first: the newest of each kind, then the rest by date
         if f["kind"] not in kinds:
             picked.append(f); kinds.add(f["kind"])
+    calls = [f for f in out if f["kind"] == "transcript"]
+    if len(calls) > 1:                                  # the call before the latest too, so the two can be compared
+        picked.append(calls[1])
+    rank = {"results": 0, "transcript": 1, "presentation": 2, "rating": 3, "annual_report": 4}
+    picked.sort(key=lambda f: rank.get(f["kind"], 5))   # what is read first when only a few files are fetched
     picked += [f for f in out if f not in picked]
     return picked[:limit]
 
@@ -209,7 +219,7 @@ def nse_filings(symbol: str, get=None, limit: int = 8) -> list[dict]:
 def _pdf_text_from_bytes(data: bytes, max_pages: int) -> str:
     import io
     with pdfplumber.open(io.BytesIO(data)) as pdf:
-        return clean("\n\n".join((p.extract_text() or "") for p in pdf.pages[:max_pages]))
+        return _marked(pdf.pages[:max_pages])
 
 
 def _fetched_recently(source: str, key: str, hours: float) -> bool:
@@ -254,6 +264,21 @@ def fetch_official(symbol: str, get=None, progress=None, embed=None, force: bool
 
 
 OFFICIAL_KINDS = ("results", "presentation", "transcript", "rating", "announcement", "annual_report", "filing")
+
+
+def refetch_unmarked(symbol: str) -> int:
+    """Clear this share's official documents stored without page markers, so the next fetch stores them page by page.
+    Returns how many were cleared."""
+    with closing(storage.connect()) as conn:
+        ids = [r[0] for r in conn.execute(f"SELECT doc_id FROM documents WHERE symbol = ? AND doc_type IN ({','.join('?' * len(OFFICIAL_KINDS))})",
+                                          (symbol, *OFFICIAL_KINDS)).fetchall()]
+    gone = 0
+    for doc_id in ids:
+        text = storage.document_text(doc_id)
+        if text is None or "[p. " not in text:
+            storage.delete_document(doc_id)
+            gone += 1
+    return gone
 
 
 def official_docs(symbol: str) -> list[dict]:

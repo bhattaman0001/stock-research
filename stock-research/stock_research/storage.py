@@ -29,6 +29,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
     doc_id TEXT PRIMARY KEY, symbol TEXT, doc_type TEXT, title TEXT, published TEXT,
     url TEXT, source TEXT, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS doc_text (doc_id TEXT PRIMARY KEY, body TEXT);
 CREATE TABLE IF NOT EXISTS chunks (
     chunk_id TEXT PRIMARY KEY, doc_id TEXT, idx INTEGER, text TEXT);
 CREATE TABLE IF NOT EXISTS fetch_log (
@@ -76,7 +77,27 @@ def add_document(symbol: str, doc_type: str, title: str, published: str, url: st
                      (doc_id, symbol, doc_type, title, published, url, source, datetime.now().isoformat(timespec="seconds")))
         for i, c in enumerate(chunk_text(body or title)):
             conn.execute("INSERT INTO chunks VALUES (?,?,?,?)", (f"{doc_id}:{i}", doc_id, i, c))
+        conn.execute("INSERT OR REPLACE INTO doc_text VALUES (?, ?)", (doc_id, body or title))       # the whole text, for reading
     return True
+
+
+def document_text(doc_id: str) -> str | None:
+    """A document's whole text as stored (filings carry [p. N] page markers), or None for documents stored before it was kept."""
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT body FROM doc_text WHERE doc_id = ?", (doc_id,)).fetchone()
+    return row[0] if row else None
+
+
+def delete_document(doc_id: str) -> None:
+    """Remove a document, its chunks, its text and its search vectors."""
+    with closing(connect()) as conn, conn:
+        for table in ("documents", "chunks", "doc_text"):
+            conn.execute(f"DELETE FROM {table} WHERE doc_id = ?", (doc_id,))
+    try:
+        from stock_research import llm
+        llm._vector_table().delete(f"id LIKE '{doc_id}:%'")
+    except Exception:
+        pass
 
 
 # ====================================================================================================

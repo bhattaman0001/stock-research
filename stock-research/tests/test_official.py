@@ -23,8 +23,8 @@ def fake_nse(url, accept_json=True):
 
 def test_important_filings_are_kept_and_routine_notices_skipped():
     out = news.nse_filings("ABC", get=fake_nse)
-    assert [f["kind"] for f in out] == ["transcript", "results", "annual_report"]                # newest of each kind
-    assert out[0]["date"] == "2026-11-04" and all(f["url"].endswith(".pdf") for f in out)
+    assert [f["kind"] for f in out] == ["results", "transcript", "annual_report"]                # newest of each kind, most useful first
+    assert out[1]["date"] == "2026-11-04" and all(f["url"].endswith(".pdf") for f in out)
 
 
 def test_official_filings_are_read_stored_embedded_once_a_day(monkeypatch):

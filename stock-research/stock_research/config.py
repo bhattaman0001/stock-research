@@ -59,7 +59,7 @@ VECTOR_DIR = DATA_DIR / "vectors"                       # LanceDB: the embedded 
 # NSE's terms restrict automated access to its website; this fetches at most a handful of files per share per day, for personal use.
 # Set to False to stop it: PDFs you drop into data/filings/<SYMBOL>/ are still indexed.
 USE_NSE_FILINGS = True
-OFFICIAL_MAX_PDFS = 4                                    # newest important filings fetched per share
+OFFICIAL_MAX_PDFS = 5                                    # newest important filings fetched per share
 OFFICIAL_MAX_PAGES = 40                                  # pages read from each PDF (annual reports run to hundreds)
 NSE_MIN_GAP = 0.35                                      # seconds between NSE requests, across every route (own, library)
 NSE_LIBRARY = "nselib"                                  # the pinned backup library (requirements.txt), named on the Sources line
