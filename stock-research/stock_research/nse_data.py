@@ -111,3 +111,21 @@ def price_check(symbol: str, yahoo_close: pd.Series, days: int = 5, today: date 
             if abs(gap) > GAP_WARN:
                 out["differences"].append({"date": day.isoformat(), "nse": row["close"], "yahoo": yahoo[day], "gap": gap})
     return out
+
+
+DELIVERY_NAME = "Delivery %"
+DELIVERY_HELP = ("Of the shares traded, the part bought to keep rather than sold again the same day. "
+                 "Higher than usual often means buyers are holding, not just trading.")
+
+
+def delivery(symbol: str, days: int = 20, today: date | None = None, get=None) -> dict | None:
+    """{'latest', 'date', 'average', 'days'}: delivery % on the latest trading day and its average over the last `days`;
+    None with fewer than 5 days found."""
+    found = []
+    for day in latest_days(days, today, get):
+        row = _row(day, symbol, get)
+        if row and row["deliv_pct"] is not None:
+            found.append((day, row["deliv_pct"]))
+    if len(found) < 5:
+        return None
+    return {"latest": found[0][1], "date": found[0][0].isoformat(), "average": sum(p for _, p in found) / len(found), "days": len(found)}

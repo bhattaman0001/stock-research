@@ -52,3 +52,31 @@ def test_no_overlap_means_no_differences():
     yahoo = pd.Series([290.0], index=pd.to_datetime(["2026-12-20"]))
     out = nse_data.price_check("ITC", yahoo, days=1, today=date(2026, 12, 26), get=_get_for({"24122026": DAY24}))
     assert out["nse_close"] == 296.5 and out["differences"] == []
+
+
+def _store_days(symbol: str, pcts: list[float], start: date = date(2026, 12, 24)):
+    """Weekdays going back from `start`, newest first, each with one row for `symbol`."""
+    from contextlib import closing
+    from datetime import timedelta
+    day, n = start, 0
+    with closing(nse_data._connect()) as conn, conn:
+        while n < len(pcts):
+            if day.weekday() < 5:
+                conn.execute("INSERT INTO nse_bhav VALUES (?, ?, 100, 1000, ?, ?)", (day.isoformat(), symbol, pcts[n] * 10, pcts[n]))
+                n += 1
+            day -= timedelta(days=1)
+
+
+def test_delivery_gives_the_latest_day_against_the_usual():
+    _store_days("ITC", [55.0] + [40.0] * 19)
+    d = nse_data.delivery("ITC", days=20, today=date(2026, 12, 24))
+    assert d["latest"] == 55.0 and d["date"] == "2026-12-24" and d["days"] == 20 and abs(d["average"] - (55 + 40 * 19) / 20) < 1e-9
+
+
+def test_delivery_needs_at_least_five_days():
+    _store_days("ITC", [40.0] * 3)
+    assert nse_data.delivery("ITC", days=20, today=date(2026, 12, 24)) is None
+
+
+def test_delivery_has_a_plain_name_and_explanation():
+    assert nse_data.DELIVERY_NAME == "Delivery %" and "bought to keep" in nse_data.DELIVERY_HELP
