@@ -571,3 +571,20 @@ def equity_to_assets(symbol: str) -> float | None:
     if both.empty or not both.iloc[-1, 1]:
         return None
     return float(both.iloc[-1, 0] / both.iloc[-1, 1])
+
+
+CASH_GOOD, CASH_WATCH = 0.8, 0.5       # operating cash ÷ profit: rule-of-thumb lines, not tested on past prices
+
+
+def cash_vs_profit(symbol: str, inc: pd.DataFrame | None = None, cfs: pd.DataFrame | None = None) -> dict | None:
+    """Operating cash flow ÷ profit, each year the statements give (newest first), the average and a rule-of-thumb mark.
+    Loss years are left out (the ratio means nothing there); None with fewer than 2 usable years."""
+    inc = load_statement(symbol, "income") if inc is None else inc
+    cfs = load_statement(symbol, "cashflow") if cfs is None else cfs
+    ni, cfo = series(inc, "Net Income Common Stockholders", "Net Income"), series(cfs, "Operating Cash Flow")
+    years = [{"year": f"FY{d.year}", "ratio": float(cfo[d] / ni[d])} for d in sorted(set(ni.index) & set(cfo.index), reverse=True) if ni[d] > 0]
+    if len(years) < 2:
+        return None
+    avg = sum(y["ratio"] for y in years) / len(years)
+    mark = "✅" if avg >= CASH_GOOD else "⚠️" if avg >= CASH_WATCH else "❌"
+    return {"years": years, "average": avg, "mark": mark, "note": "rule of thumb: 80%+ means the profit is backed by cash"}
