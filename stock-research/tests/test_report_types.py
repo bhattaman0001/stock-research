@@ -75,3 +75,64 @@ def test_a_long_size_line_goes_under_the_heading_not_in_it():
     long = "Put in up to 10% of your mutual funds money (set your investable money in the sidebar to see rupees)"
     call = report.fund_sections(f, v, {"line": long}, RANK_ROWS)[0]
     assert call["heading"] == v["call"] and long in call["lines"]
+
+
+def etf_card(**kw) -> dict:
+    from stock_research import verdict
+    c = {"symbol": "NIFTYBEES", "name": "Nippon India ETF Nifty BeES", "kind": "etf", "sector": "", "steps": [], "note": "",
+         "facts": {"as_of": "24 Dec 2026", "close": 288.76, "change_pct": 0.4}, "turnover": 1.85e9, "return_6m": 0.05,
+         "etf": {"price": 288.76, "nav": 291.33, "premium": 288.76 / 291.33 - 1, "underlying": "Nifty 50"},
+         "range": [{"horizon": "1 year", "worst_10": -0.1, "middle": 0.12, "best_10": 0.3, "loss_share": 0.18, "windows": 2000}],
+         "headlines": [], "official": [], "size": {"line": "Buy 34 units", "reasons": []}}
+    c.update(kw)
+    c["verdict"] = verdict.etf_decide(c, [])
+    return c
+
+
+def reit_card(**kw) -> dict:
+    from stock_research import verdict
+    c = {"symbol": "EMBASSY", "name": "Embassy Office Parks REIT", "kind": "reit", "sector": "REIT", "steps": [], "note": "",
+         "facts": {"as_of": "24 Dec 2026", "close": 395.0, "change_pct": -0.2}, "turnover": 2e8, "quality": {"score": 70},
+         "metrics": {"distribution_yield": 0.075, "distribution_payout_of_ocf": 0.8, "net_debt_to_assets": 0.3},
+         "headlines": [], "official": [], "size": {"line": "Buy 12 units", "reasons": []}}
+    c.update(kw)
+    c["verdict"] = verdict.reit_decide(c, 0.065)
+    return c
+
+
+def test_an_etf_report_shows_its_price_against_its_real_value():
+    secs = {s["key"]: s for s in report.listed_fund_sections(etf_card())}
+    assert list(secs) == ["call", "tracking", "range", "today", "sources"]
+    assert secs["tracking"]["mark"] == "✅" and any("NAV (net asset value)" in l for l in secs["tracking"]["lines"])
+
+
+def test_an_etf_nse_does_not_list_says_not_available():
+    t = {s["key"]: s for s in report.listed_fund_sections(etf_card(etf=None))}["tracking"]
+    assert any("not available now" in l for l in t["lines"])
+
+
+def test_an_etf_far_above_its_value_is_marked():
+    c = etf_card(etf={"price": 110.0, "nav": 100.0, "premium": 0.10, "underlying": "Nasdaq 100"})
+    assert {s["key"]: s for s in report.listed_fund_sections(c)}["tracking"]["mark"] == "❌"
+
+
+def test_a_reit_report_shows_its_payout_and_the_same_call():
+    c = reit_card()
+    secs = {s["key"]: s for s in report.listed_fund_sections(c)}
+    assert "payout" in secs and secs["call"]["heading"].startswith(c["verdict"]["call"]) and secs["payout"]["mark"] == "✅"
+
+
+def test_a_reit_with_no_payout_history_says_so():
+    c = reit_card(metrics={})
+    p = {s["key"]: s for s in report.listed_fund_sections(c)}["payout"]
+    assert any("could not be read" in l for l in p["lines"])
+
+
+def test_etf_and_reit_reports_read_in_about_a_minute():
+    assert report.prose_words(report.listed_fund_sections(etf_card())) <= 220
+    assert report.prose_words(report.listed_fund_sections(reit_card())) <= 220
+
+
+def test_an_etf_card_opens_as_a_report_with_no_drop_downs():
+    at = _draw("from stock_research import card_view\nfrom tests.test_report_types import etf_card\ncard_view.render_card(etf_card(), 'e')")
+    assert not at.exception and not at.expander and "Price against its real value" in " ".join(m.value for m in at.markdown)

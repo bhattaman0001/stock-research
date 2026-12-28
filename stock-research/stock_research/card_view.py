@@ -586,11 +586,15 @@ def render_card(card: dict, key: int | str = 0) -> None:
         render_report(card, str(key))
         st.caption(DECISION_NOTE)
         return
-    if card.get("verdict") and card["kind"] in ("etf", "bond_fund", "reit"):
-        _simple_verdict(card["verdict"], card.get("size"))
+    if card.get("verdict") and card["kind"] in ("etf", "bond_fund", "reit"):      # funds and trusts on the exchange: one report too
+        from stock_research import report
+        from stock_research.report_view import render_sections
+        render_sections(report.listed_fund_sections(card), str(key))
         _note_decision(card["kind"], card["symbol"], card["name"], (card.get("facts") or {}).get("close"), card["verdict"]["call"],
                        card["verdict"].get("hold", ""), key=f"c{key}")
-    elif card.get("verdict"):
+        st.caption(DECISION_NOTE)
+        return
+    if card.get("verdict"):
         _verdict_box(card)
         from stock_research import verdict as _v
         act = _v.action((card.get("short") or {}).get("call"), card["verdict"]["call"])["action"]

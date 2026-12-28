@@ -254,3 +254,44 @@ def fund_sections(f: dict, v: dict, size: dict | None, rank_rows: list[dict] | N
     out.append(_section("sources", "Sources", lines=[f"Official NAV from AMFI: ₹{o['nav']:.4f} on {o['date']}; history from mfapi.in." if o
                                                      else "NAVs from AMFI via mfapi.in."]))
     return out
+
+
+def listed_fund_sections(card: dict) -> list[dict]:
+    """An ETF's, bond fund's or REIT/InvIT's report: the call, what it holds and its price against its value (or its payout),
+    what happened before, price today, news and filings, sources."""
+    v, out = card["verdict"], []
+    out.append(_call_section(v, card.get("size")))
+    if card["kind"] == "reit":
+        m = card.get("metrics") or {}
+        y, paid, debt = m.get("distribution_yield"), m.get("distribution_payout_of_ocf"), m.get("net_debt_to_assets")
+        if y is None:
+            lines, mark = ["Its payouts could not be read, so its yield is not known."], ""
+        else:
+            lines = [f"Pays out {y:.1%} of its price a year.",
+                     f"Payout is {paid:.0%} of the cash its properties bring in." if paid is not None else "",
+                     f"Debt is {debt:.0%} of its assets (SEBI's limit is 49%)." if debt is not None else ""]
+            bad = (paid is not None and paid > 1) or (debt is not None and debt > 0.49)
+            mark = "❌" if bad else "⚠️" if v["call"] == "Wait" else "✅"
+        if card.get("turnover") is not None and card["turnover"] < verdict.MIN_TURNOVER:
+            lines.append(f"Thinly traded: about ₹{card['turnover'] / 1e7:.1f} crore a day.")
+        out.append(_section("payout", "What it pays (REIT / InvIT: a property or infrastructure trust)", mark, lines))
+    else:
+        nav, turnover = card.get("etf") or {}, card.get("turnover")
+        lines = [f"Holds: {nav['underlying']}." if nav.get("underlying") else ""]
+        if nav.get("nav"):
+            lines.append(f"Price ₹{nav['price']:,.2f} against NAV (net asset value) ₹{nav['nav']:,.2f}: "
+                         f"{'premium' if nav['premium'] >= 0 else 'discount'} {abs(nav['premium']):.1%}.")
+        else:
+            lines.append("NAV (net asset value) from NSE: not available now.")
+        if turnover is not None:
+            lines.append(f"About ₹{turnover / 1e7:,.1f} crore trades a day.")
+        bad = (nav.get("premium") or 0) > verdict.MAX_PREMIUM or (turnover is not None and turnover < verdict.MIN_TURNOVER)
+        out.append(_section("tracking", "Price against its real value", "❌" if bad else "✅" if nav.get("nav") else "", lines))
+    if card.get("range"):
+        out.append(_section("range", "What happened before", tables=[{
+            "title": "Past returns", "alt": "Past returns over each holding period: worst 1 in 10, middle, best 1 in 10",
+            "rows": [{"Held for": r["horizon"], "Worst 1 in 10": _pct(r["worst_10"], True), "Middle": _pct(r["middle"], True),
+                      "Best 1 in 10": _pct(r["best_10"], True), "Ended in a loss": _pct(r["loss_share"])} for r in card["range"]],
+            "caption": "Every past stretch of its own history; not a forecast."}]))
+    out += [_today(card, {}), _news(card), _sources(card)]
+    return [s for s in out if s]
