@@ -18,7 +18,8 @@ import pandas as pd
 from stock_research import nse_gateway, storage
 
 ARCHIVE = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{stamp}.csv"
-_SCHEMA = """CREATE TABLE IF NOT EXISTS nse_bhav (day TEXT, symbol TEXT, close REAL, traded_qty REAL, deliv_qty REAL, deliv_pct REAL,
+_SCHEMA = """CREATE TABLE IF NOT EXISTS nse_missing (day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS nse_bhav (day TEXT, symbol TEXT, close REAL, traded_qty REAL, deliv_qty REAL, deliv_pct REAL,
                                                PRIMARY KEY (day, symbol));"""
 GAP_WARN = 0.01            # NSE's and Yahoo's close more than 1% apart on the same day: worth a warning
 
@@ -70,11 +71,16 @@ def _stored(day: date) -> list[dict]:
     return [{"symbol": s, "series": "EQ", "close": c, "traded_qty": t, "deliv_qty": dq, "deliv_pct": dp} for s, c, t, dq, dp in rows]
 
 
-def bhavcopy(day: date, get=None) -> list[dict] | None:
-    """Every EQ share's official close and delivery for one trading day, or None when NSE has no file for it (holiday, weekend)."""
+def bhavcopy(day: date, get=None, today: date | None = None) -> list[dict] | None:
+    """Every EQ share's official close and delivery for one trading day, or None when NSE has no file for it (holiday, weekend).
+    A past day with no file is remembered and not asked for again; today's file may still be coming, so today is always asked."""
     have = _stored(day)
     if have:
         return have
+    past = day < (today or date.today())
+    with closing(_connect()) as conn:
+        if past and conn.execute("SELECT 1 FROM nse_missing WHERE day = ?", (day.isoformat(),)).fetchone():
+            return None
     if get is None:
         from stock_research import news
         get = lambda url: news._nse(url, False)
@@ -82,6 +88,9 @@ def bhavcopy(day: date, get=None) -> list[dict] | None:
     got = nse_gateway.fetch(f"bhav:{day.isoformat()}", own=lambda: _parse(get(url), day), library=lambda: _library(day), max_age_days=3650)
     rows = got["data"]
     if not rows:
+        if past:
+            with closing(_connect()) as conn, conn:
+                conn.execute("INSERT OR IGNORE INTO nse_missing (day) VALUES (?)", (day.isoformat(),))
         return None
     with closing(_connect()) as conn, conn:
         conn.executemany("INSERT OR REPLACE INTO nse_bhav VALUES (?, ?, ?, ?, ?, ?)",
@@ -93,7 +102,7 @@ def latest_days(n: int, today: date | None = None, get=None) -> list[date]:
     """The last n days NSE published a bhavcopy for, newest first; holidays and weekends are stepped over."""
     day, out = today or date.today(), []
     for _ in range(n + 15):
-        if day.weekday() < 5 and bhavcopy(day, get):
+        if day.weekday() < 5 and bhavcopy(day, get, today):
             out.append(day)
             if len(out) == n:
                 break
@@ -101,8 +110,8 @@ def latest_days(n: int, today: date | None = None, get=None) -> list[date]:
     return out
 
 
-def _row(day: date, symbol: str, get=None) -> dict | None:
-    return next((r for r in bhavcopy(day, get) or [] if r["symbol"] == symbol.upper()), None)
+def _row(day: date, symbol: str, get=None, today: date | None = None) -> dict | None:
+    return next((r for r in bhavcopy(day, get, today) or [] if r["symbol"] == symbol.upper()), None)
 
 
 def price_check(symbol: str, yahoo_close: pd.Series, days: int = 5, today: date | None = None, get=None) -> dict:
@@ -110,7 +119,7 @@ def price_check(symbol: str, yahoo_close: pd.Series, days: int = 5, today: date 
     out = {"nse_close": None, "date": None, "differences": []}
     yahoo = {pd.Timestamp(i).date(): float(v) for i, v in yahoo_close.items()} if yahoo_close is not None else {}
     for day in latest_days(days, today, get):
-        row = _row(day, symbol, get)
+        row = _row(day, symbol, get, today)
         if not row or row["close"] is None:
             continue
         if out["nse_close"] is None:
@@ -132,7 +141,7 @@ def delivery(symbol: str, days: int = 20, today: date | None = None, get=None) -
     None with fewer than 5 days found."""
     found = []
     for day in latest_days(days, today, get):
-        row = _row(day, symbol, get)
+        row = _row(day, symbol, get, today)
         if row and row["deliv_pct"] is not None:
             found.append((day, row["deliv_pct"]))
     if len(found) < 5:
@@ -163,7 +172,8 @@ def market_flows(get=None) -> dict | None:
     import json
     from stock_research import news
     own = lambda: json.loads(_own_get(get)(news.NSE + "/api/fiidiiTradeReact"))
-    rows = nse_gateway.fetch("fiidii", own=own, library=None if get else _flows_library, max_age_days=7)["data"]
+    shaped = lambda d: isinstance(d, list) and any(isinstance(r, dict) and r.get("category") for r in d)
+    rows = nse_gateway.fetch("fiidii", own=own, library=None if get else _flows_library, max_age_days=7, valid=shaped)["data"]
     if not rows:
         return None
     by = {str(r.get("category", "")).upper(): r for r in rows}
@@ -197,7 +207,8 @@ def holding(symbol: str, quarters: int = 8, get=None) -> list[dict]:
     from stock_research import news
     g = _own_get(get)
     path = f"/api/corporate-share-holdings-master?index=equities&symbol={urllib.parse.quote(symbol)}"
-    listing = nse_gateway.fetch(f"shp:{symbol}", own=lambda: json.loads(g(news.NSE + path)), max_age_days=120)["data"] or []
+    shaped = lambda d: isinstance(d, list) or (isinstance(d, dict) and isinstance(d.get("data"), list) and d["data"])
+    listing = nse_gateway.fetch(f"shp:{symbol}", own=lambda: json.loads(g(news.NSE + path)), max_age_days=120, valid=shaped)["data"] or []
     if isinstance(listing, dict):
         listing = listing.get("data", [])
     out = []

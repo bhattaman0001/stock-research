@@ -62,3 +62,9 @@ def test_ipo_get_goes_through_the_gateway(monkeypatch):
     seen = []
     monkeypatch.setattr(nse_gateway, "get_json", lambda path, get=None: seen.append(path) or {"data": []})
     assert ipo._get("/api/ipo-current-issue") == {"data": []} and seen == ["/api/ipo-current-issue"]
+
+
+def test_an_error_object_from_nse_does_not_replace_a_good_saved_copy():
+    nse_gateway.fetch("shp:ITC", own=lambda: [{"xbrl": "a"}], valid=lambda d: isinstance(d, list))
+    r = nse_gateway.fetch("shp:ITC", own=lambda: {"msg": "No data"}, valid=lambda d: isinstance(d, list))
+    assert r["route"] == "saved" and r["data"] == [{"xbrl": "a"}] and nse_gateway.saved("shp:ITC")[0] == [{"xbrl": "a"}]

@@ -57,8 +57,9 @@ def _save(key: str, data, at: str) -> None:
         conn.execute("INSERT OR REPLACE INTO nse_saved (key, at, data) VALUES (?, ?, ?)", (key, at, json.dumps(data, default=str)))
 
 
-def fetch(key: str, own=None, library=None, max_age_days: float = 7, now: datetime | None = None) -> dict:
-    """{'data', 'route': 'own' | 'library' | 'saved' | 'none', 'at'} for one piece of NSE data. `own` and `library` take no arguments."""
+def fetch(key: str, own=None, library=None, max_age_days: float = 7, now: datetime | None = None, valid=None) -> dict:
+    """{'data', 'route': 'own' | 'library' | 'saved' | 'none', 'at'} for one piece of NSE data. `own` and `library` take no arguments.
+    `valid(data)` says whether an answer has the expected shape: an error object from NSE must not replace a good saved copy."""
     global last_route
     now = now or datetime.now()
     for route, fn in (("own", own), ("library", library)):
@@ -69,7 +70,7 @@ def fetch(key: str, own=None, library=None, max_age_days: float = 7, now: dateti
             data = fn()
         except Exception:
             continue
-        if _good(data):
+        if _good(data) and (valid is None or valid(data)):
             at = now.isoformat(timespec="seconds")
             _save(key, data, at)
             last_route = route

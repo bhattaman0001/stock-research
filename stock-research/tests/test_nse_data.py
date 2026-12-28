@@ -138,7 +138,7 @@ def _card(monkeypatch, nse_ok: bool):
 def test_the_card_carries_nse_closes_delivery_and_fii_dii(monkeypatch):
     card = _card(monkeypatch, True)
     assert card["nse"]["price"]["nse_close"] == 101.0 and card["nse"]["delivery"]["latest"] == 50.0
-    assert card["nse"]["holding"][0]["fii"] == 20.0 and card["market_flows"]["dii_net"] == 12.0
+    assert card["nse"]["holding"] == [] and card["market_flows"]["dii_net"] == 12.0      # an ETF has no shareholding of its own
 
 
 def test_nse_data_never_changes_the_call(monkeypatch):
@@ -152,3 +152,46 @@ def test_a_holiday_file_that_is_really_the_day_before_is_not_counted():
     # NSE answers a holiday's address with the previous trading day's file; its DATE1 column gives it away
     assert nse_data.bhavcopy(date(2026, 12, 25), get=_get_for({"25122026": DAY24})) is None
     assert nse_data.latest_days(2, today=date(2026, 12, 25), get=_get_for({"25122026": DAY24, "24122026": DAY24})) == [date(2026, 12, 24)]
+
+
+def test_tests_never_reach_nse_through_the_flows_library():
+    import pytest
+    with pytest.raises(ConnectionError):
+        nse_data._flows_library()
+
+
+def test_flows_that_are_an_error_object_count_as_missing():
+    import json
+    assert nse_data.market_flows(get=lambda url, *a: json.dumps({"msg": "blocked"}).encode()) is None
+
+
+def test_a_past_day_with_no_file_is_asked_for_only_once():
+    asked = []
+    def get(url, *a, **k):
+        asked.append(url)
+        raise RuntimeError("HTTP 404 Not Found")
+    assert nse_data.bhavcopy(date(2026, 12, 25), get=get, today=date(2026, 12, 28)) is None
+    assert nse_data.bhavcopy(date(2026, 12, 25), get=get, today=date(2026, 12, 28)) is None
+    assert len(asked) == 1
+
+
+def test_todays_missing_file_is_asked_for_again():
+    asked = []
+    def get(url, *a, **k):
+        asked.append(url)
+        raise RuntimeError("HTTP 404 Not Found")
+    nse_data.bhavcopy(date(2026, 12, 28), get=get, today=date(2026, 12, 28))
+    nse_data.bhavcopy(date(2026, 12, 28), get=get, today=date(2026, 12, 28))
+    assert len(asked) == 2
+
+
+def test_funds_and_trusts_get_no_shareholding_lookup(monkeypatch):
+    from stock_research import research
+    seen = []
+    monkeypatch.setattr(nse_data, "holding", lambda *a, **k: seen.append(1) or [])
+    monkeypatch.setattr(nse_data, "price_check", lambda *a, **k: None)
+    monkeypatch.setattr(nse_data, "delivery", lambda *a, **k: None)
+    monkeypatch.setattr(nse_data, "market_flows", lambda *a, **k: None)
+    research.nse_view("NIFTYBEES", None, "etf")
+    research.nse_view("ITC", None, "stock")
+    assert seen == [1]

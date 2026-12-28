@@ -424,14 +424,14 @@ def _quiet(fn, empty):
         return empty
 
 
-def nse_view(symbol: str, close) -> tuple[dict, dict | None]:
+def nse_view(symbol: str, close, kind: str = "stock") -> tuple[dict, dict | None]:
     """NSE's own figures for the card: official close vs Yahoo, delivery %, FII/DII holding by quarter, and the market's FII/DII flows.
     Display only; any that fails is left out."""
     from stock_research import nse_data
     sym = symbol.upper().removesuffix(".NS")
     view = {"price": _quiet(lambda: nse_data.price_check(sym, close), None),
             "delivery": _quiet(lambda: nse_data.delivery(sym), None),
-            "holding": _quiet(lambda: nse_data.holding(sym), [])}
+            "holding": _quiet(lambda: nse_data.holding(sym), []) if kind in FUNDAMENTAL_KINDS and kind != "reit" else []}
     return view, _quiet(nse_data.market_flows, None)
 
 
@@ -508,7 +508,10 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     except Exception as exc:
         card["short"] = None
         steps.append({"step": "6-month verdict", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
-    card["nse"], card["market_flows"] = nse_view(symbol, close)      # display only: added after every call is made
+    t0 = time.time()
+    card["nse"], card["market_flows"] = nse_view(symbol, close, kind)      # display only: added after every call is made
+    steps.append({"step": "NSE figures", "ok": card["nse"]["price"] is not None,
+                  "detail": "official close, delivery and FII/DII" if card["nse"]["price"] else "not available now", "seconds": time.time() - t0})
     if kind in ("etf", "bond_fund", "reit"):           # funds and trusts on the exchange: their own rules, the same kind of answer
         from stock_research import allocation, fixed_income
         try:

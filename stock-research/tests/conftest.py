@@ -96,3 +96,12 @@ def no_library_downloads(monkeypatch):
     def offline(*a, **k):
         raise ConnectionError("tests do not download through the NSE library")
     monkeypatch.setattr(nse_data, "_library", offline)
+
+
+@pytest.fixture(autouse=True)
+def no_flows_library_downloads(monkeypatch):
+    """The FII/DII backup route is blocked in tests too."""
+    from stock_research import nse_data
+    def offline(*a, **k):
+        raise ConnectionError("tests do not download through the NSE library")
+    monkeypatch.setattr(nse_data, "_flows_library", offline)
