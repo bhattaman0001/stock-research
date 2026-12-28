@@ -150,3 +150,16 @@ def test_a_cover_page_mentioning_contents_is_not_the_contents_page():
     texts = _doc()
     texts[0] = "RED HERRING PROSPECTUS\nInvestors should read the contents of this document carefully.\n"
     assert rhp.contents(texts)["Risk factors"] == 10
+
+
+def test_a_section_heading_without_a_page_is_not_glued_to_the_next_title():
+    texts = ["cover", "x", "TABLE OF CONTENTS\nSECTION II – RISK FACTORS ........ 10\nSECTION III: INTRODUCTION\n"
+             "SUMMARY OF FINANCIAL INFORMATION ........ 21\nOBJECTS OF THE OFFER ........ 23\nSECTION VI: LEGAL AND OTHER INFORMATION\n"
+             "OUTSTANDING LITIGATION AND MATERIAL DEVELOPMENTS ........ 50\nDECLARATION ........ 60"] + ["p"] * 60
+    got = rhp.contents(texts)
+    assert got["Summary of financial information"] == 21 and got["Outstanding litigation"] == 50
+
+
+def test_pick_pdf_keeps_a_company_whose_name_contains_gid():
+    assert rhp.pick_pdf(_zip({"DIGIDRIVE_RHP.pdf": b"%PDF-r"})) == b"%PDF-r"
+    assert rhp.pick_pdf(_zip({"Digidrive-GID.pdf": b"%PDF-" + b"g" * 50, "DIGIDRIVE_RHP.pdf": b"%PDF-r"})) == b"%PDF-r"

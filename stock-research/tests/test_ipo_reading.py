@@ -71,7 +71,9 @@ def test_read_one_saves_nothing_when_no_document_and_no_news(monkeypatch):
     monkeypatch.setattr(ipo, "issues", lambda get=None: ISSUES)
     monkeypatch.setattr(ipo, "detail", lambda symbol, series="EQ", get=None: {"rhp": None})
     monkeypatch.setattr(news, "google_news", lambda symbol, name, days=30: 0)
-    ipo_reading.read_one("IPO:SOON", ask=_ask)
+    import pytest
+    with pytest.raises(RuntimeError):
+        ipo_reading.read_one("IPO:SOON", ask=_ask)
     assert reading.latest("IPO:SOON") is None
 
 
@@ -84,3 +86,25 @@ def test_a_failed_download_is_an_error_and_the_job_goes_on(monkeypatch):
     _wait()
     st = reading.status()
     assert st["done"] == 2 and any("OSWAL" in e for e in st["errors"])
+
+
+def test_an_sme_prospectus_link_is_used_when_there_is_no_rhp():
+    assert ipo.document_link({"Prospectus": "https://x/P.zip"}) == "https://x/P.zip"
+    assert ipo.document_link({"Red Herring Prospectus": "https://x/R.zip", "Prospectus": "https://x/P.zip"}) == "https://x/R.zip"
+    assert ipo.document_link({"Red Herring Prospectus": "-"}) is None
+
+
+def test_no_offer_document_is_reported_as_an_error(monkeypatch):
+    import pytest
+    monkeypatch.setattr(ipo, "issues", lambda get=None: ISSUES)
+    monkeypatch.setattr(ipo, "detail", lambda symbol, series="EQ", get=None: {"rhp": None})
+    monkeypatch.setattr(news, "google_news", lambda symbol, name, days=30: 0)
+    with pytest.raises(RuntimeError, match="offer document"):
+        ipo_reading.read_one("IPO:SOON", ask=_ask)
+
+
+def test_a_news_only_reading_says_so():
+    from stock_research import report
+    card = {"reading": {"summary": {"tone": {"word": "steady"}}, "at": "2026-12-28T10:00", "docs": []}}
+    sec = report.reading_section(card, heading="h", source="the offer document and headlines", source_none="headlines only")
+    assert "headlines only" in sec["note"] and "offer document" not in sec["note"]

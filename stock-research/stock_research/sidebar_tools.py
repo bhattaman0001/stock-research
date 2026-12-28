@@ -443,7 +443,7 @@ def _ipo_reading_view(symbol: str) -> None:
     card = {"reading": reading.latest(key), "reading_running": reading.status().get("current") == key}
     report_view._draw(report.reading_section(card, heading="What the offer document and news say",
                                              empty="Not read yet: use Read IPO documents.", source="the offer document and headlines",
-                                             what="offer document"))
+                                             what="offer document", source_none="headlines only; the offer document could not be read"))
     st.caption("Shown only; not used in the apply/skip call. RHP page numbers are the printed ones.")
 
 

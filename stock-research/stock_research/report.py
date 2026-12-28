@@ -137,7 +137,8 @@ def _reading(card) -> dict | None:
 
 
 def reading_section(card, heading: str = "What the filings and news say", empty: str = "Not read yet: use Read news and filings.",
-                    source: str = "filings and headlines", what: str = "filings") -> dict:
+                    source: str = "filings and headlines", what: str = "filings",
+                    source_none: str | None = None) -> dict:
     """The model's checked points (good, bad, notice, watch) with document and page, its tone, and when it was read."""
     r, running = card.get("reading"), card.get("reading_running")
     if not r:
@@ -147,8 +148,10 @@ def reading_section(card, heading: str = "What the filings and news say", empty:
     rows = [{"": label, "Point": p["text"], "From": f"{p['doc']}, p. {p['page']}"}
             for f, label in (("good", "Good"), ("bad", "Bad"), ("notice", "Notice"), ("watch", "Watch")) for p in s.get(f, [])]
     tone = s.get("tone") or {}
-    note = f"Read {r['at'][:10]} from {len(r['docs'])} {source} (news is not verified)." if source == "filings and headlines" else \
-        f"Read {r['at'][:10]} from {source} (news is not verified)."
+    if source == "filings and headlines":
+        note = f"Read {r['at'][:10]} from {len(r['docs'])} {source} (news is not verified)."
+    else:
+        note = f"Read {r['at'][:10]} from {source_none if source_none and not r['docs'] else source} (news is not verified)."
     if running:
         note = f"Reading newer {what} now. " + note
     return _section("reading", heading, lines=[f"Tone: {tone.get('word', 'unclear')}."],

@@ -173,6 +173,14 @@ def split(size_text: str, high: float | None) -> dict:
     return {"fresh": f, "ofs": o, "ofs_share": (o / total) if total else None}
 
 
+def document_link(info: dict) -> str | None:
+    """The offer document's link: the red herring prospectus, or for a fixed-price (often SME) issue the prospectus."""
+    for k in ("Red Herring Prospectus", "Prospectus"):
+        if str(info.get(k, "")).startswith("http"):
+            return info[k]
+    return None
+
+
 def detail(symbol: str, series: str = "EQ", get=None) -> dict:
     """One issue in full: dates, price band, lot, fresh vs OFS, lead managers, registrar, the offer document link, subscription."""
     d = _get(f"/api/ipo-detail?symbol={symbol}&series={series}", get)
@@ -193,7 +201,7 @@ def detail(symbol: str, series: str = "EQ", get=None) -> dict:
             "face_value": _num((re.search(r"([\d.]+)", info.get("Face Value", "")) or [None, None])[1]),
             "size_text": info.get("Issue Size", ""), **money, "sub_approx": approx,
             "managers": info.get("Book Running Lead Managers", ""), "registrar": info.get("Name of the Registrar", ""),
-            "rhp": info.get("Red Herring Prospectus", "") if info.get("Red Herring Prospectus", "").startswith("http") else None,
+            "rhp": document_link(info),
             "anchor_report": info.get("Anchor Allocation Report", "") if info.get("Anchor Allocation Report", "").startswith("http") else None,
             "sub": sub, "fetched": datetime.now().isoformat(timespec="seconds")}
 

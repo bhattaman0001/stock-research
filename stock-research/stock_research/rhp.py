@@ -24,6 +24,7 @@ RISK_FALLBACK_PAGES = 8        # a PDF without bold fonts: read the first pages 
 MIN_HEADLINES = 5
 _ENTRY = re.compile(r"^(.*?)\s*(?:\.{3,}|…+)[.…\s]*(\d{1,4})\s*$")
 _SECTION_PREFIX = re.compile(r"^section\s+[ivxlc]+\s*[-–—:]?\s*", re.I)
+_GID = re.compile(r"(^|[^a-z])gid([^a-z]|$)|general information", re.I)
 _RISK_START = re.compile(r"^\d{1,3}\.\s?\S")
 
 
@@ -47,6 +48,8 @@ def toc(texts) -> list[tuple[str, int]]:
             if m:
                 out.append((_clean_title(f"{carry} {m.group(1)}"), int(m.group(2))))
                 carry, found = "", found + 1
+            elif _SECTION_PREFIX.match(line.strip()):           # "SECTION III: INTRODUCTION" heads a group; it is not part of the next title
+                carry = ""
             elif line.strip() and "CONTENTS" not in line.upper():
                 carry = f"{carry} {line.strip()}" if carry else line.strip()
             else:
@@ -152,8 +155,9 @@ def pick_pdf(data: bytes) -> bytes | None:
         return data
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            pdfs = [i for i in z.infolist() if i.filename.lower().endswith(".pdf") and "gid" not in i.filename.lower()
-                    and "general information" not in i.filename.lower()]
+            pdfs = [i for i in z.infolist() if i.filename.lower().endswith(".pdf")]
+            if len(pdfs) > 1:                                  # NSE adds its General Information Document (GID) beside the RHP
+                pdfs = [i for i in pdfs if not _GID.search(i.filename)] or pdfs
             if not pdfs:
                 return None
             return z.read(max(pdfs, key=lambda i: i.file_size))

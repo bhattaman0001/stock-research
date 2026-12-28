@@ -39,6 +39,8 @@ def read_one(key: str, ask=None, progress=None) -> None:
             doc_id = rhp.fetch(symbol, t["company"], url) if url else None
         except Exception as exc:
             failed = exc
+        if not doc_id and not failed:
+            failed = RuntimeError("no offer document could be read" + ("" if url else " (NSE lists none)"))
     try:
         news.google_news(key, short_name(t["company"]))
     except Exception:
