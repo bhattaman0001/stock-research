@@ -164,7 +164,12 @@ def official(symbol: str) -> list[dict]:
     with closing(storage.connect()) as conn:
         rows = conn.execute(f"SELECT doc_id, doc_type, title, published FROM documents WHERE symbol = ? AND doc_type IN "
                             f"({','.join('?' * len(news.OFFICIAL_KINDS))}) ORDER BY published DESC", (symbol, *news.OFFICIAL_KINDS)).fetchall()
-    return [{"doc_id": d, "kind": k, "title": t, "date": p, "label": f"{k.replace('_', ' ')} {p}".strip()} for d, k, t, p in rows]
+    out, seen = [], {}
+    for d, k, t, p in rows:
+        label = f"{k.replace('_', ' ')} {p}".strip()
+        seen[label] = seen.get(label, 0) + 1
+        out.append({"doc_id": d, "kind": k, "title": t, "date": p, "label": label if seen[label] == 1 else f"{label} ({seen[label]})"})
+    return out             # labels are unique, so two documents' pages never overwrite each other
 
 
 def _saved(doc_id: str) -> dict | None:
@@ -193,7 +198,8 @@ def _combine(summaries: list[dict], page_text: dict, ask) -> dict:
     if len(useful) == 1:
         return check_points(useful[0], page_text)
     points = {f: [p for s in useful for p in s[f]] for f in FIELDS} | {"tones": [s["tone"] for s in useful]}
-    answer = ask(_model(), [{"role": "system", "content": SYSTEM + "\n\n" + COMBINE},
+    from stock_research import config
+    answer = ask(config.ASK_MODEL, [{"role": "system", "content": SYSTEM + "\n\n" + COMBINE},
                             {"role": "user", "content": "Points:" + json.dumps(points, ensure_ascii=False)}], SCHEMA)
     return check_points(answer, page_text)
 
@@ -212,7 +218,10 @@ def read_document(doc: dict, ask=None, progress=None) -> dict:
     have = _saved(doc["doc_id"])
     if have is not None:
         return have
-    pgs = pages(storage.document_text(doc["doc_id"]) or "")
+    text = storage.document_text(doc["doc_id"])
+    if not text or not text.strip():                  # stored before whole texts were kept: nothing to read, and nothing saved
+        return NOTHING
+    pgs = pages(text)
     chunks = chunk_pages(pgs, CHUNK_CHARS)
     notes = []
     for i, c in enumerate(chunks, 1):

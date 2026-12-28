@@ -274,8 +274,8 @@ def refetch_unmarked(symbol: str) -> int:
     """Clear this share's official documents stored without page markers, so the next fetch stores them page by page.
     Returns how many were cleared."""
     with closing(storage.connect()) as conn:
-        ids = [r[0] for r in conn.execute(f"SELECT doc_id FROM documents WHERE symbol = ? AND doc_type IN ({','.join('?' * len(OFFICIAL_KINDS))})",
-                                          (symbol, *OFFICIAL_KINDS)).fetchall()]
+        ids = [r[0] for r in conn.execute(f"SELECT doc_id FROM documents WHERE symbol = ? AND source = 'NSE filing' AND doc_type IN "
+                                          f"({','.join('?' * len(OFFICIAL_KINDS))})", (symbol, *OFFICIAL_KINDS)).fetchall()]   # never your own PDFs
     gone = 0
     for doc_id in ids:
         text = storage.document_text(doc_id)

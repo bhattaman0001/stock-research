@@ -397,3 +397,47 @@ def test_a_change_to_the_reading_rules_reads_documents_again(monkeypatch):
     monkeypatch.setattr(reading, "READER_VERSION", reading.READER_VERSION + 1)
     reading.read_document(reading.official("ITC")[0], ask=ask)
     assert ask.calls == 2
+
+
+def test_the_combine_step_asks_the_real_model_not_the_save_key(monkeypatch):
+    from stock_research import config, reading
+    monkeypatch.setattr(reading, "CHUNK_CHARS", 40)
+    storage.add_document("ITC", "transcript", "Q2 call", "2026-11-10", "https://x/q2.pdf", "NSE filing",
+                         "[p. 1]\nHotel revenue grew 18 per cent.\n\n[p. 2]\nHotel revenue grew 18 per cent.")
+    models = []
+
+    def ask(model, messages, schema):
+        models.append(model)
+        text = messages[-1]["content"]
+        if "Points:" in text:
+            return json.loads(text.split("Points:", 1)[1])
+        page = int(text.split("[p. ", 1)[1].split("]", 1)[0])
+        return {"good": [{"text": "Hotel revenue up 18%", "quote": "Hotel revenue grew 18 per cent", "doc": reading.official("ITC")[0]["label"], "page": page}]}
+    reading.read_document(reading.official("ITC")[0], ask=ask)
+    assert len(models) == 3 and set(models) == {config.ASK_MODEL}
+
+
+def test_two_documents_of_the_same_kind_and_day_get_different_labels():
+    from stock_research import reading
+    for u in ("a", "b"):
+        storage.add_document("ITC", "results", "Results", "2026-11-02", f"https://x/{u}.pdf", "NSE filing", f"[p. 1]\nPage of {u}")
+    labels = [d["label"] for d in reading.official("ITC")]
+    assert len(set(labels)) == 2
+
+
+def test_a_document_without_stored_text_is_skipped_not_saved_as_empty():
+    from contextlib import closing
+    from stock_research import reading
+    doc_id = _store()
+    with closing(storage.connect()) as conn, conn:
+        conn.execute("DELETE FROM doc_text WHERE doc_id = ?", (doc_id,))
+    ask = _Counter()
+    assert reading.read_document(reading.official("ITC")[0], ask=ask) == reading.NOTHING and ask.calls == 0
+    assert reading._saved(doc_id) is None
+
+
+def test_your_own_pdfs_are_never_cleared_for_refetching():
+    storage.add_document("ITC", "filing", "My notes", "", "data/filings/ITC/notes.pdf", "Your PDF", "no markers")
+    storage.add_document("ITC", "transcript", "Old", "2026-08-10", "https://x/old.pdf", "NSE filing", "no markers")
+    assert news.refetch_unmarked("ITC") == 1
+    assert [d["title"] for d in news.official_docs("ITC")] == ["My notes"]
