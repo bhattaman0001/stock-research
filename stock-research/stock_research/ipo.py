@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from stock_research import sources
-from stock_research import market_data, news, storage
+from stock_research import market_data, news, nse_gateway, storage
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS ipo_history (symbol TEXT PRIMARY KEY, row TEXT, fetched_at TEXT);
@@ -41,7 +41,7 @@ def _connect():
 
 @sources.track("nse")
 def _get(path: str, get=None) -> object:
-    return json.loads((get or news._nse)(news.NSE + path))
+    return nse_gateway.get_json(path, get)
 
 
 def _num(text) -> float | None:

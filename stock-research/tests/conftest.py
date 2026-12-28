@@ -74,3 +74,9 @@ def no_market_mood(monkeypatch):
     """The market mood downloads Nifty and India VIX: tests get no mood unless they set one up."""
     from stock_research import market_mood
     monkeypatch.setattr(market_mood, "mood", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def no_nse_spacing(monkeypatch):
+    """Tests never wait between fake NSE requests."""
+    monkeypatch.setattr(config, "NSE_MIN_GAP", 0)

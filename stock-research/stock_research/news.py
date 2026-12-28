@@ -155,6 +155,8 @@ def _nse(url: str, accept_json: bool = True) -> bytes:
             _nse_opener.open(urllib.request.Request(NSE, headers=BROWSER), timeout=15).read()     # sets the session cookies (may refuse; fine)
         except Exception:
             pass
+    from stock_research import nse_gateway
+    nse_gateway.space()                                   # one shared pace for every NSE request
     headers = BROWSER | {"Referer": f"{NSE}/get-quotes/equity"} | ({} if accept_json else {"Accept": "application/pdf,*/*"})
     with _nse_opener.open(urllib.request.Request(url, headers=headers), timeout=30) as r:
         data = r.read(MAX_PDF_BYTES + 1)
