@@ -359,8 +359,10 @@ def _read_one(symbol: str, ask=None, progress=None) -> None:
     read_share(symbol, ask=ask, progress=progress)
 
 
-def start(symbols: list[str], ask=None) -> bool:
-    """Read these shares in the background, one at a time. False if a reading job is already running."""
+def start(symbols: list[str], ask=None, one=None) -> bool:
+    """Read these in the background, one at a time, with one(symbol, ask, progress) (a share's filings by default; IPOs pass
+    their own reader). One job at a time for the one model: False if a reading job is already running."""
+    one = one or _read_one
     from datetime import datetime
     with _lock:
         if _job["running"]:
@@ -372,7 +374,7 @@ def start(symbols: list[str], ask=None) -> bool:
             for sym in symbols:
                 _job.update(current=sym, step="")
                 try:
-                    _read_one(sym, ask=ask, progress=lambda m: _job.update(step=m))
+                    one(sym, ask=ask, progress=lambda m: _job.update(step=m))
                 except Exception as exc:
                     _job["errors"].append(f"{sym}: {type(exc).__name__}: {str(exc)[:100]}")
                 _job["done"] += 1
