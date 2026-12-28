@@ -174,3 +174,86 @@ def test_a_model_that_is_not_running_is_an_error_not_an_empty_reading():
         raise ConnectionError("Ollama is not running")
     with pytest.raises(ConnectionError):
         reading.read_chunk([(1, "text")], "d", ask=down)
+
+
+def _store(symbol="ITC", pages_text=("Hotel revenue grew 18 per cent.", "Cigarette volumes were flat.")):
+    body = "\n\n".join(f"[p. {i}]\n{t}" for i, t in enumerate(pages_text, 1))
+    storage.add_document(symbol, "transcript", "Q2 call", "2026-11-10", "https://x/q2.pdf", "NSE filing", body)
+    return storage.make_id(symbol, "transcript", "https://x/q2.pdf")
+
+
+class _Counter:
+    """A fake model: notes quote whatever page it is shown; counts its calls."""
+    def __init__(self): self.calls = 0
+
+    def __call__(self, model, messages, schema):
+        self.calls += 1
+        text = messages[-1]["content"]
+        doc = text.split("\n", 1)[0].removeprefix("Document: ")
+        if "Hotel revenue grew 18 per cent." in text and "[p. 1]" in text:
+            return {"good": [{"text": "Hotel revenue up 18%", "quote": "Hotel revenue grew 18 per cent", "doc": doc, "page": 1}],
+                    "tone": {"word": "steady", "line": "Even tone"}}
+        if "Points:" in text:                                  # a combine call: pass the points straight back
+            return json.loads(text.split("Points:", 1)[1])
+        return {}
+
+
+def test_a_two_chunk_document_is_read_chunk_by_chunk_and_saved(monkeypatch):
+    from stock_research import reading
+    monkeypatch.setattr(reading, "CHUNK_CHARS", 40)
+    doc_id, ask = _store(), _Counter()
+    out = reading.read_document(reading.official("ITC")[0], ask=ask)
+    assert ask.calls == 2 and out["good"][0]["page"] == 1      # one call per chunk; only one had points, so no combine call
+    reading.read_document(reading.official("ITC")[0], ask=ask)
+    assert ask.calls == 2                                      # saved: not read again
+
+
+def test_a_new_model_reads_again(monkeypatch):
+    from stock_research import config, reading
+    _store(); ask = _Counter()
+    reading.read_document(reading.official("ITC")[0], ask=ask)
+    monkeypatch.setattr(config, "ASK_MODEL", "other-model")
+    reading.read_document(reading.official("ITC")[0], ask=ask)
+    assert ask.calls == 2
+
+
+def test_a_share_with_nothing_to_read_says_nothing_found(monkeypatch):
+    from stock_research import reading
+    monkeypatch.setattr(reading, "_headlines", lambda symbol: [])
+    out = reading.read_share("ZZZ", ask=_Counter())
+    assert all(out[f] == [] for f in reading.FIELDS) and out["tone"] == {"word": "unclear", "line": "nothing found"}
+
+
+def test_the_share_summary_is_saved_with_its_documents(monkeypatch):
+    from stock_research import reading
+    monkeypatch.setattr(reading, "_headlines", lambda symbol: [])
+    doc_id = _store()
+    out = reading.read_share("ITC", ask=_Counter())
+    saved = reading.latest("ITC")
+    assert out["good"] and saved["summary"] == out and saved["docs"] == [doc_id] and saved["at"]
+
+
+def test_a_combined_point_quoting_a_page_the_document_lacks_is_dropped():
+    from stock_research import reading
+    _store()
+    def ask(model, messages, schema):
+        return {"good": [{"text": "Hotels grew", "quote": "Hotel revenue grew 18 per cent", "doc": "transcript 2026-11-10", "page": 9}]}
+    assert reading.read_document(reading.official("ITC")[0], ask=ask)["good"] == []
+
+
+def test_points_from_several_chunks_are_combined_by_one_more_call(monkeypatch):
+    from stock_research import reading
+    monkeypatch.setattr(reading, "CHUNK_CHARS", 40)
+    storage.add_document("ITC", "transcript", "Q2 call", "2026-11-10", "https://x/q2.pdf", "NSE filing",
+                         "[p. 1]\nHotel revenue grew 18 per cent.\n\n[p. 2]\nHotel revenue grew 18 per cent.")
+    calls = []
+
+    def ask(model, messages, schema):
+        calls.append(1)
+        text = messages[-1]["content"]
+        if "Points:" in text:
+            return json.loads(text.split("Points:", 1)[1])
+        page = int(text.split("[p. ", 1)[1].split("]", 1)[0])
+        return {"good": [{"text": "Hotel revenue up 18%", "quote": "Hotel revenue grew 18 per cent", "doc": "transcript 2026-11-10", "page": page}]}
+    out = reading.read_document(reading.official("ITC")[0], ask=ask)
+    assert len(calls) == 2 + 1 and [p["page"] for p in out["good"]] == [1, 2]

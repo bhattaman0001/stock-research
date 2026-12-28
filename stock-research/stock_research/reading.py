@@ -122,3 +122,145 @@ def read_chunk(chunk: list[tuple[int, str]], doc: str, ask=None, model: str | No
     for n, t in chunk:
         page_text[(doc, n)] = page_text.get((doc, n), "") + " " + t
     return check_points(answer, page_text)
+
+
+COMBINE = """Below are points already taken from one or more documents, as JSON. Pick the most important points for the form:
+at most 3 per list, the clearest first, no repeats. Copy each chosen point's text, quote, doc and page exactly as given;
+do not write new points or change quotes. For tone, choose one word and one line from what the points show.
+Answer only with the JSON form."""
+
+_SCHEMA_SQL = """CREATE TABLE IF NOT EXISTS readings (doc_id TEXT, model TEXT, at TEXT, summary TEXT, PRIMARY KEY (doc_id, model));
+CREATE TABLE IF NOT EXISTS share_readings (symbol TEXT, model TEXT, at TEXT, summary TEXT, docs TEXT, PRIMARY KEY (symbol, model));"""
+NOTHING = {"good": [], "bad": [], "notice": [], "watch": [], "tone": {"word": "unclear", "line": "nothing found"}}
+
+
+def _connect():
+    from stock_research import storage
+    conn = storage.connect()
+    conn.executescript(_SCHEMA_SQL)
+    return conn
+
+
+def _model() -> str:
+    from stock_research import config
+    return config.ASK_MODEL
+
+
+def official(symbol: str) -> list[dict]:
+    """The share's stored official documents with their ids, newest first: [{'doc_id', 'kind', 'title', 'date', 'label'}]."""
+    from contextlib import closing
+    from stock_research import news, storage
+    with closing(storage.connect()) as conn:
+        rows = conn.execute(f"SELECT doc_id, doc_type, title, published FROM documents WHERE symbol = ? AND doc_type IN "
+                            f"({','.join('?' * len(news.OFFICIAL_KINDS))}) ORDER BY published DESC", (symbol, *news.OFFICIAL_KINDS)).fetchall()
+    return [{"doc_id": d, "kind": k, "title": t, "date": p, "label": f"{k.replace('_', ' ')} {p}".strip()} for d, k, t, p in rows]
+
+
+def _saved(doc_id: str) -> dict | None:
+    import json
+    from contextlib import closing
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT summary FROM readings WHERE doc_id = ? AND model = ?", (doc_id, _model())).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _save(doc_id: str, summary: dict) -> None:
+    import json
+    from contextlib import closing
+    from datetime import datetime
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO readings VALUES (?, ?, ?, ?)", (doc_id, _model(), datetime.now().isoformat(timespec="seconds"), json.dumps(summary)))
+
+
+def _combine(summaries: list[dict], page_text: dict, ask) -> dict:
+    """One tightly held call choosing the best points from several summaries; checked against every page they came from."""
+    import json
+    useful = [s for s in summaries if any(s.get(f) for f in FIELDS)]
+    if not useful:
+        tones = [s["tone"] for s in summaries if s.get("tone", {}).get("word") not in (None, "unclear")]
+        return {**NOTHING, "tone": tones[0] if tones else NOTHING["tone"]}
+    if len(useful) == 1:
+        return check_points(useful[0], page_text)
+    points = {f: [p for s in useful for p in s[f]] for f in FIELDS} | {"tones": [s["tone"] for s in useful]}
+    answer = ask(_model(), [{"role": "system", "content": SYSTEM + "\n\n" + COMBINE},
+                            {"role": "user", "content": "Points:" + json.dumps(points, ensure_ascii=False)}], SCHEMA)
+    return check_points(answer, page_text)
+
+
+def _page_text(label: str, pgs: list[tuple[int, str]]) -> dict:
+    out = {}
+    for n, t in pgs:
+        out[(label, n)] = out.get((label, n), "") + " " + t
+    return out
+
+
+def read_document(doc: dict, ask=None, progress=None) -> dict:
+    """One document's checked summary: each chunk read, then combined. Saved per model; a saved one is returned as it is."""
+    from stock_research import llm, storage
+    ask = ask or llm.chat_json
+    have = _saved(doc["doc_id"])
+    if have is not None:
+        return have
+    pgs = pages(storage.document_text(doc["doc_id"]) or "")
+    chunks = chunk_pages(pgs, CHUNK_CHARS)
+    notes = []
+    for i, c in enumerate(chunks, 1):
+        if progress:
+            progress(f"Reading {doc['label']}: part {i} of {len(chunks)}")
+        notes.append(read_chunk(c, doc["label"], ask=ask))
+    summary = _combine(notes, _page_text(doc["label"], pgs), ask)
+    _save(doc["doc_id"], summary)
+    return summary
+
+
+def _headlines(symbol: str) -> list[dict]:
+    from stock_research import research
+    return research.headlines(symbol, limit=20)
+
+
+def read_headlines(symbol: str, ask=None) -> tuple[dict, dict]:
+    """(summary, page text) for the recent headlines, read as one document called 'news', each headline a page.
+    Saved under the set of headlines, so new headlines are read again."""
+    from stock_research import llm, storage
+    heads = _headlines(symbol)
+    if not heads:
+        return NOTHING, {}
+    pgs = [(i, f"{h['title']} ({h.get('source', '')}, {h.get('published', '')})") for i, h in enumerate(heads, 1)]
+    key = "news:" + storage.make_id(symbol, *[h["title"] for h in heads])
+    have = _saved(key)
+    if have is None:
+        notes = [read_chunk(c, "news", ask=ask or llm.chat_json) for c in chunk_pages(pgs, CHUNK_CHARS)]
+        have = _combine(notes, _page_text("news", pgs), ask or llm.chat_json)
+        _save(key, have)
+    return have, _page_text("news", pgs)
+
+
+def read_share(symbol: str, ask=None, progress=None) -> dict:
+    """The share's checked summary over every stored official document and the recent headlines, saved with the documents used."""
+    import json
+    from contextlib import closing
+    from datetime import datetime
+    from stock_research import llm, storage
+    ask = ask or llm.chat_json
+    docs = official(symbol)
+    summaries, page_text = [], {}
+    for d in docs:
+        summaries.append(read_document(d, ask=ask, progress=progress))
+        page_text |= _page_text(d["label"], pages(storage.document_text(d["doc_id"]) or ""))
+    news_summary, news_pages = read_headlines(symbol, ask=ask)
+    summaries.append(news_summary)
+    page_text |= news_pages
+    out = _combine(summaries, page_text, ask)
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO share_readings VALUES (?, ?, ?, ?, ?)",
+                     (symbol, _model(), datetime.now().isoformat(timespec="seconds"), json.dumps(out), json.dumps([d["doc_id"] for d in docs])))
+    return out
+
+
+def latest(symbol: str) -> dict | None:
+    """{'summary', 'at', 'docs'}: the share's last saved reading for the current model, or None."""
+    import json
+    from contextlib import closing
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT summary, at, docs FROM share_readings WHERE symbol = ? AND model = ?", (symbol, _model())).fetchone()
+    return {"summary": json.loads(row[0]), "at": row[1], "docs": json.loads(row[2])} if row else None
