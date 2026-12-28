@@ -199,3 +199,9 @@ def test_a_scheme_report_reads_in_about_a_minute():
 def test_the_scheme_screen_keeps_its_calculator_and_has_no_drop_downs():
     at = _draw("from stock_research import product_views\nproduct_views._scheme_view({'id': 1, 'scheme': 'ppf', 'text': 'ppf'})")
     assert not at.exception and not at.expander and at.number_input and any("Work it out" in b.label for b in at.button)
+
+
+def test_no_hold_period_next_to_buying_nothing():
+    c = etf_card(size={"line": "Buy 0 shares: one share costs more than your limit", "shares": 0})
+    call = report.listed_fund_sections(c)[0]
+    assert not any(l.startswith("Hold ") for l in call["lines"])

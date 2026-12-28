@@ -232,3 +232,7 @@ def test_the_reading_state_comes_from_the_job_not_the_saved_card(monkeypatch):
 
 def test_rupee_amounts_have_one_rupee_sign_and_indian_grouping():
     assert report._rs(617.0) == "₹617" and report._rs(100000.0) == "₹1,00,000" and report._rs(2475.4) == "₹2,475"
+
+
+def test_a_change_that_rounds_to_nothing_reads_0_percent_not_minus_0():
+    assert report._pct(-0.003, True) == "0%" and report._pct(0.004, True) == "0%" and report._pct(-0.02, True) == "-2%"

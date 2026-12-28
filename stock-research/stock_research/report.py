@@ -12,7 +12,11 @@ DII = "DII (Domestic Institutional Investors)"
 
 
 def _pct(x, signed: bool = False) -> str:
-    return "n/a" if x is None else (f"{x:+.0%}" if signed else f"{x:.0%}")
+    if x is None:
+        return "n/a"
+    if signed and abs(x) < 0.005:                         # rounds to nothing: '0%', not '-0%'
+        return "0%"
+    return f"{x:+.0%}" if signed else f"{x:.0%}"
 
 
 def _rs(x) -> str:
@@ -213,7 +217,8 @@ def _call_section(v: dict, size: dict | None, extra: list[str] | None = None) ->
     line = (size or {}).get("line", "")
     short = line and len(line) <= 40                        # a short size line reads well in the heading; a long one goes below
     heading = f"{v['call']}: {line[0].lower() + line[1:]}" if short else v["call"]
-    lines = ["" if short else line, f"Hold {v['hold']}." if v.get("hold") else "", *(extra or []), *v.get("reasons", [])[:2]]
+    hold = v.get("hold") if (size or {}).get("shares") != 0 else ""      # nothing to buy: no hold period next to it
+    lines = ["" if short else line, f"Hold {hold}." if hold else "", *(extra or []), *v.get("reasons", [])[:2]]
     return {**_section("call", heading, lines=lines), "colour": v["colour"]}
 
 
