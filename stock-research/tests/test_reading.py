@@ -43,3 +43,22 @@ def test_filings_stored_without_page_numbers_are_cleared_for_a_fresh_fetch():
     storage.add_document("ITC", "transcript", "New", "2026-11-10", "https://x/new.pdf", "NSE filing", "[p. 1]\nmarked")
     assert news.refetch_unmarked("ITC") == 1
     assert [d["title"] for d in news.official_docs("ITC")] == ["New"]
+
+
+def test_page_markers_become_numbered_pages():
+    from stock_research import reading
+    assert reading.pages("[p. 1]\nHello\n\n[p. 2]\nWorld") == [(1, "Hello"), (2, "World")]
+    assert reading.pages("No markers at all") == [(1, "No markers at all")]
+
+
+def test_chunks_keep_whole_pages_within_the_limit():
+    from stock_research import reading
+    chunks = reading.chunk_pages([(i, "x" * 6000) for i in range(1, 6)], max_chars=14_000)
+    assert all(sum(len(t) for _, t in c) <= 14_000 for c in chunks)
+    assert [p for c in chunks for p, _ in c] == [1, 2, 3, 4, 5] and len(chunks) == 3
+
+
+def test_a_page_too_long_for_one_chunk_is_split_but_keeps_its_number():
+    from stock_research import reading
+    chunks = reading.chunk_pages([(7, "y" * 30_000)], max_chars=14_000)
+    assert len(chunks) == 3 and all(c[0][0] == 7 for c in chunks) and sum(len(c[0][1]) for c in chunks) == 30_000
