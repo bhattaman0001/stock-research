@@ -50,6 +50,8 @@ def no_official_downloads(monkeypatch):
         raise ConnectionError("tests do not download official documents")
     monkeypatch.setattr(news, "_nse", offline)
     monkeypatch.setattr(news, "_amfi_cache", {"at": 1e18, "navs": {}})
+    from stock_research import rhp
+    monkeypatch.setattr(rhp, "_get", offline)
 
 
 @pytest.fixture(autouse=True)
