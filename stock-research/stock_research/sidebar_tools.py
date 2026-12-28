@@ -424,7 +424,7 @@ def _ipo_reading_button() -> None:
     from stock_research import ipo_reading, reading
     if st.button("Read IPO documents", icon=":material/menu_book:", key="ipo_read",
                  help="Reads each open and upcoming IPO's offer document (risk headlines, what the money is for, finances, business, "
-                      "litigation) and recent news with the local model, about 3 minutes each. Keep the laptop on; you can close this window."):
+                      "litigation) and recent news with the local model, about 5 minutes each. Keep the laptop on; you can close this window."):
         if not ipo_reading.start():
             st.warning("Already reading (shares or IPOs); start again when it finishes.", icon=":material/hourglass_top:")
 
