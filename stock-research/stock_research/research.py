@@ -440,6 +440,22 @@ def nse_view(symbol: str, close, kind: str = "stock") -> tuple[dict, dict | None
     return view, _quiet(nse_data.market_flows, None)
 
 
+def _start_reading(symbols: list[str]) -> bool:
+    from stock_research import reading
+    return reading.start(symbols)
+
+
+def reading_view(symbol: str, kind: str) -> dict:
+    """The saved news-and-filings reading for a company, and whether it is being read now; starts a reading in the background.
+    Display only."""
+    if kind not in COMPANY_KINDS:
+        return {"reading": None, "reading_running": False}
+    from stock_research import reading
+    _quiet(lambda: _start_reading([symbol]), False)
+    return {"reading": _quiet(lambda: reading.latest(symbol), None),
+            "reading_running": _quiet(lambda: reading.status().get("current") == symbol, False)}
+
+
 def new_figures(card: dict, symbol: str, df) -> None:
     """Cash against profit, P/E today and past, and the holding-period range: added to the card, display only.
     Lenders (valued on book value) and trusts get no cash against profit; funds and trusts get no P/E."""
@@ -529,6 +545,7 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
     t0 = time.time()
     card["nse"], card["market_flows"] = nse_view(symbol, close, kind)      # display only: added after every call is made
     new_figures(card, symbol, df)
+    card.update(reading_view(symbol, kind))
     steps.append({"step": "NSE figures", "ok": card["nse"]["price"] is not None,
                   "detail": "official close, delivery and FII/DII" if card["nse"]["price"] else "not available now", "seconds": time.time() - t0})
     if kind in ("etf", "bond_fund", "reit"):           # funds and trusts on the exchange: their own rules, the same kind of answer

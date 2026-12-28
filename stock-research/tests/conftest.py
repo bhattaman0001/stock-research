@@ -123,3 +123,10 @@ def no_model_calls(monkeypatch):
     def offline(*a, **k):
         raise ConnectionError("tests do not call the local model")
     monkeypatch.setattr(llm, "chat_json", offline, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_background_reading(monkeypatch):
+    """Building a card in a test never starts the model reading in the background."""
+    from stock_research import research
+    monkeypatch.setattr(research, "_start_reading", lambda symbols: False, raising=False)

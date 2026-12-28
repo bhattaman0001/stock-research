@@ -317,3 +317,26 @@ def test_the_sidebar_offers_reading_and_shows_progress(monkeypatch):
     assert not at.exception
     assert any("Read news and filings" in b.label for b in at.button)
     assert "1 of 3" in " ".join(str(p.value) + " " + str(getattr(p, "text", "")) for p in at.get("progress"))
+
+
+def test_the_card_carries_the_saved_reading_and_starts_a_new_one(monkeypatch):
+    from stock_research import reading, research
+    from tests.test_nse_data import _card
+    started = []
+    monkeypatch.setattr(research, "_start_reading", lambda symbols: started.append(symbols) or True)
+    monkeypatch.setattr(reading, "latest", lambda symbol: {"summary": {"good": [1]}, "at": "2026-12-28T10:00:00", "docs": []})
+    monkeypatch.setattr(reading, "status", lambda: {"running": True, "current": "ABCBEES"})
+    card = research.reading_view("ABCBEES", "stock")
+    assert card["reading"]["summary"] == {"good": [1]} and card["reading_running"] is True and started == [["ABCBEES"]]
+    assert research.reading_view("NIFTYBEES", "etf") == {"reading": None, "reading_running": False}
+
+
+def test_reading_never_changes_the_call(monkeypatch):
+    from stock_research import reading, research
+    from tests.test_nse_data import _card
+    up = _card(monkeypatch, True)
+    def boom(*a, **k):
+        raise RuntimeError("reading broke")
+    monkeypatch.setattr(reading, "latest", boom)
+    down = _card(monkeypatch, True)
+    assert all(up.get(k) == down.get(k) for k in ("verdict", "short", "three"))
