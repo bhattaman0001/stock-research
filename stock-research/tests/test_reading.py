@@ -441,3 +441,28 @@ def test_your_own_pdfs_are_never_cleared_for_refetching():
     storage.add_document("ITC", "transcript", "Old", "2026-08-10", "https://x/old.pdf", "NSE filing", "no markers")
     assert news.refetch_unmarked("ITC") == 1
     assert [d["title"] for d in news.official_docs("ITC")] == ["My notes"]
+
+
+def test_a_long_statement_row_in_capitals_is_dropped():
+    from stock_research import reading
+    q = "PROFIT FOR THE PERIOD ATTRIBUTABLE TO: OWNERS OF THE PARENT 4168.40 5126.11"
+    out = reading.check_points({"bad": [{"text": q, "quote": q, "doc": "r", "page": 9}]}, {("r", 9): q})
+    assert out["bad"] == []
+
+
+def test_a_filing_with_the_same_text_as_one_already_read_is_skipped(monkeypatch):
+    from stock_research import reading
+    monkeypatch.setattr(reading, "_headlines", lambda symbol: [])
+    body = "[p. 1]\nHotel revenue grew 18 per cent."
+    storage.add_document("ITC", "results", "Results", "2026-11-02", "https://x/r.pdf", "NSE filing", body)
+    storage.add_document("ITC", "announcement", "Outcome of board meeting", "2026-11-02", "https://x/o.pdf", "NSE filing", body)
+    ask = _Counter()
+    reading.read_share("ITC", ask=ask)
+    assert ask.calls == 1
+
+
+def test_a_stored_meeting_notice_is_not_read():
+    from stock_research import reading
+    storage.add_document("ITC", "announcement", "Con. Call Updates: ITC Limited has informed the Exchange about Schedule of meet",
+                         "2026-11-04", "https://x/m.pdf", "NSE filing", "[p. 1]\nSchedule")
+    assert reading.official("ITC") == []

@@ -62,7 +62,10 @@ def _numbers(text: str) -> set[str]:
 def _table_row(quote: str) -> bool:
     """A bare row of a table ('PROFIT BEFORE TAX 10241.16 13390.83'): two or more numbers and only a few words, so it does not
     say which number is which period."""
-    return len(_NUM.findall(quote.replace(",", ""))) >= 2 and len(re.findall(r"[A-Za-z]{2,}", quote)) <= 6
+    numbers = len(_NUM.findall(quote.replace(",", "")))
+    few_words = len(re.findall(r"[A-Za-z]{2,}", quote)) <= 6
+    capitals = not re.search(r"[a-z]", quote)                # statement rows are printed in capitals
+    return numbers >= 2 and (few_words or capitals)
 
 
 def _ok(p: dict, page_text: dict) -> bool:
@@ -148,7 +151,7 @@ def _connect():
     return conn
 
 
-READER_VERSION = 2          # raise when the prompt or the checks change, so saved readings are read again under the new rules
+READER_VERSION = 3          # raise when the prompt or the checks change, so saved readings are read again under the new rules
 
 
 def _model() -> str:
@@ -165,6 +168,7 @@ def official(symbol: str) -> list[dict]:
         rows = conn.execute(f"SELECT doc_id, doc_type, title, published FROM documents WHERE symbol = ? AND doc_type IN "
                             f"({','.join('?' * len(news.OFFICIAL_KINDS))}) ORDER BY published DESC", (symbol, *news.OFFICIAL_KINDS)).fetchall()
     out, seen = [], {}
+    rows = [r for r in rows if not news.SKIP.search(r[2] or "")]      # notices stored before they were skipped at download
     for d, k, t, p in rows:
         label = f"{k.replace('_', ' ')} {p}".strip()
         seen[label] = seen.get(label, 0) + 1
@@ -262,7 +266,13 @@ def read_share(symbol: str, ask=None, progress=None) -> dict:
     from datetime import datetime
     from stock_research import llm, storage
     ask = ask or llm.chat_json
-    docs = official(symbol)
+    docs, texts = [], set()
+    for d in official(symbol):                     # the same file filed twice under two titles is read once
+        body = " ".join((storage.document_text(d["doc_id"]) or "").split())
+        if body in texts:
+            continue
+        texts.add(body)
+        docs.append(d)
     summaries, page_text = [], {}
     for d in docs:
         summaries.append(read_document(d, ask=ask, progress=progress))
@@ -273,7 +283,7 @@ def read_share(symbol: str, ask=None, progress=None) -> dict:
     out = _combine(summaries, page_text, ask)
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO share_readings VALUES (?, ?, ?, ?, ?)",
-                     (symbol, _model(), datetime.now().isoformat(timespec="seconds"), json.dumps(out), json.dumps([d["doc_id"] for d in docs])))
+                     (symbol, _model(), datetime.now().isoformat(timespec="seconds"), json.dumps(out), json.dumps([d["doc_id"] for d in official(symbol)])))
     return out
 
 
