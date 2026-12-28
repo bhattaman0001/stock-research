@@ -577,7 +577,7 @@ CASH_GOOD, CASH_WATCH = 0.8, 0.5       # operating cash ÷ profit: rule-of-thumb
 
 
 def cash_vs_profit(symbol: str, inc: pd.DataFrame | None = None, cfs: pd.DataFrame | None = None) -> dict | None:
-    """Operating cash flow ÷ profit, each year the statements give (newest first), the average and a rule-of-thumb mark.
+    """Operating cash flow ÷ profit, each year the statements give (newest first), the typical (median) year and a rule-of-thumb mark.
     Loss years are left out (the ratio means nothing there); None with fewer than 2 usable years."""
     inc = load_statement(symbol, "income") if inc is None else inc
     cfs = load_statement(symbol, "cashflow") if cfs is None else cfs
@@ -585,19 +585,38 @@ def cash_vs_profit(symbol: str, inc: pd.DataFrame | None = None, cfs: pd.DataFra
     years = [{"year": f"FY{d.year}", "ratio": float(cfo[d] / ni[d])} for d in sorted(set(ni.index) & set(cfo.index), reverse=True) if ni[d] > 0]
     if len(years) < 2:
         return None
-    avg = sum(y["ratio"] for y in years) / len(years)
-    mark = "✅" if avg >= CASH_GOOD else "⚠️" if avg >= CASH_WATCH else "❌"
-    return {"years": years, "average": avg, "mark": mark, "note": "rule of thumb: 80%+ means the profit is backed by cash"}
+    typical = float(pd.Series([y["ratio"] for y in years]).median())     # the middle year: one tiny-profit year cannot swing it
+    mark = "✅" if typical >= CASH_GOOD else "⚠️" if typical >= CASH_WATCH else "❌"
+    return {"years": years, "typical": typical, "mark": mark, "note": "rule of thumb: 80%+ means the profit is backed by cash"}
 
 
-def pe_history(symbol: str, prices: pd.DataFrame, inc: pd.DataFrame | None = None) -> list[dict]:
-    """Newest first: [{'year': 'FY2026', 'pe'}], the P/E at each year end the statements give: the last close on or before the
-    year end ÷ that year's EPS. A year with EPS of zero or less has pe None (a P/E means nothing there)."""
+def unadjust(close: pd.Series, divs: pd.Series | None) -> pd.Series:
+    """Yahoo's closes are lowered by every later dividend (auto_adjust): put the dividends back, newest first, to get the prices
+    actually paid. Before an ex-date, raw = adjusted ÷ (factor of later dividends) + nothing; each dividend's factor is
+    1 − dividend ÷ the raw close the day before it went ex."""
+    if divs is None or not len(divs) or not len(close):
+        return close
+    raw, later = close.copy(), 1.0
+    for ex, d in sorted(divs.items(), reverse=True):
+        before = close[close.index < ex]
+        if not len(before) or d <= 0:
+            continue
+        prev_raw = before.iloc[-1] / later + d
+        later *= 1 - d / prev_raw
+        raw[close.index < ex] = close[close.index < ex] / later
+    return raw
+
+
+def pe_history(symbol: str, prices: pd.DataFrame, inc: pd.DataFrame | None = None, divs: pd.Series | None = None) -> list[dict]:
+    """Newest first: [{'year': 'FY2026', 'pe'}], the P/E at each year end the statements give: the price actually paid at the
+    year end (dividend adjustment undone) ÷ that year's EPS. A year with EPS of zero or less has pe None."""
     inc = load_statement(symbol, "income") if inc is None else inc
+    divs = load_dividends(symbol) if divs is None else divs
     eps = series(inc, "Diluted EPS", "Basic EPS")
+    close = unadjust(prices["close"], divs) if len(prices) else pd.Series(dtype=float)
     out = []
     for d in sorted(eps.index, reverse=True):
-        before = prices["close"][prices.index <= d] if len(prices) else pd.Series(dtype=float)
+        before = close[close.index <= d]
         if not len(before):
             continue
         out.append({"year": f"FY{d.year}", "pe": float(before.iloc[-1] / eps[d]) if eps[d] > 0 else None})

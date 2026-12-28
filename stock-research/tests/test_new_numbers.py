@@ -17,7 +17,7 @@ def test_cash_against_profit_per_year_and_its_mark():
     inc, cfs = _statements(profit=[100, 100, 100], cash=[90, 110, 60])
     out = fundamentals.cash_vs_profit("X", inc, cfs)
     assert [round(y["ratio"], 2) for y in out["years"]] == [0.9, 1.1, 0.6] and out["years"][0]["year"] == "FY2026"
-    assert round(out["average"], 3) == 0.867 and out["mark"] == "✅" and "rule of thumb" in out["note"]
+    assert out["typical"] == 0.9 and out["mark"] == "✅" and "rule of thumb" in out["note"]
 
 
 def test_a_loss_year_is_left_out_of_cash_against_profit():
@@ -231,3 +231,30 @@ def test_large_holder_notes_with_no_change_or_older_than_a_year_are_left_out():
     get = lambda url, *a, **k: json.dumps(sast if "sast" in url else {"data": []}).encode()
     big = nse_data.insiders("X", today=date(2026, 12, 28), get=get)["big_holders"]
     assert [b["name"] for b in big] == ["New Fund"]
+
+
+def test_pe_history_undoes_yahoos_dividend_adjustment():
+    inc, _ = _statements(profit=[1, 1], cash=[1, 1], eps=[10, 10])
+    # raw price 100 all along; a ₹10 dividend went ex on 1 Jun 2025, so Yahoo shows the earlier closes as 90
+    prices = pd.DataFrame({"close": [90.0, 90.0, 90.0]}, index=pd.to_datetime(["2025-03-31", "2025-06-02", "2026-03-31"]))
+    divs = pd.Series([10.0], index=pd.to_datetime(["2025-06-02"]))
+    out = fundamentals.pe_history("X", prices, inc, divs=divs)
+    assert out == [{"year": "FY2026", "pe": 9.0}, {"year": "FY2025", "pe": 10.0}]
+
+
+def test_a_filing_without_a_total_and_in_percents_is_not_read_100_times_too_high():
+    no_total = _xbrl({"InstitutionsForeign": "33.22", "InstitutionsDomestic": "49.82"}, "", "I").replace(
+        '<in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares contextRef="ShareholdingPatternI" unitRef="pure" decimals="INF"></in-bse-shp:ShareholdingAsAPercentageOfTotalNumberOfShares>', "")
+    assert nse_data._shp_percentages(no_total)["fii"] == 33.22
+
+
+def test_quarters_more_than_three_months_apart_are_not_paired():
+    gap = [h for h in _holding([50, 49, 50, 49, 50, 49]) if h["quarter"] != "Mar 2026"]     # the Mar 2026 filing could not be read
+    out = nse_data.institution_effect(gap, QUARTER_CLOSES, min_quarters=1)
+    assert out["used"] == 1                       # only Sep 2025 has a neighbour 3 months either side
+
+
+def test_a_year_with_a_tiny_profit_does_not_swing_cash_against_profit():
+    inc, cfs = _statements(profit=[100, 100, 1], cash=[90, 95, 50])
+    out = fundamentals.cash_vs_profit("X", inc, cfs)
+    assert out["typical"] == 0.95 and out["mark"] == "✅"

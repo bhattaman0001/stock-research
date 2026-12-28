@@ -200,11 +200,12 @@ def _shp_percentages(xml: str) -> dict:
     """FII, DII and promoter holding (% of shares) from one shareholding-pattern XBRL filing; None where the filing has no figure.
     Some filings write fractions (0.3322) and some percents (33.22); the filing's own total (1 or 100) says which."""
     total = _shp_value(xml, "ShareholdingPattern")
-    scale = 1.0 if total is not None and total > 1.5 else 100.0
-    out = {}
-    for key, ctx in _SHP_CONTEXTS.items():
-        v = _shp_value(xml, ctx)
-        out[key] = round(v * scale, 2) if v is not None else None
+    values = {key: _shp_value(xml, ctx) for key, ctx in _SHP_CONTEXTS.items()}
+    if total is not None:
+        scale = 1.0 if total > 1.5 else 100.0
+    else:                                           # no total line: a figure above 1.5 can only be a percent
+        scale = 1.0 if any(v is not None and v > 1.5 for v in values.values()) else 100.0
+    out = {key: round(v * scale, 2) if v is not None else None for key, v in values.items()}
     return out if any(v is not None for v in out.values()) else {}     # nothing found: an unreadable file, not a filing to keep
 
 
@@ -348,7 +349,11 @@ def _close_on(close: pd.Series, when: pd.Timestamp) -> float | None:
     return float(before.iloc[-1]) if len(before) and (when - before.index[-1]).days <= 10 else None
 
 
-def institution_effect(holding: list[dict], close: pd.Series) -> dict | None:
+def _months_apart(a: pd.Timestamp, b: pd.Timestamp) -> int:
+    return abs((a.year - b.year) * 12 + a.month - b.month)
+
+
+def institution_effect(holding: list[dict], close: pd.Series, min_quarters: int = 4) -> dict | None:
     """How this share's price moved in the quarter after institutions (FII+DII) raised or cut their holding.
     {'rose': {'quarters', 'next_return'}, 'fell': {...}, 'used'}; None with fewer than 4 usable quarters. The newest quarter has
     no next quarter yet, so it is never used."""
@@ -361,8 +366,10 @@ def institution_effect(holding: list[dict], close: pd.Series) -> dict | None:
         if None in (now.get("fii"), now.get("dii"), prev.get("fii"), prev.get("dii")):
             continue
         change = (now["fii"] + now["dii"]) - (prev["fii"] + prev["dii"])
-        end, next_end = _quarter_end(now["quarter"]), _quarter_end(nxt["quarter"])
-        if end is None or next_end is None:
+        end, next_end, prev_end = _quarter_end(now["quarter"]), _quarter_end(nxt["quarter"]), _quarter_end(prev["quarter"])
+        if end is None or next_end is None or prev_end is None:
+            continue
+        if _months_apart(end, prev_end) != 3 or _months_apart(next_end, end) != 3:     # a missing filing: not a quarter's change
             continue
         a, b = _close_on(close, end), _close_on(close, next_end)
         if not a or b is None:
@@ -372,7 +379,7 @@ def institution_effect(holding: list[dict], close: pd.Series) -> dict | None:
         elif change < -EFFECT_STEP:
             groups["fell"].append(b / a - 1)
     used = len(groups["rose"]) + len(groups["fell"])
-    if used < 4:
+    if used < min_quarters:
         return None
     avg = lambda xs: sum(xs) / len(xs) if xs else None
     return {"rose": {"quarters": len(groups["rose"]), "next_return": avg(groups["rose"])},
