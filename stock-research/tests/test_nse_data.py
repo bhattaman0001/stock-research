@@ -80,3 +80,39 @@ def test_delivery_needs_at_least_five_days():
 
 def test_delivery_has_a_plain_name_and_explanation():
     assert nse_data.DELIVERY_NAME == "Delivery %" and "bought to keep" in nse_data.DELIVERY_HELP
+
+
+FIX = __import__("pathlib").Path(__file__).parent / "fixtures" / "nse"
+
+
+def _nse_get(url, *a, **k):
+    if "fiidiiTradeReact" in url:
+        return (FIX / "fiidii.json").read_bytes()
+    if "corporate-share-holdings-master" in url:
+        return (FIX / "shp_master.json").read_bytes()
+    return (FIX / url.rsplit("/", 1)[1]).read_bytes()
+
+
+def test_market_flows_give_fii_and_dii_net_buying_in_crore():
+    f = nse_data.market_flows(get=_nse_get)
+    assert f == {"date": "2026-12-24", "fii_net": -1855.15, "dii_net": 2211.2}
+
+
+def test_holding_reads_fii_dii_and_promoter_per_quarter_newest_first():
+    h = nse_data.holding("ITC", quarters=8, get=_nse_get)
+    assert [q["quarter"] for q in h] == ["Sep 2026", "Jun 2026", "Mar 2026"]
+    assert h[0] == {"quarter": "Sep 2026", "fii": 33.22, "dii": 49.82, "promoter": 50.44}
+    assert h[1]["promoter"] is None
+
+
+def test_a_quarter_missing_fii_shows_none_not_zero():
+    assert nse_data.holding("ITC", get=_nse_get)[2]["fii"] is None
+
+
+def test_fii_and_dii_have_full_names_and_plain_explanations():
+    assert nse_data.FII_NAME == "FII (Foreign Institutional Investors)" and "Overseas" in nse_data.FII_HELP
+    assert nse_data.DII_NAME == "DII (Domestic Institutional Investors)" and "mutual funds" in nse_data.DII_HELP
+
+
+def test_an_unreadable_filing_is_not_kept_as_a_quarter():
+    assert nse_data._shp_percentages("<html>Access Denied</html>") == {}

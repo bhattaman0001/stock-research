@@ -129,3 +129,79 @@ def delivery(symbol: str, days: int = 20, today: date | None = None, get=None) -
     if len(found) < 5:
         return None
     return {"latest": found[0][1], "date": found[0][0].isoformat(), "average": sum(p for _, p in found) / len(found), "days": len(found)}
+
+
+FII_NAME = "FII (Foreign Institutional Investors)"
+FII_HELP = "Overseas funds, banks and insurers investing in Indian shares."
+DII_NAME = "DII (Domestic Institutional Investors)"
+DII_HELP = "Indian mutual funds, insurers such as LIC, banks and pension funds."
+
+
+def _own_get(get):
+    if get is not None:
+        return get
+    from stock_research import news
+    return news._nse
+
+
+def _flows_library() -> list[dict]:
+    from nselib.capital_market import capital_market_data
+    return capital_market_data.fii_dii_trading_activity().to_dict("records")
+
+
+def market_flows(get=None) -> dict | None:
+    """{'date', 'fii_net', 'dii_net'} in ₹ crore: what foreign and Indian institutions bought minus sold across NSE on the latest day."""
+    import json
+    from stock_research import news
+    own = lambda: json.loads(_own_get(get)(news.NSE + "/api/fiidiiTradeReact"))
+    rows = nse_gateway.fetch("fiidii", own=own, library=None if get else _flows_library, max_age_days=7)["data"]
+    if not rows:
+        return None
+    by = {str(r.get("category", "")).upper(): r for r in rows}
+    fii = next((r for k, r in by.items() if k.startswith("FII")), None)
+    dii = by.get("DII")
+    if not fii or not dii:
+        return None
+    from stock_research.news import _nse_date
+    return {"date": _nse_date(str(fii.get("date", ""))), "fii_net": _num(fii.get("netValue")), "dii_net": _num(dii.get("netValue"))}
+
+
+_SHP_TAG = "ShareholdingAsAPercentageOfTotalNumberOfShares"
+_SHP_CONTEXTS = {"fii": "InstitutionsForeign_ContextI", "dii": "InstitutionsDomestic_ContextI", "promoter": "ShareholdingOfPromoterAndPromoterGroup_ContextI"}
+
+
+def _shp_percentages(xml: str) -> dict:
+    """FII, DII and promoter holding (% of shares) from one shareholding-pattern XBRL filing; None where the filing has no figure."""
+    import re
+    out = {}
+    for key, ctx in _SHP_CONTEXTS.items():
+        m = re.search(rf'<[\w-]+:{_SHP_TAG}\b[^>]*contextRef="{ctx}"[^>]*>([0-9.]+)<', xml)
+        out[key] = round(float(m.group(1)) * 100, 2) if m else None
+    return out if any(v is not None for v in out.values()) else {}     # nothing found: an unreadable file, not a filing to keep
+
+
+def holding(symbol: str, quarters: int = 8, get=None) -> list[dict]:
+    """Newest first: [{'quarter': 'Sep 2026', 'fii', 'dii', 'promoter'}] in % of shares, from NSE's quarterly shareholding filings."""
+    import json
+    import urllib.parse
+    from datetime import datetime
+    from stock_research import news
+    g = _own_get(get)
+    path = f"/api/corporate-share-holdings-master?index=equities&symbol={urllib.parse.quote(symbol)}"
+    listing = nse_gateway.fetch(f"shp:{symbol}", own=lambda: json.loads(g(news.NSE + path)), max_age_days=120)["data"] or []
+    if isinstance(listing, dict):
+        listing = listing.get("data", [])
+    out = []
+    for entry in listing[:quarters]:
+        url = entry.get("xbrl")
+        if not url:
+            continue
+        got = nse_gateway.fetch(f"shpx:{url}", own=lambda: _shp_percentages(g(url, False).decode("utf-8", "replace")), max_age_days=3650)
+        if not got["data"]:
+            continue
+        try:
+            quarter = datetime.strptime(str(entry.get("date", "")).title(), "%d-%b-%Y").strftime("%b %Y")
+        except ValueError:
+            continue
+        out.append({"quarter": quarter, **got["data"]})
+    return out
