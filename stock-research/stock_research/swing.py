@@ -86,7 +86,7 @@ COST = 0.0025                 # per round trip: STT, exchange and broker charges
 MIN_TRADES = 30
 MIN_RR = 2.0                  # reward-to-risk below 2:1 is skipped (support and pivot plans)
 HOLDS = (2, 10)
-PLANS = {"support": "Support and resistance", "pivot": "Pivot points"}
+PLANS = {"support": "Support and resistance", "pivot": "Pivot points (R1)", "pivot_r2": "Pivot points (R2)"}
 SPLIT_YEAR = 2022             # rules fixed on 2016-2022; 2023 onward is the check they never saw
 
 
@@ -178,7 +178,9 @@ def add_filters(ind: pd.DataFrame, market: pd.DataFrame, sector_ok: pd.Series) -
     out["vix_ok"] = m["vix_ok"].fillna(False).astype(bool)
     out["sector_ok"] = sector_ok.reindex(out.index).fillna(False).astype(bool)
     out["trend_ok"] = ((out["close"] > out["sma50"]) & (out["close"] > out["sma200"])).astype(bool)
-    out["volume_ok"] = ((out["volume"] > out["vol_avg20"]) & (out["deliv_pct"] > out["deliv_avg20"])).astype(bool)
+    deliv_known = out["deliv_pct"].notna() & out["deliv_avg20"].notna()
+    deliv_up = (out["deliv_pct"] > out["deliv_avg20"]) | ~deliv_known      # no delivery data (before 2022): volume alone
+    out["volume_ok"] = ((out["volume"] > out["vol_avg20"]) & deliv_up).astype(bool)
     add_filters_all(out)
     return out
 
@@ -198,11 +200,12 @@ def pivots(ind: pd.DataFrame) -> pd.DataFrame:
 
 def levels(ind: pd.DataFrame, plan: str) -> pd.DataFrame:
     """Stop, target and reward-to-risk at each row's close. support: stop at the 20-day low, kept 1.5-3 ATR below the close;
-    target the 60-day high, or close + 3 ATR when the close is at or above it. pivot: stop S1, target R1."""
+    target the 60-day high, or close + 3 ATR when the close is at or above it. pivot: stop S1, target R1; pivot_r2: stop S1,
+    target R2 (further away, so 2:1 is reachable)."""
     c = ind["close"]
-    if plan == "pivot":
+    if plan in ("pivot", "pivot_r2"):
         p = pivots(ind)
-        stop, target = p["s1"], p["r1"]
+        stop, target = p["s1"], p["r1"] if plan == "pivot" else p["r2"]
     else:
         dist = (c - ind["low"].rolling(20, min_periods=20).min()).clip(lower=1.5 * ind["atr"], upper=3 * ind["atr"])
         stop = c - dist

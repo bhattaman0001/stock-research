@@ -100,7 +100,8 @@ HOW_TO_READ = (
     "day's 9:15 open, which may gap away from it.\n"
     "- **Stop** and **target** come from the chosen plan. **Reward:risk** = (target − entry) ÷ (entry − stop); under 2 is skipped.\n"
     "- **Pivot points**, from the last day's high, low and close: PP = (high + low + close) ÷ 3; R1 = 2 × PP − low; "
-    "S1 = 2 × PP − high; R2 = PP + (high − low); S2 = PP − (high − low).\n"
+    "S1 = 2 × PP − high; R2 = PP + (high − low); S2 = PP − (high − low). The R1 plan rarely reaches 2:1 (R1 and S1 sit about as far "
+    "from the close), so the R2 plan aims further.\n"
     "- **Shares (1% risk)** = 1% of your capital ÷ (entry − stop). A gap through the stop can lose more.\n"
     "- **Time limit:** sold at the close of the last day if neither level is hit. Selling the same day it fills is intraday "
     "(cheaper: STT 0.025% on the sale); selling the next day is BTST (STT 0.1% each way).")
@@ -186,5 +187,5 @@ def render_swing() -> None:
     st.markdown("#### How to read these numbers")
     st.markdown(HOW_TO_READ)
     st.caption("Limits: only today's shares were tested; companies that were delisted are missing, so the past looks a little better "
-               "than it was. Delivery data starts in 2022; sector lines use today's Nifty 500 list. Daily prices cannot show whether the "
+               "than it was. Delivery data starts in 2022, so before then the volume filter checks volume alone; sector lines use today's Nifty 500 list. Daily prices cannot show whether the "
                "stop or the target came first on a day that touched both; the test counts the stop. Not advice.")

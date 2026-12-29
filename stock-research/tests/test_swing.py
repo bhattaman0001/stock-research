@@ -233,3 +233,26 @@ def test_filters_all_needed_for_filtered_signal():
     assert set(swing.FILTERS) <= set(f.columns) and not f["all_filters"].any()     # flat share: not above its averages
     f.loc[:, ["trend_ok", "volume_ok"]] = True
     assert swing.add_filters_all(f).all()
+
+
+def test_volume_filter_uses_volume_alone_where_no_delivery_data():
+    rows = [(100.0, 101.0, 99.0, 100.0)] * 30
+    idx = pd.bdate_range("2020-01-01", periods=30)
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+    df["volume"] = [1000.0] * 29 + [3000.0]
+    ind = swing.indicators(df)                                      # no deliv_pct column at all
+    market = pd.DataFrame({"mkt_trend": True, "vix_ok": True}, index=idx)
+    f = swing.add_filters(ind, market, pd.Series(True, index=idx))
+    assert bool(f["volume_ok"].iloc[-1]) is True
+    df["deliv_pct"] = [40.0] * 29 + [30.0]                          # delivery known and falling: fails
+    f2 = swing.add_filters(swing.indicators(df), market, pd.Series(True, index=idx))
+    assert bool(f2["volume_ok"].iloc[-1]) is False
+
+
+def test_pivot_r2_plan_targets_r2():
+    idx = pd.bdate_range("2026-01-01", periods=1)
+    ind = pd.DataFrame({"high": [510.0], "low": [490.0], "close": [505.0], "atr": [5.0]}, index=idx)
+    lv = swing.levels(ind, "pivot_r2").iloc[0]
+    assert lv.stop == pytest.approx(493.3333, abs=1e-3) and lv.target == pytest.approx(521.6667, abs=1e-3)
+    assert lv.rr == pytest.approx((521.6667 - 505) / (505 - 493.3333), abs=1e-3)
+    assert "pivot_r2" in swing.PLANS
