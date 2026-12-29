@@ -140,3 +140,12 @@ def test_bonds_with_no_trade_today_are_listed_not_dropped():
     assert by["NOTRADE"]["ytm"] is None and by["NOTRADE"]["call"] == "Wait" and by["NOTRADE"]["no_trade"]
     assert abs(by["PCT"]["coupon"] - 0.1027) < 1e-9                                     # '10.27%' read as 10.27
     assert res["rows"][-1]["symbol"] == "NOTRADE"                                       # unpriced ones go last
+
+
+def test_sgbs_use_todays_file_once_published():
+    asked = []
+    def get(url):
+        asked.append(url)
+        return BHAV
+    out = discover.sgbs(get=get, today=date(2026, 12, 29))
+    assert out["day"] == date(2026, 12, 29) and "29122026" in asked[0]

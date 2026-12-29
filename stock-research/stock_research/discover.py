@@ -76,7 +76,7 @@ def sgbs(get=None, today: date | None = None) -> dict:
         from stock_research import news
         get = lambda url: news._nse(url, False)
     today = today or date.today()
-    for back in range(1, 8):                            # the newest file NSE has published
+    for back in range(0, 8):                            # the newest file NSE has published (today's, after the close)
         day = today - timedelta(days=back)
         if day.weekday() >= 5:
             continue
