@@ -170,3 +170,66 @@ def test_no_edge_when_recent_median_not_above_nifty():
 def test_no_edge_without_a_nifty_benchmark():
     s = swing.stats(_trades(2016, [0.02] * 40) + _trades(2023, [0.03] * 40), pd.Series(dtype=float))
     assert s["shown"] and not s["edge"]
+
+
+# ---------------------------------------------------------------- Plan 8: plans, filters, holds
+
+def test_pivot_levels_match_formula():
+    idx = pd.bdate_range("2026-01-01", periods=1)
+    p = swing.pivots(pd.DataFrame({"high": [510.0], "low": [490.0], "close": [505.0]}, index=idx)).iloc[0]
+    assert p.pp == pytest.approx(501.6667, abs=1e-3) and p.r1 == pytest.approx(513.3333, abs=1e-3)
+    assert p.s1 == pytest.approx(493.3333, abs=1e-3) and p.r2 == pytest.approx(521.6667, abs=1e-3) and p.s2 == pytest.approx(481.6667, abs=1e-3)
+
+
+def _ind_rows(rows, atr=2.0):
+    idx = pd.bdate_range("2023-01-02", periods=len(rows))
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+    df["volume"] = 1.0
+    ind = swing.indicators(df)
+    ind["atr"] = atr
+    return ind
+
+
+def test_support_stop_clamped_between_1_5_and_3_atr():
+    near = _ind_rows([(100.0, 101.0, 99.5, 100.0)] * 60)          # 20-day low only 0.5 below: stop pushed to 1.5 ATR
+    assert swing.levels(near, "support")["stop"].iloc[-1] == pytest.approx(97.0)
+    far2 = _ind_rows([(100.0, 101.0, 99.5, 100.0)] * 50 + [(100.0, 101.0, 80.0, 100.0)] + [(100.0, 101.0, 99.5, 100.0)] * 9)
+    assert swing.levels(far2, "support")["stop"].iloc[-1] == pytest.approx(94.0)
+
+
+def test_support_target_above_60_day_high_is_three_atr():
+    under = _ind_rows([(100.0, 120.0, 99.0, 100.0)] + [(100.0, 101.0, 99.0, 100.0)] * 59)
+    assert swing.levels(under, "support")["target"].iloc[-1] == pytest.approx(120.0)
+    at_high = _ind_rows([(100.0, 101.0, 99.0, 100.0)] * 59 + [(100.0, 106.0, 99.0, 106.0)])
+    assert swing.levels(at_high, "support")["target"].iloc[-1] == pytest.approx(112.0)
+
+
+def test_trades_under_two_to_one_are_skipped():
+    rows = [(100.0, 101.0, 99.0, 100.0)] * 60 + [(100.0, 100.5, 99.5, 100.0)] * 5
+    ind = _ind_rows(rows)                                          # target 101 (1 above), stop 97 (3 below): R:R 0.33
+    s = pd.Series(False, index=ind.index); s.iloc[59] = True
+    assert swing.simulate(ind, s, plan="support", hold=2) == []
+
+
+def test_open_beyond_target_or_stop_skips_trade():
+    rows = [(100.0, 120.0, 99.0, 100.0)] + [(100.0, 101.0, 99.0, 100.0)] * 59 + [(125.0, 126.0, 124.0, 125.0)] * 4
+    ind = _ind_rows(rows)                                          # target 120, opens at 125 the next day
+    s = pd.Series(False, index=ind.index); s.iloc[59] = True
+    assert swing.simulate(ind, s, plan="support", hold=2) == []
+
+
+def test_two_day_hold_exits_at_second_close():
+    rows = [(100.0, 120.0, 99.0, 100.0)] + [(100.0, 101.0, 99.0, 100.0)] * 59 + [(100.0, 101.0, 99.5, 100.5), (100.5, 101.0, 100.0, 101.0)] + [(101.0, 101.5, 100.5, 101.0)] * 3
+    ind = _ind_rows(rows)
+    s = pd.Series(False, index=ind.index); s.iloc[59] = True
+    (t,) = swing.simulate(ind, s, plan="support", hold=2)
+    assert t["reason"] == "time" and t["exit_date"] == ind.index[61].date() and t["exit"] == 101.0 and t["days"] == 2
+
+
+def test_filters_all_needed_for_filtered_signal():
+    ind = _ind_rows([(100.0, 101.0, 99.0, 100.0)] * 5)
+    market = pd.DataFrame({"mkt_trend": True, "vix_ok": True}, index=ind.index)
+    f = swing.add_filters(ind, market, pd.Series(True, index=ind.index))
+    assert set(swing.FILTERS) <= set(f.columns) and not f["all_filters"].any()     # flat share: not above its averages
+    f.loc[:, ["trend_ok", "volume_ok"]] = True
+    assert swing.add_filters_all(f).all()
