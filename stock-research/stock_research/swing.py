@@ -178,8 +178,9 @@ def add_filters(ind: pd.DataFrame, market: pd.DataFrame, sector_ok: pd.Series) -
     out["vix_ok"] = m["vix_ok"].fillna(False).astype(bool)
     out["sector_ok"] = sector_ok.reindex(out.index).fillna(False).astype(bool)
     out["trend_ok"] = ((out["close"] > out["sma50"]) & (out["close"] > out["sma200"])).astype(bool)
-    deliv_known = out["deliv_pct"].notna() & out["deliv_avg20"].notna()
-    deliv_up = (out["deliv_pct"] > out["deliv_avg20"]) | ~deliv_known      # no delivery data (before 2022): volume alone
+    first = out["deliv_pct"].first_valid_index()
+    before = pd.Series(out.index < first if first is not None else True, index=out.index)
+    deliv_up = (out["deliv_pct"] > out["deliv_avg20"]) | before          # before this share's delivery data starts: volume alone
     out["volume_ok"] = ((out["volume"] > out["vol_avg20"]) & deliv_up).astype(bool)
     add_filters_all(out)
     return out

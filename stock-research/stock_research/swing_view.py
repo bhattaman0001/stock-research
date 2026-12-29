@@ -91,7 +91,7 @@ def _checklist(rows: list[dict], only_all: bool):
                     **{swing.FILTER_NAMES[x].split(" (")[0]: TICK[c.get(x)] for x in swing.FILTERS},
                     "No results due": TICK[c.get("results_ok")],
                     "Entry": r["entry"], "Stop": r["stop"], "Target": r["target"], "Reward:risk": r["rr"],
-                    "Time limit": f"{r['hold_days']} days", "Shares (1% risk)": r["shares"], "PP": r["pp"], "R1": r["r1"], "S1": r["s1"]})
+                    "Time limit": f"{r['hold_days']} days", "Shares (1% risk)": r["shares"], "PP": r["pp"], "R1": r["r1"], "R2": r.get("r2"), "S1": r["s1"]})
     return pd.DataFrame(out)
 
 
@@ -160,7 +160,7 @@ def render_swing() -> None:
     only_all = st.toggle("Only shares passing every filter", key="swing_only_all")
     money = st.column_config.NumberColumn(format="₹%.2f")
     st.dataframe(_checklist(checklist, only_all), hide_index=True, width="stretch",
-                 column_config={"Entry": money, "Stop": money, "Target": money, "PP": money, "R1": money, "S1": money,
+                 column_config={"Entry": money, "Stop": money, "Target": money, "PP": money, "R1": money, "R2": money, "S1": money,
                                 "Reward:risk": st.column_config.NumberColumn(format="%.2f"),
                                 "Shares (1% risk)": st.column_config.NumberColumn(format="%d")})
     st.caption("Levels are for every share as if entered at the next open; ✓ passes, ✗ fails, ? unknown. \"No results due\" is "

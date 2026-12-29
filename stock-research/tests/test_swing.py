@@ -256,3 +256,12 @@ def test_pivot_r2_plan_targets_r2():
     assert lv.stop == pytest.approx(493.3333, abs=1e-3) and lv.target == pytest.approx(521.6667, abs=1e-3)
     assert lv.rr == pytest.approx((521.6667 - 505) / (505 - 493.3333), abs=1e-3)
     assert "pivot_r2" in swing.PLANS
+
+
+def test_a_missing_delivery_day_after_delivery_starts_fails_the_volume_filter():
+    idx = pd.bdate_range("2022-01-03", periods=30)
+    df = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": [1000.0] * 29 + [3000.0]}, index=idx)
+    df["deliv_pct"] = [40.0] * 29 + [np.nan]                         # delivery known, then one day missing
+    market = pd.DataFrame({"mkt_trend": True, "vix_ok": True}, index=idx)
+    f = swing.add_filters(swing.indicators(df), market, pd.Series(True, index=idx))
+    assert bool(f["volume_ok"].iloc[-1]) is False

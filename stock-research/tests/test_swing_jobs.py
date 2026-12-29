@@ -150,7 +150,8 @@ def test_a_share_a_few_days_behind_nifty_is_kept(monkeypatch):
     assert "DDD" in {r["symbol"] for r in swing_jobs.checklist_rows("support", 2, results_due={})}
 
 
-CAL = [{"symbol": "AAA", "purpose": "Financial Results", "date": "30-Dec-2026"},
+CAL = [{"symbol": "TODAY", "purpose": "Financial Results", "date": "29-Dec-2026"},
+       {"symbol": "AAA", "purpose": "Financial Results", "date": "30-Dec-2026"},
        {"symbol": "BBB", "purpose": "Financial Results/Dividend", "date": "05-Jan-2027"},
        {"symbol": "CCC", "purpose": "Other business matters", "date": "30-Dec-2026"},
        {"symbol": "DDD", "purpose": "Financial Results", "date": "31-Dec-2026"}]
@@ -158,7 +159,7 @@ CAL = [{"symbol": "AAA", "purpose": "Financial Results", "date": "30-Dec-2026"},
 
 def test_results_due_keeps_results_meetings_in_window():
     got = swing_jobs.results_due_soon(days=2, today=date(2026, 12, 29), get=lambda path: CAL)
-    assert got == {"AAA": date(2026, 12, 30), "DDD": date(2026, 12, 31)}   # next 2 trading days: 30 and 31 Dec
+    assert got == {"TODAY": date(2026, 12, 29), "AAA": date(2026, 12, 30), "DDD": date(2026, 12, 31)}   # today + the next 2 trading days
 
 
 def test_results_due_none_when_unreachable():

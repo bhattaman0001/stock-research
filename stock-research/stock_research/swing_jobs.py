@@ -172,7 +172,7 @@ def backtest(symbols=None, prices_fn=None, nifty=None, nifty_frame=None, vix=Non
                 "checks": {x: bool(last[x]) for x in swing.FILTERS}, "all": bool(last["all_filters"]),
                 "levels": {plan: {k: (None if pd.isna(lv[plan][k].iat[-1]) else float(lv[plan][k].iat[-1])) for k in ("stop", "target", "rr")}
                            for plan in swing.PLANS},
-                "pp": float(p.pp), "r1": float(p.r1), "s1": float(p.s1)})))
+                "pp": float(p.pp), "r1": float(p.r1), "s1": float(p.s1), "r2": float(p.r2), "s2": float(p.s2)})))
     at = datetime.now().isoformat(timespec="seconds")
     keys = {f"{s}|{v}|{p}|{h}" for s, p, h in _variants() for v in ("bare", "filtered", *(f"without_{x}" for x in swing.FILTERS))}
     with closing(_connect()) as conn, conn:
@@ -270,19 +270,20 @@ def checklist_rows(plan: str = "support", hold: int = 2, results_due: dict | Non
         shares = int(capital * RISK // (close - stop)) if capital and stop is not None and close > stop else None
         out.append({"symbol": sym, "day": day, "industry": d.get("industry"), "setups": d["setups"], "checks": checks, "passed": passed,
                     "entry": close, "stop": stop, "target": target, "rr": rr, "hold_days": hold, "shares": shares,
-                    "pp": d["pp"] * k, "r1": d["r1"] * k, "s1": d["s1"] * k, "signal": signal})
+                    "pp": d["pp"] * k, "r1": d["r1"] * k, "s1": d["s1"] * k,
+                    "r2": d["r2"] * k if d.get("r2") is not None else None, "signal": signal})
     return out
 
 
 def results_due_soon(days: int = 2, today: date | None = None, get=None) -> dict | None:
-    """{symbol: meeting date} for board meetings on financial results within the next `days` trading days (weekdays after
-    today), from NSE's event calendar. None when NSE cannot be reached, so the check shows as unknown, never as clear."""
+    """{symbol: meeting date} for board meetings on financial results today or within the next `days` trading days (weekdays),
+    from NSE's event calendar. None when NSE cannot be reached, so the check shows as unknown, never as clear."""
     import re
     if get is None:
         from stock_research import ipo
         get = ipo._get
     today = today or date.today()
-    window = {d.date() for d in pd.bdate_range(today + timedelta(days=1), periods=days)}
+    window = {d.date() for d in pd.bdate_range(today, periods=days + 1)}     # today too: results tonight land before an AMO fills
     try:
         cal = get("/api/event-calendar")
     except Exception:
