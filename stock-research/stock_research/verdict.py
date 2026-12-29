@@ -38,6 +38,7 @@ KINDS = ("stock", "bank")
 STRONG, AVERAGE = 65, 45
 CHEAP, TOO_GOOD = 0.20, 1.0
 LONG_GROWTH, LONG_ROE = 0.15, 0.15
+INVESTOR_ADJUST = True          # Buffett and Coffee Can move the long-run call one step when they agree (investor_backtest checks it)
 CYCLICAL = re.compile(r"metal|mining|steel|alumin|copper|zinc|oil|gas|petro|energy|power|cement|chemical|commodit|basic materials", re.I)
 COLOUR = {"Invest": "green", "Invest small": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
 
@@ -104,7 +105,7 @@ def decide(card: dict) -> Decision | None:
     price, why = _price(card.get("value"))
     reasons += why
     v = card.get("value") or {}
-    hold = ""
+    hold, capped = "", False
     if business == "weak":
         call = "Don't invest"
     elif business == "strong" and price in ("cheap", "fair", None):
@@ -121,21 +122,47 @@ def decide(card: dict) -> Decision | None:
     else:
         call = "Don't invest"
     if call == "Invest" and CYCLICAL.search(" ".join(x for x in (card.get("sector"), card.get("industry")) if x)):
-        call = "Invest small"
+        call, capped = "Invest small", True
         reasons.append("A cyclical business (metals, oil, power, cement, chemicals): its profits peak and fall with prices, and it looks "
                        "cheapest at the top of the cycle, so at most a small part of your money.")
     if call == "Invest" and _lender(card) and not {"gross_npa", "capital_adequacy"} <= set(m):
-        call = "Invest small"
+        call, capped = "Invest small", True
         reasons.append("A lender without its bad-loan (NPA) and capital figures entered: those are 25 of its 100 health points, "
                        "so at most a small part until they are added (data/manual csv).")
     if (card.get("value") or {}).get("warning"):
         reasons.append(card["value"]["warning"])
     if call == "Invest small" and not hold:
         hold = "3-5 years"
+    call, hold, why = _investor_step(call, hold, price, capped, card.get("checklists"))
+    if why:
+        reasons.append(why)
     timing = None
     if call in ("Invest", "Invest small"):
         timing = "Buy in 3 parts over 3 months" if (card.get("snap") or {}).get("trend") == "downtrend" else "Buy now"
     return {"call": call, "colour": COLOUR[call], "hold": hold, "timing": timing, "reasons": reasons, "business": business, "price": price}
+
+
+def _investor_step(call: str, hold: str, price: str | None, capped: bool, ck: dict | None) -> tuple[str, str, str | None]:
+    """Buffett and Coffee Can both pass: one step up (Invest small -> Invest, and Invest held 5+ years); both fail: one step down
+    (Invest -> Invest small -> Wait). Anything else, a missing or too-new check, the switch off, an expensive price, or a call
+    kept small on purpose (cyclical, lender without bad-loan figures): no change. Wait and Don't invest are never raised."""
+    if not INVESTOR_ADJUST or not ck:
+        return call, hold, None
+    b, c = ck.get("buffett") or {}, ck.get("coffee_can") or {}
+    if b.get("pass") is None or c.get("pass") is None or b["pass"] != c["pass"]:
+        return call, hold, None
+    named = f"Buffett ({b.get('score')}/100) and Coffee Can ({c.get('label')})"
+    if b["pass"]:
+        if call == "Invest small" and not capped and price != "expensive":
+            return "Invest", "5+ years", f"Raised to Invest: passes {named}."
+        if call == "Invest" and hold != "5+ years":
+            return "Invest", "5+ years", f"Held 5+ years: passes {named}."
+        return call, hold, None
+    if call == "Invest":
+        return "Invest small", "3-5 years", f"Lowered to Invest small: fails {named}."
+    if call == "Invest small":
+        return "Wait", "", f"Lowered to Wait: fails {named}."
+    return call, hold, None
 
 
 # ---------------------------------------------------------------- up to 6 months

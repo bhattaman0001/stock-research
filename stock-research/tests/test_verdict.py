@@ -175,3 +175,61 @@ def test_stale_or_short_universes_are_not_used_or_kept(monkeypatch, tmp_path):
     monkeypatch.setattr(scanner, "members", lambda key: 1 / 0)
     verdict._universe.clear()
     assert verdict.universe_returns("nifty200", today="2026-05-10") == []          # a failed member list gives Not enough data, no crash
+
+
+# ---- Buffett and Coffee Can move the long-run call one step when they agree
+
+def _ck(buffett, can):
+    return {"buffett": {"pass": buffett, "score": 85 if buffett else 40, "breaker": None},
+            "coffee_can": {"pass": can, "label": "10 of 10 years" if can is not None else "too new"}}
+
+
+def _with(ck, **kw):
+    return card(**kw) | {"checklists": ck}
+
+
+def test_both_pass_raises_invest_small():
+    v = verdict.decide(_with(_ck(True, True), score=55, margin=0.50))
+    assert v["call"] == "Invest" and v["hold"] == "5+ years" and v["timing"]
+
+
+def test_both_pass_gives_invest_five_years():
+    v = verdict.decide(_with(_ck(True, True), score=70, margin=0.0, growth=0.10, roe=0.12, implied=0.08))
+    assert v["call"] == "Invest" and v["hold"] == "5+ years"
+
+
+def test_both_fail_lowers_invest_and_invest_small():
+    assert verdict.decide(_with(_ck(False, False), score=80, margin=0.30))["call"] == "Invest small"
+    v = verdict.decide(_with(_ck(False, False), score=55, margin=0.50))
+    assert v["call"] == "Wait" and v["hold"] == "" and v["timing"] is None
+
+
+@pytest.mark.parametrize("ck", [_ck(True, False), _ck(False, True), _ck(True, None), _ck(None, False), None])
+def test_one_pass_too_new_or_missing_no_change(ck):
+    assert verdict.decide(_with(ck, score=55, margin=0.50))["call"] == "Invest small"
+    assert verdict.decide(_with(ck, score=80, margin=0.30))["call"] == "Invest"
+
+
+@pytest.mark.parametrize("kw", [dict(score=70, margin=-0.40, growth=0.08, implied=0.30),     # strong but expensive: Wait
+                                dict(score=40),                                              # weak: Don't invest
+                                dict(score=55, margin=0.0)])                                 # average at a fair price: Wait
+def test_never_raises_wait_expensive_or_weak(kw):
+    before = verdict.decide(card(**kw))["call"]
+    assert verdict.decide(_with(_ck(True, True), **kw))["call"] == before
+
+
+def test_a_cyclical_kept_small_is_not_raised():
+    c = _with(_ck(True, True), score=80, margin=0.30) | {"sector": "Basic Materials", "industry": "Steel"}
+    assert verdict.decide(c)["call"] == "Invest small"
+
+
+def test_switch_off_no_change(monkeypatch):
+    monkeypatch.setattr(verdict, "INVESTOR_ADJUST", False)
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest small"
+
+
+def test_reason_names_both_checks():
+    v = verdict.decide(_with(_ck(True, True), score=55, margin=0.50))
+    assert any("Buffett (85/100)" in r and "Coffee Can (10 of 10 years)" in r and r.startswith("Raised to Invest") for r in v["reasons"])
+    v = verdict.decide(_with(_ck(False, False), score=80, margin=0.30))
+    assert any(r.startswith("Lowered to Invest small") for r in v["reasons"])
