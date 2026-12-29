@@ -41,26 +41,112 @@ def numbers(monkeypatch, metrics, info=None, profits=(10, 12, 14, 16), dividend_
     monkeypatch.setattr(fundamentals, "load_dividends", lambda s: pd.Series(1.0, index=pd.to_datetime([f"{y}-06-01" for y in dividend_years])))
 
 
-def test_a_cheap_steady_company_passes_graham_and_a_quality_compounder_passes_buffett(monkeypatch):
-    numbers(monkeypatch, {"pe": 9.0, "pb": 1.2, "debt_equity": 0.2, "eps_cagr_all": 0.06, "roe": 0.13, "operating_margin": 0.1,
-                          "profit_cagr_all": 0.06, "fcf_conversion": 0.9})
-    c = checklists.run("VAL")
-    assert (c["graham"]["passed"], c["graham"]["out_of"]) == (6, 6)
-    assert c["lynch"]["rules"][0]["shown"] == "1.50 times what its growth justifies" and c["lynch"]["rules"][0]["pass"] is False  # P/E 9 vs 6% growth
-    assert c["graham"]["rules"][0] == {"rule": "Price under 15 times a year's profit", "value": 9.0, "pass": True, "shown": "it is 9 times"}
-    numbers(monkeypatch, {"pe": 40.0, "pb": 12.0, "debt_equity": 0.05, "eps_cagr_all": 0.18, "roe": 0.35, "operating_margin": 0.3,
-                          "operating_margin_change_2y": 0.01, "profit_cagr_all": 0.18, "fcf_conversion": 0.95})
-    fair = {"ok": True, "margin": -0.5, "implied_growth": 0.19, "inputs": {"growth_seen": 0.18}}
-    c = checklists.run("QUAL", value=fair)
-    assert (c["buffett"]["passed"], c["buffett"]["out_of"]) == (6, 6) and c["graham"]["passed"] <= 4
-    lines = checklists.checklist_lines(c)
-    assert lines[0].startswith("Graham checklist (Python rules): passes") and lines[2].startswith("Buffett checklist")
+QUALITY = {"roe": 0.25, "debt_equity": 0.1, "operating_margin": 0.2, "operating_margin_change_2y": 0.0, "profit_cagr_all": 0.12,
+           "fcf_conversion": 0.9}
+FAIR = {"ok": True, "margin": 0.1, "price": 100, "cases": {"base": 110, "bear": 90}, "implied_growth": 0.1, "inputs": {"growth_seen": 0.12}}
 
 
-def test_debt_and_margin_rules_do_not_apply_to_lenders(monkeypatch):
-    numbers(monkeypatch, {"pe": 15.0, "pb": 2.0, "debt_equity": 6.0, "eps_cagr_all": 0.12, "roe": 0.16, "profit_cagr_all": 0.12},
-            info={"sector": "Financial Services", "industry": "Banks - Regional", "heldPercentInstitutions": 0.7})
-    c = checklists.run("BANK", kind="bank")
-    debt = [r for r in c["graham"]["rules"] if r["rule"].startswith("Borrowing")][0]
-    assert debt["pass"] is None and debt["shown"] == "does not apply to banks and lenders"
-    assert c["buffett"]["out_of"] == 2                                  # return on equity and profit growth only
+def _buffett(monkeypatch, metrics, value=FAIR, kind="stock", info=None):
+    numbers(monkeypatch, metrics, info)
+    monkeypatch.setattr(checklists, "_history", lambda s: pd.DataFrame())
+    return checklists.run("X", kind=kind, value=value)["buffett"]
+
+
+def test_no_graham_or_lynch(monkeypatch):
+    numbers(monkeypatch, QUALITY)
+    monkeypatch.setattr(checklists, "_history", lambda s: pd.DataFrame())
+    assert set(checklists.run("X", value=FAIR)) == {"buffett", "coffee_can"} and set(checklists.NAMES) == {"buffett", "coffee_can"}
+
+
+def test_buffett_full_marks_pass(monkeypatch):
+    b = _buffett(monkeypatch, QUALITY)
+    assert b["score"] == 100 and b["pass"] is True and b["breaker"] is None
+
+
+def test_buffett_passes_at_70_points(monkeypatch):
+    b = _buffett(monkeypatch, QUALITY | {"fcf_conversion": 0.5})                  # all but cash: 80
+    assert b["score"] == 80 and b["pass"] is True
+
+
+def test_buffett_fails_under_70(monkeypatch):
+    b = _buffett(monkeypatch, QUALITY | {"fcf_conversion": 0.5, "operating_margin": 0.1})    # 60
+    assert b["score"] == 60 and b["pass"] is False
+
+
+def test_buffett_fails_on_low_roe_whatever_the_points(monkeypatch):
+    b = _buffett(monkeypatch, QUALITY | {"roe": 0.12})
+    assert b["pass"] is False and "return on equity" in b["breaker"]
+
+
+def test_buffett_fails_on_high_debt(monkeypatch):
+    b = _buffett(monkeypatch, QUALITY | {"debt_equity": 0.8})
+    assert b["pass"] is False and "borrowing" in b["breaker"].lower()
+
+
+def test_buffett_missing_rules_scaled(monkeypatch):
+    m = dict(QUALITY); del m["fcf_conversion"]
+    b = _buffett(monkeypatch, m)                                                 # 80 of the 80 points checked
+    assert b["score"] == 100 and b["out_of"] == 5
+
+
+def test_buffett_lender_skips_debt_margin_cash(monkeypatch):
+    b = _buffett(monkeypatch, {"roe": 0.16, "debt_equity": 6.0, "profit_cagr_all": 0.1}, kind="bank",
+                 info={"sector": "Financial Services", "industry": "Banks - Regional"})
+    assert b["out_of"] == 3 and b["pass"] is True and b["breaker"] is None
+
+
+def test_buffett_not_known_under_three_rules(monkeypatch):
+    b = _buffett(monkeypatch, {"roe": 0.2, "profit_cagr_all": 0.1}, value=None)
+    assert b["pass"] is None
+
+
+def _hist(n, growth=0.12, roe=0.2, start=2016, equity=None):
+    idx = pd.to_datetime([f"{start + i}-03-31" for i in range(n)])
+    sales = pd.Series([1000 * (1 + growth) ** i for i in range(n)], index=idx)
+    eq = pd.Series(equity if equity is not None else [500.0] * n, index=idx)
+    return pd.DataFrame({"sales": sales, "net_profit": eq * roe, "equity": eq})
+
+
+def test_coffee_can_ten_years_pass():
+    c = checklists.coffee_can(_hist(11, start=2015), lender=False)
+    assert c["pass"] is True and c["years"] == 10 and c["label"] == "10 of 10 years"
+
+
+def test_coffee_can_needs_every_year():
+    h = _hist(11, start=2015)
+    h.loc[pd.Timestamp("2021-03-31"), "net_profit"] = 50.0                         # one year at 10% return on equity
+    c = checklists.coffee_can(h, lender=False)
+    assert c["pass"] is False and any(not r["ok"] for r in c["rows"])
+
+
+def test_coffee_can_slow_sales_year_fails():
+    h = _hist(11, start=2015)
+    h.loc[pd.Timestamp("2022-03-31"):, "sales"] *= 0.9
+    assert checklists.coffee_can(h, lender=False)["pass"] is False
+
+
+def test_coffee_can_seven_years_labelled():
+    c = checklists.coffee_can(_hist(7, start=2020), lender=False)
+    assert c["pass"] is True and c["years"] == 7 and c["label"] == "7 of 10 years"
+
+
+def test_coffee_can_too_new_under_five():
+    c = checklists.coffee_can(_hist(4, start=2023), lender=False)
+    assert c["pass"] is None and c["label"] == "too new"
+
+
+def test_coffee_can_negative_equity_year_fails():
+    c = checklists.coffee_can(_hist(8, start=2019, equity=[500, 500, -100, 500, 500, 500, 500, 500]), lender=False)
+    assert c["pass"] is False
+
+
+def test_coffee_can_skips_sales_growth_across_gst():
+    h = _hist(11, start=2014)
+    h.loc[pd.Timestamp("2017-03-31"), "sales"] *= 1.5                                # excise counted in FY2017's sales
+    c = checklists.coffee_can(h, lender=False)
+    assert c["pass"] is True and {r["year"] for r in c["rows"] if r["sales_growth_skipped"]} == {2017, 2018}
+
+
+def test_coffee_can_lender_uses_return_on_equity_only():
+    h = _hist(10, growth=0.0, start=2016)
+    assert checklists.coffee_can(h, lender=True)["pass"] is True

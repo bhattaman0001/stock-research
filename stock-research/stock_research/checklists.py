@@ -1,14 +1,16 @@
-"""Investor checklists: a share scored the way three famous investors judged one, as fixed Python rules on the stored numbers.
+"""Investor checks: a share judged the way two famous investors would, as fixed Python rules on the stored numbers.
 
-Each rule passes, fails, or is 'n/a' when the number is missing or does not apply (debt and margin rules for banks and other lenders).
-They are adapted to Indian markets where noted. A checklist is a second opinion next to the health score, not a verdict.
+  Buffett (letters to shareholders, as usually summarised): two deal-breakers (return on equity 15%+; borrowing at most half its
+    own money, skipped for lenders), then points out of 100: return on equity 25, wide steady margins 20, profit into cash 20,
+    little debt 15, profit growing 10, a sensible price 10. Missing or not-applicable rules are left out and the points scaled to
+    100. Pass = no deal-breaker failed and 70+ points; under 3 rules checked = not known.
+  Coffee Can (Saurabh Mukherjea, built on Indian companies): sales growth 10%+ and return on equity 15%+ in every one of the last
+    10 years, from NSE's yearly filings (annual_results). Return on equity stands in for the original return on capital: NSE's
+    filings before 2018 carry no borrowings. 5-9 years of data: the same test on those years, labelled; under 5: too new.
+    Lenders: return on equity only. Sales growth is not checked for FY2017 and FY2018: FY2017 filings count excise duty in
+    sales and GST replaced it from July 2017, so those two years' growth compares different things.
 
-  Graham (The Intelligent Investor, the 'defensive investor'): cheap on profit and on book value, little debt, profit every year,
-    steady dividends, some growth. Strict: few large Indian shares pass all of it.
-  Lynch (One Up on Wall Street): growth at a fair price (P/E no higher than the growth rate), growth in the 10-25% 'fast grower'
-    range, low debt, not yet owned heavily by institutions.
-  Buffett (letters to shareholders, as usually summarised): high return on equity, little debt, wide and steady margins, growing
-    profit, profit that turns into cash, and a sensible price.
+Both feed the long-run verdict (verdict._investor_step).
 """
 
 from stock_research import fundamentals
@@ -39,36 +41,11 @@ def _growth(g):
     return NOT_KNOWN if g is None else f"{g:.0%} a year"
 
 
-def graham(m: dict, profits: list[float], dividend_years: int, lender: bool) -> list[dict]:
-    pe, pb, de, g = m.get("pe"), m.get("pb"), m.get("debt_equity"), m.get("eps_cagr_all")
-    both = None if pe is None or pb is None else pe * pb
-    return [
-        _rule("Price under 15 times a year's profit", pe, None if pe is None else 0 < pe <= 15, _times(pe)),
-        _rule("Cheap on both profit and assets (price-to-profit × price-to-assets under 22.5)", both,
-              None if both is None else 0 < both <= 22.5, NOT_KNOWN if both is None else f"it is {both:,.0f}"),
-        _rule("Borrowing under half its own money", de, None if lender or de is None else de <= 0.5, _debt(de, lender)),
-        _rule("Made a profit in every year shown", len(profits), None if not profits else all(p > 0 for p in profits),
-              f"{sum(p > 0 for p in profits)} of {len(profits)} years" if profits else NOT_KNOWN),
-        _rule("Paid a dividend in each of the last 5 years", dividend_years, dividend_years >= 5, f"{dividend_years} of 5 years"),
-        _rule("Profit per share growing 3%+ a year", g, None if g is None else g >= 0.03, _growth(g)),
-    ]
+BUFFETT_POINTS = (25, 15, 20, 10, 20, 10)       # in the order of the rules below: ROE, debt, margin, growth, cash, price
+BUFFETT_PASS, MIN_RULES = 70, 3
 
 
-def lynch(m: dict, institutions: float | None, lender: bool) -> list[dict]:
-    pe, g, de = m.get("pe"), m.get("eps_cagr_all"), m.get("debt_equity")
-    peg = pe / (g * 100) if pe and g and g > 0 else None
-    return [
-        _rule("Price fair for its growth (price-to-profit no higher than its growth rate)", peg,
-              None if pe is None or g is None else (peg is not None and peg <= 1),
-              f"{peg:.2f} times what its growth justifies" if peg is not None else ("profit is not growing" if g is not None and g <= 0 else NOT_KNOWN)),
-        _rule("Profit growing 10-25% a year: fast, but not too fast to last", g, None if g is None else 0.10 <= g <= 0.25, _growth(g)),
-        _rule("Borrowing under a third of its own money", de, None if lender or de is None else de <= 0.33, _debt(de, lender)),
-        _rule("Big investors (funds, insurers) own under 60%: room for more buyers", institutions,
-              None if institutions is None else institutions < 0.60, NOT_KNOWN if institutions is None else f"they own {institutions:.0%}"),
-    ]
-
-
-def buffett(m: dict, value: dict | None, lender: bool) -> list[dict]:
+def buffett(m: dict, value: dict | None, lender: bool) -> dict:
     roe, de, om, omc = m.get("roe"), m.get("debt_equity"), m.get("operating_margin"), m.get("operating_margin_change_2y")
     pg, fcf = m.get("profit_cagr_all"), m.get("fcf_conversion")
     from stock_research import valuation
@@ -78,7 +55,7 @@ def buffett(m: dict, value: dict | None, lender: bool) -> list[dict]:
               f", {'down' if omc < 0 else 'up'} {abs(omc) * 100:.1f} paise in 2 years"))
     cash = (LENDER if lender else NOT_KNOWN if fcf is None else
             f"{fcf:.0%}: more cash went out than came in" if fcf < 0 else f"{fcf:.0%} of its profit")
-    return [
+    rules = [
         _rule("Earns 15%+ a year on its own money (return on equity)", roe, None if roe is None else roe >= 0.15, _pct(roe)),
         _rule("Borrowing under half its own money", de, None if lender or de is None else de <= 0.5, _debt(de, lender)),
         _rule("Keeps 15+ paise of each ₹1 of sales as operating profit, and that is not shrinking", om,
@@ -88,10 +65,61 @@ def buffett(m: dict, value: dict | None, lender: bool) -> list[dict]:
         _rule("Priced sensibly against its worth", None, sensible,
               "worth not worked out" if sensible is None else ("yes" if sensible else "the price is well above its worth")),
     ]
+    for r, pts in zip(rules, BUFFETT_POINTS):
+        r["points"] = pts
+    checked = [r for r in rules if r["pass"] is not None]
+    got, of = sum(r["points"] for r in checked if r["pass"]), sum(r["points"] for r in checked)
+    score = round(100 * got / of) if of else None
+    breaker = ("return on equity under 15%" if rules[0]["pass"] is False else
+               "borrowing more than half its own money" if rules[1]["pass"] is False else None)
+    ok = None if len(checked) < MIN_RULES else breaker is None and score >= BUFFETT_PASS
+    if breaker and len(checked) < MIN_RULES:
+        ok = False
+    return {"rules": rules, "passed": sum(r["pass"] is True for r in rules), "out_of": len(checked), "score": score,
+            "pass": ok, "breaker": breaker}
+
+
+CAN_YEARS, CAN_MIN_YEARS, CAN_GROWTH, CAN_ROE = 10, 5, 0.10, 0.15
+GST_YEARS = (2017, 2018)                        # fiscal years ending March: sales growth not comparable (excise, then GST)
+
+
+def coffee_can(hist, lender: bool) -> dict:
+    """{'pass': bool | None, 'years', 'label', 'rows': [{year, sales_growth, roe, ok, sales_growth_skipped}]} over the last 10 years."""
+    import pandas as pd
+    if hist is None or len(hist) == 0:
+        return {"pass": None, "years": 0, "label": "no yearly results", "rows": []}
+    h = hist.sort_index()
+    window = h.iloc[-CAN_YEARS:]
+    rows = []
+    for when, r in window.iterrows():
+        pos = h.index.get_loc(when)
+        prev = h.iloc[pos - 1] if pos > 0 and (when - h.index[pos - 1]).days <= 400 else None
+        skipped = when.year in GST_YEARS
+        growth = None
+        if prev is not None and pd.notna(r.get("sales")) and pd.notna(prev.get("sales")) and prev["sales"] > 0:
+            growth = r["sales"] / prev["sales"] - 1
+        eq, np_ = r.get("equity"), r.get("net_profit")
+        roe = None if pd.isna(eq) or pd.isna(np_) else (np_ / eq if eq > 0 else float("-inf"))
+        checks = [roe >= CAN_ROE] if roe is not None else []
+        if not lender and not skipped and growth is not None:
+            checks.append(growth >= CAN_GROWTH)
+        rows.append({"year": when.year, "sales_growth": growth, "roe": None if roe == float("-inf") else roe,
+                     "negative_equity": roe == float("-inf"), "ok": all(checks) if checks else None,
+                     "sales_growth_skipped": skipped and not lender})
+    years = len(rows)
+    if years < CAN_MIN_YEARS:
+        return {"pass": None, "years": years, "label": "too new", "rows": rows}
+    ok = None if not any(r["ok"] is not None for r in rows) else all(r["ok"] is not False for r in rows)
+    return {"pass": ok, "years": years, "label": f"{years} of {CAN_YEARS} years", "rows": rows}
+
+
+def _history(symbol: str):
+    from stock_research import annual_results
+    return annual_results.history(symbol)
 
 
 def run(symbol: str, kind: str = "stock", value: dict | None = None) -> dict | None:
-    """{'graham'|'lynch'|'buffett': {'rules', 'passed', 'out_of'}} for one share, or None without stored numbers."""
+    """{'buffett': {...}, 'coffee_can': {...}} for one share, or None without stored numbers."""
     if kind in ("reit", "etf", "bond_fund", "index"):        # trusts and funds: these company checklists do not apply
         return None
     rows = fundamentals.load_metrics(symbol)
@@ -102,18 +130,14 @@ def run(symbol: str, kind: str = "stock", value: dict | None = None) -> dict | N
     from stock_research import valuation
     lender = kind in LENDER_KINDS or bool(valuation.LENDER_WORDS.search(" ".join(
         x for x in (info.get("sector"), info.get("industry"), valuation._nse_industry(symbol)) if x)))
-    inc = fundamentals.load_statement(symbol, "income")
-    profits = [float(x) for x in fundamentals.series(inc, "Net Income Common Stockholders", "Net Income")]
-    divs = fundamentals.load_dividends(symbol)
-    years = {d.year for d in divs.index} if len(divs) else set()
-    last = max(years) if years else 0
-    dividend_years = sum(1 for y in range(last - 4, last + 1) if y in years) if years else 0
-    out = {"graham": graham(m, profits, dividend_years, lender), "lynch": lynch(m, info.get("heldPercentInstitutions"), lender),
-           "buffett": buffett(m, value, lender)}
-    return {k: {"rules": v, "passed": sum(r["pass"] is True for r in v), "out_of": sum(r["pass"] is not None for r in v)} for k, v in out.items()}
+    try:
+        hist = _history(symbol)
+    except Exception:
+        hist = None
+    return {"buffett": buffett(m, value, lender), "coffee_can": coffee_can(hist, lender)}
 
 
-NAMES = {"graham": "Graham", "lynch": "Lynch", "buffett": "Buffett"}
+NAMES = {"buffett": "Buffett", "coffee_can": "Coffee Can"}
 
 
 def checklist_lines(c: dict | None) -> list[str]:
