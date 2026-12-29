@@ -49,7 +49,8 @@ def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Se
                 unpriced += 1
                 continue
             hist = history_fn(symbol, start.date().isoformat())
-            lender = bool(lender_fn and lender_fn(symbol))
+            no_sales = hist is not None and len(hist) > 0 and hist["sales"].isna().all()     # banks file no sales figure
+            lender = bool(lender_fn and lender_fn(symbol)) or no_sales
             c = checklists.coffee_can(hist, lender)
             key = "unknown" if c["pass"] is None else "pass" if c["pass"] else "fail"
             groups[key].append(p1 / p0 - 1 - COST)
@@ -132,12 +133,15 @@ def summary(r: dict | None, short: bool = False) -> str:
         from stock_research import verdict
         if not r:
             return "Not yet tested on past data."
+        if r.get("kept") is None:
+            return "Past test undecided: adjustment on."
         on = "on" if r.get("kept") else "on by your choice" if verdict.OWNER_KEEPS_ON else "off"
         return f"Past test {r.get('wins', 0)} of {r.get('judged', 0)} years: adjustment {on}."
     if not r:
         return "Not tested on past data yet."
     if r.get("kept") is None:
-        return f"Past test ({r['at'][:10]}): too few members had prices to judge any start year, so it decided nothing."
+        return (f"Past test ({r['at'][:10]}): no start year could be judged (under 5 passes or under 5 others, or too few members "
+                "with prices), so it decided nothing and the adjustment stays on.")
     from stock_research import verdict
     state = ("on" if r["kept"] else "on by your choice (the test alone would turn it off)" if verdict.OWNER_KEEPS_ON
              else "off")

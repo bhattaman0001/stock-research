@@ -225,3 +225,21 @@ def test_chat_lines_say_whether_the_adjustment_applies():                       
     investor_backtest.save({"years": [], "wins": 4, "judged": 9, "kept": False})
     lines = checklists.checklist_lines({"coffee_can": {"pass": None, "label": "too new", "rows": []}})
     assert any(l.startswith("Past test (") and "4 of 9" in l for l in lines)
+
+
+def test_an_incomplete_fetch_waits_a_day_before_retrying(monkeypatch):           # review: retry storm
+    from datetime import date
+    from stock_research import annual_results, research
+    asked = []
+    monkeypatch.setattr(annual_results, "fetch", lambda s, years=None: asked.append(s) or 11)
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-12-29T09:00:00", "saved": 11, "complete": False})
+    research._refresh_annual("SAMEDAY", today=date(2026, 12, 29))
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-12-27T09:00:00", "saved": 11, "complete": False})
+    research._refresh_annual("LATER", today=date(2026, 12, 29))
+    assert asked == ["LATER"]
+
+
+def test_a_failing_yearly_results_step_does_not_stop_the_analysis(monkeypatch):  # review: uncaught errors
+    from stock_research import annual_results, research
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: (_ for _ in ()).throw(RuntimeError("database is locked")))
+    assert research._refresh_annual("X") == 0

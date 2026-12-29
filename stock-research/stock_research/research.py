@@ -472,16 +472,24 @@ def new_figures(card: dict, symbol: str, df) -> None:
 ANNUAL_STALE_DAYS = 90
 
 
+RETRY_INCOMPLETE_DAYS = 1
+
+
 def _refresh_annual(symbol: str, today=None) -> int | None:
-    """Fetch NSE's yearly results (last 12 years) when never fetched, older than 90 days, or last left incomplete (some filings
-    failed to load). An empty answer is recorded too, so it is not asked again on every view. Returns rows saved, or None when
-    the stored copy was fresh."""
+    """Fetch NSE's yearly results (last 12 years) when never fetched, older than 90 days, or left incomplete a day or more ago (a
+    filing that always fails is then tried once a day, not on every view). An empty answer is recorded too. Returns rows saved,
+    None when the stored copy was fresh, and 0 on any error (Coffee Can is then not known; the analysis goes on)."""
     from datetime import date, datetime
     from stock_research import annual_results
-    last = annual_results.last_fetch(symbol)
-    if last and last["complete"] and ((today or date.today()) - datetime.fromisoformat(last["at"]).date()).days <= ANNUAL_STALE_DAYS:
-        return None
-    return annual_results.fetch(symbol, years=12)
+    try:
+        last = annual_results.last_fetch(symbol)
+        if last:
+            age = ((today or date.today()) - datetime.fromisoformat(last["at"]).date()).days
+            if age <= (ANNUAL_STALE_DAYS if last["complete"] else RETRY_INCOMPLETE_DAYS - 1):
+                return None
+        return annual_results.fetch(symbol, years=12)
+    except Exception:
+        return 0
 
 
 def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, progress=None) -> dict:

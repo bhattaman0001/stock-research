@@ -77,14 +77,13 @@ def test_a_year_needs_five_in_each_group_to_be_judged():                        
     assert out["judged"] == 0 and out["kept"] is None and all(not y["judged"] for y in out["years"])
 
 
-def test_lenders_come_from_the_lender_rule_not_missing_sales():                 # 6
-    h = _hist(0.25)
-    h["sales"] = float("nan")
-    hists = {"NOSALES": h, "BAD": _hist(0.05)}
-    out = _run(hists, {"NOSALES": 0.2, "BAD": 0.05}, lender_fn=lambda s: False)
-    assert out["years"][0]["passes"] == 0 and out["years"][0]["unknown"] == 1
-    out = _run(hists, {"NOSALES": 0.2, "BAD": 0.05}, lender_fn=lambda s: s == "NOSALES")
-    assert out["years"][0]["passes"] == 1
+def test_lenders_come_from_the_lender_rule_or_missing_sales():                   # 6
+    slow = _hist(0.25)
+    slow["sales"] = 100.0                                                          # sales known but flat: fails as a company
+    out = _run({"BANKLIKE": slow, "BAD": _hist(0.05)}, {"BANKLIKE": 0.2, "BAD": 0.05}, lender_fn=lambda s: False, years=[2015])
+    assert out["years"][0]["passes"] == 0
+    out = _run({"BANKLIKE": slow, "BAD": _hist(0.05)}, {"BANKLIKE": 0.2, "BAD": 0.05}, lender_fn=lambda s: s == "BANKLIKE", years=[2015])
+    assert out["years"][0]["passes"] == 1                                          # the rule says lender: return on equity only
 
 
 def test_a_stale_start_price_leaves_the_share_out():                             # 8
@@ -92,3 +91,16 @@ def test_a_stale_start_price_leaves_the_share_out():                            
     px.loc[pd.Timestamp("2015-07-01"):, "BAD"] = float("nan")                     # stopped trading two months before the start
     out = _run({"GOOD": _hist(0.25), "BAD": _hist(0.05)}, {}, px=px)
     assert out["years"][0]["unpriced"] == 1 and out["years"][0]["rest"] == 0
+
+
+def test_a_lender_unknown_to_the_rule_is_still_caught_by_missing_sales():       # review: old lenders
+    h = _hist(0.25)
+    h["sales"] = float("nan")
+    out = _run({"OLDBANK": h, "BAD": _hist(0.05)}, {"OLDBANK": 0.2, "BAD": 0.05}, lender_fn=lambda s: False, years=[2015])
+    assert out["years"][0]["passes"] == 1
+
+
+def test_summaries_when_no_year_could_be_judged():                               # review: kept None
+    r = {"at": "2026-12-29T22:00:00", "wins": 0, "judged": 0, "kept": None}
+    assert "undecided" in investor_backtest.summary(r, short=True) and "adjustment on" in investor_backtest.summary(r, short=True)
+    assert "under 5" in investor_backtest.summary(r)

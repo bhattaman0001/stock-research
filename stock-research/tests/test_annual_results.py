@@ -175,3 +175,12 @@ def test_a_real_jump_in_the_newest_year_is_kept():                              
     annual_results.fetch("TTT", get=_fake(rows, det))
     h = annual_results.history("TTT", stmt_fn=lambda s, k: pd.DataFrame())
     assert pd.notna(h.loc[pd.Timestamp("2018-03-31"), "equity"])
+
+
+def test_fast_real_growth_is_not_a_unit_slip():                                   # review: band too wide
+    rows = _years("Non-Consolidated", range(2014, 2019), 0)
+    sales = {"2014": "1000000", "2015": "5000000", "2016": "30000000", "2017": "150000000", "2018": "400000000"}
+    det = {r["seqNumber"]: _detail(sales[r["seqNumber"]], "100000", "80472", "3207187") for r in rows}
+    annual_results.fetch("FAST", get=_fake(rows, det))
+    h = annual_results.history("FAST", stmt_fn=lambda s, k: pd.DataFrame())
+    assert h["sales"].notna().all()

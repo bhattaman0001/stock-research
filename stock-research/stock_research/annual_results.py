@@ -24,6 +24,7 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS annual_results (
 CREATE TABLE IF NOT EXISTS annual_fetches (symbol TEXT PRIMARY KEY, at TEXT, saved INTEGER, complete INTEGER)"""
 LAKH_TO_CRORE = 0.01
 PROFIT_KEYS = ("re_pl_own_par", "re_net_profit", "re_con_pro_loss", "re_proloss_ord_act")
+SLIP_RATIO = 30                 # a lakh/crore slip is 100x; real business changes stay well inside 30x
 FILED_FALLBACK_DAYS = 60        # no broadcast date: assume public 60 days after the year end (results are due within 60 days)
 
 
@@ -141,16 +142,16 @@ def _yf_years(symbol: str, stmt_fn) -> pd.DataFrame:
 
 
 def _drop_unit_slips(out: pd.DataFrame) -> pd.DataFrame:
-    """A year whose equity or sales is under a fifth or over 5 times the median of its neighbours (2 years each side, at least one
-    on each side) is a unit slip in that filing (crore given as lakh, or the reverse): the whole year is left out (unknown), since
-    one filing's units are wrong for every figure in it. The first and last years are never judged, so a real jump stays."""
+    """A year whose equity or sales is under 1/30 or over 30 times the median of its neighbours (2 years each side) is a unit slip
+    in that filing (lakh and crore differ 100 times; real growth, even 5 times in two years, stays inside the band): the whole year
+    is left out (unknown), since one filing's units are wrong for every figure in it. The first and last years are never judged."""
     out = out.copy()
     for i in range(1, len(out) - 1):
         for col in ("equity", "sales"):
             s = out[col]
             near = pd.concat([s.iloc[max(0, i - 2):i], s.iloc[i + 1:i + 3]]).dropna()
             v = s.iloc[i]
-            if len(near) >= 2 and pd.notna(v) and v > 0 and near.median() > 0 and not 0.2 <= v / near.median() <= 5:
+            if len(near) >= 2 and pd.notna(v) and v > 0 and near.median() > 0 and not 1 / SLIP_RATIO <= v / near.median() <= SLIP_RATIO:
                 out.iloc[i, [out.columns.get_loc(c) for c in ("sales", "net_profit", "equity")]] = None
                 break
     return out
