@@ -12,6 +12,7 @@ standalone, so a series never mixes the two.
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -57,7 +58,7 @@ def fetch(symbol: str, get=None, years: int | None = None) -> int:
     `years`: only the newest that many years of one basis (about 12 calls instead of 40)."""
     get = get or _get
     try:
-        rows = get(f"/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual")
+        rows = get(f"/api/corporates-financial-results?index=equities&symbol={quote(symbol)}&period=Annual")
     except Exception:
         return 0
     newest: dict = {}

@@ -113,3 +113,12 @@ def test_yfinance_years_not_added_to_a_standalone_series():
     bal = pd.DataFrame({when: {"Stockholders Equity": 9e12}})
     h = annual_results.history("HHH", stmt_fn=lambda s, k: {"income": inc, "balance": bal}[k])
     assert when not in h.index
+
+
+def test_a_symbol_with_an_ampersand_is_encoded():
+    asked = []
+    def get(path):
+        asked.append(path)
+        return []
+    annual_results.fetch("M&M", get=get)
+    assert "symbol=M%26M&" in asked[0]
