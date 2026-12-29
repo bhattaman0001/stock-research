@@ -126,8 +126,14 @@ def load() -> dict | None:
     return _cache["value"]
 
 
-def summary(r: dict | None) -> str:
-    """One line for the card: the past test's result, or that it has not been run."""
+def summary(r: dict | None, short: bool = False) -> str:
+    """One line for the card: the past test's result, or that it has not been run. short: a few words, for the report."""
+    if short:
+        from stock_research import verdict
+        if not r:
+            return "Not yet tested on past data."
+        on = "on" if r.get("kept") else "on by your choice" if verdict.OWNER_KEEPS_ON else "off"
+        return f"Past test {r.get('wins', 0)} of {r.get('judged', 0)} years: adjustment {on}."
     if not r:
         return "Not tested on past data yet."
     if r.get("kept") is None:

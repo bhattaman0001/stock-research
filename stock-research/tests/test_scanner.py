@@ -174,3 +174,19 @@ def test_clicking_a_row_opens_that_name_as_a_full_analysis(monkeypatch):
     assert st.session_state["pick_round"] == 1                       # tables start fresh next time, with no row still selected
     sidebar_tools._open_full("Some Fund", "fund", ("code", 150797))
     assert st.session_state["open_exact"] == ("code", 150797)       # that very fund opens, with no 'pick the one you mean'
+
+
+def test_the_scan_call_sees_the_same_investor_checks_as_the_card(monkeypatch):     # 9
+    from stock_research import annual_results, checklists, verdict
+    monkeypatch.setattr(market_data, "load_prices", lambda s: rising_prices())
+    monkeypatch.setattr(fundamentals, "load_info", lambda s: {"sector": "Industrials"})
+    monkeypatch.setattr(fundamentals, "analyse_stock", lambda s, sec, man: {"quality": {"score": 72}, "red_flags": [],
+                                                                             "metrics": [{"metric": "roe", "value": 0.2}]})
+    monkeypatch.setattr(valuation, "fair_value", lambda s, p, k, **kw: {"ok": False, "why": "x"})
+    monkeypatch.setattr(annual_results, "history", lambda s, **kw: __import__("pandas").DataFrame())
+    seen = []
+    real = verdict.decide
+    monkeypatch.setattr(verdict, "decide", lambda card: seen.append(card) or real(card))
+    scanner.check({"symbol": "ABC", "name": "Abc", "industry": "x"}, refresh=False)
+    ck = seen[0]["checklists"]
+    assert set(ck) == {"buffett", "coffee_can"} and ck["coffee_can"]["label"] == "no yearly results"

@@ -236,3 +236,10 @@ def test_rupee_amounts_have_one_rupee_sign_and_indian_grouping():
 
 def test_a_change_that_rounds_to_nothing_reads_0_percent_not_minus_0():
     assert report._pct(-0.003, True) == "0%" and report._pct(0.004, True) == "0%" and report._pct(-0.02, True) == "-2%"
+
+
+def test_the_checks_section_says_whether_the_adjustment_applies():              # 13
+    from stock_research import investor_backtest, report
+    investor_backtest.save({"years": [], "wins": 4, "judged": 9, "kept": False})
+    sec = report._checks({"checklists": {"coffee_can": {"pass": None, "label": "too new", "rows": []}}})
+    assert any("4 of 9" in l for l in sec["lines"])

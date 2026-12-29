@@ -191,4 +191,9 @@ def checklist_lines(c: dict | None) -> list[str]:
         out.append(f"Coffee Can check (Python rules): {summary('coffee_can', k).removeprefix('Coffee Can').lstrip(': ')}"
                    + (f"; failing years: {'; '.join(bad)}" if bad else "")
                    + " (sales growth 10%+ and return on equity 11%+ every year).")
+    from stock_research import investor_backtest
+    try:
+        out.append(investor_backtest.summary(investor_backtest.load()))
+    except Exception:
+        pass
     return out

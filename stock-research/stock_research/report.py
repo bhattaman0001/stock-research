@@ -180,7 +180,10 @@ def _checks(card) -> dict | None:
     ck = card.get("checklists")
     if not ck:
         return None
-    return _section("checks", "Famous investors' checks", lines=[" · ".join(checklists.summary(k, r) for k, r in ck.items())])
+    from stock_research import investor_backtest
+    past = investor_backtest.load()
+    return _section("checks", "Famous investors' checks", lines=[" · ".join(checklists.summary(k, r) for k, r in ck.items())]
+                    + ([investor_backtest.summary(past, short=True)] if past else []))
 
 
 def _risks(card) -> dict | None:

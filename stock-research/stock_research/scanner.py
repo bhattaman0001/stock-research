@@ -66,6 +66,17 @@ def _statements_fresh(symbol: str) -> bool:
     return bool(at) and datetime.fromisoformat(at[:19]) > datetime.now() - timedelta(days=STATEMENTS_DAYS)
 
 
+def _investor_checks(symbol: str, metrics: dict, val: dict | None, lender: bool) -> dict | None:
+    """Buffett and Coffee Can from what is stored (no NSE calls), so the scan's long-run call matches the card's. No stored yearly
+    results: Coffee Can is not known and the call is unchanged."""
+    from stock_research import annual_results, checklists
+    try:
+        lender = lender or checklists.is_lender(symbol)
+        return {"buffett": checklists.buffett(metrics, val, lender), "coffee_can": checklists.coffee_can(annual_results.history(symbol), lender)}
+    except Exception:
+        return None
+
+
 def check(m: dict, refresh: bool = True) -> dict:
     """The three tests for one share. Never raises: a share whose data could not be fetched is returned with 'error'."""
     sym = m["symbol"]
@@ -101,7 +112,8 @@ def check(m: dict, refresh: bool = True) -> dict:
                    return_6m=float(price / df["close"].iloc[-verdict.DAYS_6M - 1] - 1) if len(df) > verdict.DAYS_6M else None)
         metrics = {r["metric"]: r["value"] for r in res.get("metrics", [])}
         long_run = verdict.decide({"kind": "bank" if pb else "stock", "quality": {"score": score}, "flags": flags, "value": val, "snap": snap,
-                                   "metrics": metrics, "sector": sector, "industry": m.get("industry", "")})
+                                   "metrics": metrics, "sector": sector, "industry": m.get("industry", ""),
+                                   "checklists": _investor_checks(sym, metrics, val, pb)})
         row.update(long_call=long_run["call"] if long_run else None, long_hold=long_run["hold"] if long_run else "",
                    debt_equity=metrics.get("debt_equity"), lender=pb,
                    equity_to_assets=metrics.get("equity_to_assets") or (fundamentals.equity_to_assets(sym) if pb else None))

@@ -218,3 +218,10 @@ def test_coffee_can_window_is_the_last_ten_fiscal_years_not_ten_rows():         
     h = _hist(13, start=2014).drop([pd.Timestamp("2016-03-31"), pd.Timestamp("2019-03-31")])   # 11 rows, FY2014-FY2026, 2 gaps
     c = checklists.coffee_can(h, lender=False)
     assert min(r["year"] for r in c["rows"]) == 2017 and c["label"] == "8 of 10 years"
+
+
+def test_chat_lines_say_whether_the_adjustment_applies():                         # 13
+    from stock_research import investor_backtest
+    investor_backtest.save({"years": [], "wins": 4, "judged": 9, "kept": False})
+    lines = checklists.checklist_lines({"coffee_can": {"pass": None, "label": "too new", "rows": []}})
+    assert any(l.startswith("Past test (") and "4 of 9" in l for l in lines)
