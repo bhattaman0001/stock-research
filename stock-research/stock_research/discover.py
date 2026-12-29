@@ -20,7 +20,6 @@ from stock_research.bond_research import after_tax
 from stock_research.nse_data import _num
 
 TOP = 5
-BOND_TOP = 10
 BOND_MIN_TRADED = 1e5                  # ₹1 lakh traded today: below this the last price may be days old
 BOND_MAX_YTM = 0.20                    # above 20% a year the price is stale or the market expects a default: left out
 BOND_SPREAD = {"AAA": 0.0, "AA": 0.01, "A": 0.03}   # extra yield over the government bond each series should pay to be worth it
@@ -200,7 +199,8 @@ _RATING = re.compile(r"\b(AAA|AA[+-]?|A[+-]?)(?![A-Z+-])")
 
 def series_of(rating_text: str) -> tuple[str, str] | None:
     """('AA', 'AA-') for 'AA-/Stable, AA/Stable': the lowest rating any agency gives, and its series; None outside A to AAA."""
-    found = _RATING.findall((rating_text or "").upper().replace("BBB", "").replace("BB", ""))
+    rating_text = re.sub(r"\+\++", "+", rating_text or "")          # NSE's data sometimes has 'AA++': read as AA+
+    found = _RATING.findall(rating_text.upper().replace("BBB", "").replace("BB", ""))
     if not found or re.search(r"\b(BBB|BB|B|C|D)[+-]?\b", (rating_text or "").upper()):
         return None
     rank = ["AAA", "AA+", "AA", "AA-", "A+", "A", "A-"]
@@ -222,39 +222,47 @@ def _traded_bonds() -> list[dict]:
     return d.get("data", d) if isinstance(d, dict) else d
 
 
-def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: date | None = None, n: int = BOND_TOP) -> dict[str, list[dict]]:
+def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: date | None = None) -> dict:
+    """{'rows': every A, AA and AAA bond traded on NSE today, best after-tax yield first within each series;
+    'left_out': counts of those not shown and why}. Thin ones (under ₹1 lakh traded: the price may be days old) are kept, marked,
+    and a Wait. Bonds maturing within 3 months and yields above 20% (stale price or an expected default) are left out."""
     today, names = today or date.today(), (names_fn or bond_names)()
-    groups: dict[str, list[dict]] = {s: [] for s in SERIES}
+    out, left = [], {"below_a": 0, "unrated": 0, "high_yield": 0, "maturing": 0}
     for r in (rows_fn or _traded_bonds)():
-        s = series_of(r.get("credit_rating") or "")
-        price, coupon, face, traded = _num(r.get("ltP")), _num(r.get("coupr")), _num(r.get("face_value")), _num(r.get("trdValcsv"))
+        text = (r.get("credit_rating") or "").strip()
+        s = series_of(text)
+        if not s:
+            left["unrated" if not text or text in ("-", "NA") else "below_a"] += 1
+            continue
+        price, coupon, face, traded = _num(r.get("ltP")), _num(r.get("coupr")), _num(r.get("face_value")), _num(r.get("trdValcsv")) or 0.0
         try:
             matures = datetime.strptime(r["maturity_date"], "%d-%b-%Y").date()
         except (KeyError, TypeError, ValueError):
+            left["maturing"] += 1
             continue
         years = (matures - today).days / 365.25
-        if not s or not price or not face or coupon is None or years < 0.25 or (traded or 0) < BOND_MIN_TRADED:
+        if years < 0.25:
+            left["maturing"] += 1
+            continue
+        if not price or not face or coupon is None:
+            left["high_yield"] += 1
             continue
         since_last = 1 - (years % 1)                    # share of the year since the last yearly coupon
         accrued = face * coupon / 100 * since_last if years % 1 > 1e-6 else 0.0
         # the exchange quotes the clean price; the buyer also pays the interest built up since the last coupon
         y = fixed_income.ytm(fixed_income.Bond(kind="corporate", face=face, coupon_pct=coupon, price=price + accrued, years=years, freq=1))
         if y is None or y <= 0 or y > BOND_MAX_YTM:
+            left["high_yield"] += 1
             continue
         series, rating = s
         spread = y - gsec if gsec else None
-        good = spread is not None and spread >= BOND_SPREAD[series]
+        thin = traded < BOND_MIN_TRADED
+        good = spread is not None and spread >= BOND_SPREAD[series] and not thin
         call = ("Buy a small part" if series == "A" else "Buy") if good else "Wait"
-        groups[series].append({"symbol": r["symbol"], "name": names.get(r["symbol"], r["symbol"]), "rating": rating,
-                               "agencies": r.get("rating_agency") or "", "coupon": coupon / 100, "ytm": y, "after_tax": after_tax(y * 100, slab),
-                               "spread": spread, "matures": matures, "years": years, "price": price, "face": face, "traded": traded,
-                               "minimum": price + accrued,          # the smallest buy on the exchange: one bond, with built-up interest
-                               "call": call})
-    best: dict = {}
-    for k, g in groups.items():                         # one bond per borrower, so the list shows different borrowers
-        seen, best[k] = set(), []
-        for b in sorted(g, key=lambda x: -x["after_tax"]):
-            if b["name"] not in seen:
-                seen.add(b["name"]); best[k].append(b)
-        best[k] = best[k][:n]
-    return best
+        out.append({"symbol": r["symbol"], "name": names.get(r["symbol"], r["symbol"]), "series": series, "rating": rating,
+                    "agencies": r.get("rating_agency") or "", "coupon": coupon / 100, "ytm": y, "after_tax": after_tax(y * 100, slab),
+                    "spread": spread, "matures": matures, "years": years, "price": price, "face": face, "traded": traded,
+                    "thin": thin, "minimum": price + accrued,          # the smallest buy on the exchange: one bond, with built-up interest
+                    "call": call})
+    order = {k: i for i, k in enumerate(SERIES)}
+    return {"rows": sorted(out, key=lambda b: (order[b["series"]], -b["after_tax"])), "left_out": left}

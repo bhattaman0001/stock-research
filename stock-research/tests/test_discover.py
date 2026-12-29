@@ -54,15 +54,24 @@ def test_bonds_are_kept_only_in_the_a_aa_and_aaa_series_with_python_worked_yield
          "credit_rating": "AA/Stable", "trdValcsv": 500000},
         {"symbol": "OLD", "ltP": "1000", "coupr": "9.0", "face_value": "1000", "maturity_date": "25-Dec-2025",
          "credit_rating": "AAA/Stable", "trdValcsv": 500000}]
-    out = discover.bonds(slab=30.0, gsec=0.07, rows_fn=lambda: rows, names_fn=lambda: {"AA1": "Some Finance Ltd", "AA2": "Some Finance Ltd"},
+    rows += [{"symbol": "THIN", "ltP": "1000", "coupr": "9.0", "face_value": "1000", "maturity_date": "25-Jun-2029",
+              "credit_rating": "AA/Stable", "trdValcsv": 2000},
+             {"symbol": "PP", "ltP": "1000", "coupr": "9.0", "face_value": "1000", "maturity_date": "25-Jun-2029",
+              "credit_rating": "AA++/STABLE, AA++/STABLE", "trdValcsv": 500000},
+             {"symbol": "JUNK", "ltP": "400", "coupr": "9.0", "face_value": "1000", "maturity_date": "25-Jun-2028",
+              "credit_rating": "A/Stable", "trdValcsv": 500000}]
+    res = discover.bonds(slab=30.0, gsec=0.07, rows_fn=lambda: rows, names_fn=lambda: {"AA1": "Some Finance Ltd", "AA2": "Some Finance Ltd"},
                          today=date(2026, 12, 25))
-    assert set(out) == {"AAA", "AA", "A"} and not any(r["symbol"] in ("BBB1", "OLD") for g in out.values() for r in g)
-    aa = out["AA"][0]
-    assert aa["name"] == "Some Finance Ltd" and aa["rating"] == "AA-" and abs(aa["ytm"] - 0.10) < 0.002   # the lowest rating counts; at face value it yields its coupon
+    by = {r["symbol"]: r for r in res["rows"]}
+    assert set(by) == {"AAA1", "AA1", "A1", "AA2", "THIN", "PP"}                       # both Some Finance bonds kept; BBB, maturing, junk out
+    aa = by["AA1"]
+    assert aa["name"] == "Some Finance Ltd" and aa["series"] == "AA" and aa["rating"] == "AA-" and abs(aa["ytm"] - 0.10) < 0.002
     assert abs(aa["after_tax"] - aa["ytm"] * 100 * (1 - 0.3 * 1.04)) < 1e-9
-    assert [r["symbol"] for r in out["AA"]] == ["AA1"]                                 # one bond per borrower: its best
     assert round(aa["minimum"]) == 1050      # one bond: ₹1,000 plus half a year of 10% interest built up since its last coupon
-    assert out["AAA"][0]["call"] == "Buy" and out["A"][0]["call"] == "Buy a small part"
+    assert by["AAA1"]["call"] == "Buy" and by["A1"]["call"] == "Buy a small part"
+    assert by["THIN"]["thin"] and by["THIN"]["call"] == "Wait" and not by["AA1"]["thin"]
+    assert by["PP"]["rating"] == "AA+"
+    assert res["left_out"] == {"below_a": 1, "unrated": 0, "high_yield": 1, "maturing": 1}
 
 
 def test_a_trust_list_uses_the_reit_rules():

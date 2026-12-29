@@ -27,3 +27,23 @@ def test_etf_tab_lists_every_etf_and_says_how_many(monkeypatch):
     assert len(df) == len(ETF_ROWS) and {"ETF", "Group", "Traded today (₹ cr)", "1-year return", "Call"} <= set(df.columns)
     assert df["1-year return"].dtype.kind == "f"
     assert f"NSE lists {len(ETF_ROWS)} ETFs: all {len(ETF_ROWS)} shown (1 thinly traded" in _captions(at)
+
+
+def test_bond_tab_lists_every_a_to_aaa_bond_and_counts_the_rest(monkeypatch):
+    from datetime import date
+    from stock_research import sidebar_tools
+    rows = [{"symbol": f"B{i}", "name": "Same Issuer Ltd", "series": "AA", "rating": "AA", "ytm": 0.09, "after_tax": 6.2, "spread": 0.02,
+             "matures": date(2029, 6, 25), "minimum": 1000.0, "traded": 2000.0 if i == 0 else 5e5, "thin": i == 0, "call": "Wait" if i == 0 else "Buy"}
+            for i in range(3)]
+    monkeypatch.setattr(discover, "bonds", lambda slab, gsec: {"rows": rows, "left_out": {"below_a": 4, "unrated": 2, "high_yield": 1, "maturing": 3}})
+    sidebar_tools._bond_list.clear()
+    def run():
+        from stock_research import sidebar_tools
+        sidebar_tools._bonds_tab(30.0, 0.07)
+    at = AppTest.from_function(run, default_timeout=30).run()
+    assert not at.exception
+    df = at.dataframe[0].value
+    assert len(df) == 3 and {"Borrower", "Rating", "Yield", "After your tax", "Traded today (₹ lakh)", "Call"} <= set(df.columns)
+    assert df["Yield"].dtype.kind == "f"
+    t = _captions(at)
+    assert "3 rated A to AAA shown (1 thinly traded)" in t and "4 rated below A" in t and "3 maturing within 3 months" in t

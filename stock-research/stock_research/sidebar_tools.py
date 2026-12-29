@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 import streamlit as st
 from stock_research import market_data, portfolio, products
-from stock_research.card_view import _amt, _money  # noqa: F401
+from stock_research.card_view import _amt
 
 
 TAX_SLABS = {0: "0% · income up to ₹12 lakh (no tax after the rebate)", 5: "5% · ₹4-8 lakh part of income", 10: "10% · ₹8-12 lakh",
@@ -594,6 +594,37 @@ GROUP_NAME = {"broad": "Broad market", "sector": "Sector / theme", "internationa
               "debt": "Debt and liquid"}
 
 
+def _bonds_tab(slab: float, gsec: float | None) -> None:
+    """Bonds in Find investments: every A, AA and AAA bond traded on NSE today in one sortable list, with what was left out and why."""
+    c = st.columns([4, 1], vertical_alignment="center")
+    c[0].caption("Bonds traded on NSE today, rated A and above. Yield if held to maturity, worked out from today's price, coupon and "
+                 "maturity; after your tax. Under ₹1 lakh traded today is thin (the price may be old), so it is a Wait. The full "
+                 "analysis checks the rating with the agencies. Click a column to sort.")
+    with c[1]:
+        if _scan_again("Scan again", "disc_bonds_again"):
+            _bond_list.clear()
+    try:
+        res, at = _bond_list(slab, gsec)
+    except Exception as exc:
+        st.warning(f"NSE's bond list could not be read: {type(exc).__name__}. Try again in a few minutes.")
+        return
+    rows, left = res["rows"], res["left_out"]
+    thin = sum(b["thin"] for b in rows)
+    st.caption(f"{len(rows)} rated A to AAA shown ({thin} thinly traded). Left out: {left['below_a']} rated below A, "
+               f"{left['unrated']} unrated, {left['high_yield']} with no price or a yield above 20%, {left['maturing']} maturing within "
+               f"3 months. Read at {at}.")
+    num = st.column_config.NumberColumn
+    _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": b["matures"], "Yield": 100 * b["ytm"],
+                                     "After your tax": b["after_tax"],
+                                     "Over govt bond (pts)": None if b["spread"] is None else 100 * b["spread"],
+                                     "Minimum (1 bond)": b["minimum"], "Traded today (₹ lakh)": b["traded"] / 1e5, "Call": b["call"]}
+                                    for b in rows])),
+               "disc_bond_all", lambda i, rows=rows: (rows[i]["name"], "bond"),
+               column_config={"Matures": st.column_config.DateColumn(format="MMM YYYY"), "Yield": num(format="%.2f%%"),
+                              "After your tax": num(format="%.2f%%"), "Over govt bond (pts)": num(format="%+.2f"),
+                              "Minimum (1 bond)": num(format="₹%.0f"), "Traded today (₹ lakh)": num(format="%.1f")})
+
+
 def _etfs_tab() -> None:
     """ETFs in Find investments: every ETF NSE lists in one sortable list; thin ones are marked by their call."""
     c = st.columns([4, 1], vertical_alignment="center")
@@ -663,7 +694,7 @@ def _funds_tab() -> None:
 def _discover_dialog() -> None:
     """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
     a single search would give. Click a name for its full analysis; each tab can be scanned again for the latest data."""
-    from stock_research import allocation, discover, fixed_income, market_data
+    from stock_research import allocation, discover, fixed_income
     slab = allocation.profile()["slab"]
     g = fixed_income.gsec_yield()
     gsec = g[0] if g else None
@@ -671,31 +702,7 @@ def _discover_dialog() -> None:
                 f"Worked out from live data · your tax slab {slab:g}% · government bond yield not available") + f" · {CLICK_HINT}")
     t_bonds, t_funds, t_etfs, t_reits, t_schemes = st.tabs(["Bonds", "Mutual funds", "ETFs", "REITs & InvITs", "Government schemes"])
     with t_bonds:
-        c = st.columns([4, 1], vertical_alignment="center")
-        c[0].caption("Bonds traded on NSE today, A series and above. Yield if held to maturity, worked out from today's price, coupon and "
-                     "maturity; after your tax; one bond per borrower. The full analysis checks the rating with the agencies.")
-        with c[1]:
-            if _scan_again("Scan again", "disc_bonds_again"):
-                _bond_list.clear()
-        try:
-            groups, at = _bond_list(slab, gsec)
-            st.caption(f"Read at {at}")
-        except Exception as exc:
-            st.warning(f"NSE's bond list could not be read: {type(exc).__name__}. Try again in a few minutes.")
-            groups = {}
-        names = {"AAA": "AAA-rated series", "AA": "AA-rated series (AA+, AA, AA-)", "A": "A-rated series (A+, A, A-)"}
-        for sr in discover.SERIES:
-            st.markdown(f"**{names[sr]}**")
-            rows = groups.get(sr) or []
-            if not rows:
-                st.caption("None traded enough today.")
-                continue
-            _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": f"{b['matures']:%b %Y}",
-                                             "Yield": f"{b['ytm']:.2%}", "After your tax": f"{b['after_tax']:.2f}%",
-                                             "Over govt bond": f"{b['spread'] * 100:+.2f} pts" if b["spread"] is not None else "—",
-                                             "Minimum (1 bond)": _amt(b["minimum"]),
-                                             "Traded today": _amt(b["traded"]), "Call": b["call"]} for b in rows])),
-                       f"disc_bond_{sr}", lambda i, rows=rows: (rows[i]["name"], "bond"))
+        _bonds_tab(slab, gsec)
     with t_funds:
         _funds_tab()
     with t_etfs:
