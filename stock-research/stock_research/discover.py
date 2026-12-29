@@ -37,6 +37,9 @@ def funds(category: str, rank_fn=None, n: int = TOP) -> list[dict]:
         v = verdict.fund_decide(f)
         out.append({"name": row["name"], "code": row["code"], "rank": row["rank"], "of": r["count"], "score": row["score"],
                     "return_3y": row.get("cagr3"), "worst_fall": row.get("max_drawdown"), "call": v["call"], "hold": v["hold"]})
+    if n is None:                                       # the full list: young funds too, listed but not ranked
+        out += [{"name": y["name"], "code": y["code"], "rank": None, "of": r["count"], "score": None, "return_3y": None,
+                 "worst_fall": None, "call": "Too new to rank", "hold": ""} for y in r.get("young") or []]
     return out
 
 

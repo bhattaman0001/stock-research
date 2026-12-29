@@ -148,3 +148,18 @@ def test_saved_categories_are_the_ones_ranked_before():
     with closing(fr._connect()) as conn, conn:
         conn.execute("INSERT INTO fund_rank VALUES (?, ?, ?)", ("Gilt", "2026-12-29T10:00:00", json.dumps([])))
     assert fr.saved_categories() == ["Gilt"]
+
+
+def test_a_fund_under_an_old_bare_heading_is_not_dropped():
+    assert fr.category("Income", "Old Income Fund - Direct Plan - Growth") == "Debt (other)"
+    assert fr.category("Equity Scheme - Something New Fund") == "Equity (other)"
+
+
+def test_young_funds_are_listed_as_too_new():
+    res = fr.rank_category("Flexi Cap", get=fake_mfapi(paths()), navall_get=navall_get)
+    assert [y["code"] for y in res["young"]] == [6] and res["young"][0]["years"] < 3
+    assert [y["code"] for y in fr.cached("Flexi Cap")["young"]] == [6]
+    from stock_research import discover
+    out = discover.funds("Flexi Cap", rank_fn=lambda c: fr.cached(c), n=None)
+    baby = next(f for f in out if f["code"] == 6)
+    assert baby["call"] == "Too new to rank" and baby["rank"] is None and len(out) == 4

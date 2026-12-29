@@ -66,7 +66,7 @@ def category(heading: str, name: str = "") -> str | None:
     if family == "life":
         return "Life Cycle"
     tail = low.split(" - ", 1)[-1]
-    return next((label for pat, label in _LABELS[family] if re.search(pat, tail)), None)
+    return next((label for pat, label in _LABELS[family] if re.search(pat, tail)), f"{family.title()} (other)")   # never dropped
 
 
 def categories(text: str | None = None) -> list[str]:
@@ -132,6 +132,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS fund_nav (code INTEGER, date TEXT, nav REAL, PRIMARY KEY (code, date));
 CREATE TABLE IF NOT EXISTS fund_meta (code INTEGER PRIMARY KEY, name TEXT, house TEXT, category TEXT, fetched_at TEXT);
 CREATE TABLE IF NOT EXISTS fund_rank (category TEXT PRIMARY KEY, computed_at TEXT, rows TEXT);
+CREATE TABLE IF NOT EXISTS fund_young (category TEXT PRIMARY KEY, rows TEXT);
 """
 
 
@@ -282,14 +283,21 @@ def saved_categories() -> list[str]:
         return sorted(r[0] for r in conn.execute("SELECT category FROM fund_rank"))
 
 
+def _young(conn, category: str) -> list[dict]:
+    row = conn.execute("SELECT rows FROM fund_young WHERE category=?", (category,)).fetchone()
+    return json.loads(row[0]) if row else []
+
+
 def cached(category: str) -> dict | None:
-    """The saved ranking of a category whatever its age (rank_category refreshes it), or None if never ranked."""
+    """The saved ranking of a category whatever its age (rank_category refreshes it), or None if never ranked. 'young': funds with
+    under 3 years of prices, listed but not ranked."""
     with closing(_connect()) as conn:
         row = conn.execute("SELECT computed_at, rows FROM fund_rank WHERE category=?", (category,)).fetchone()
+        young = _young(conn, category)
     if not row:
         return None
     rows = json.loads(row[1])
-    return {"category": category, "computed_at": row[0], "count": len(rows), "rows": rows}
+    return {"category": category, "computed_at": row[0], "count": len(rows), "rows": rows, "young": young}
 
 
 def rank_category(category: str, get=None, navall_get=None, force: bool = False, workers: int = 8) -> dict:
@@ -297,8 +305,7 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
     with closing(_connect()) as conn:
         row = conn.execute("SELECT computed_at, rows FROM fund_rank WHERE category=?", (category,)).fetchone()
     if row and not (force or get) and datetime.fromisoformat(row[0]) > datetime.now() - timedelta(days=CACHE_DAYS):
-        rows = json.loads(row[1])
-        return {"category": category, "computed_at": row[0], "count": len(rows), "rows": rows}
+        return cached(category)
     funds = universe(category, navall_get)
     if not funds:
         raise ValueError(f"No Direct-Growth funds found under '{category}' in AMFI's list.")
@@ -310,22 +317,24 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
             return f, pd.Series(dtype=float)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         loaded = list(pool.map(one, funds))
-    rows, monthlies = [], {}
+    rows, monthlies, young = [], {}, []
     for f, nav in loaded:
         m = metrics(nav)
         if m:
             rows.append({"code": f["code"], "name": f["name"], **m})
             monthlies[f["code"]] = monthly(nav[nav.index >= nav.index[-1] - pd.DateOffset(years=WINDOW_YEARS)])
-    if not rows:
-        raise ValueError(f"No fund in '{category}' has {MIN_YEARS:g} years of NAV history yet.")
-    cons = consistency(monthlies)
+        else:                                           # under 3 years of prices (or none read): listed, not ranked
+            years = round((nav.index[-1] - nav.index[0]).days / 365.25, 1) if len(nav) else None
+            young.append({"code": f["code"], "name": f["name"], "years": years})
+    cons = consistency(monthlies) if monthlies else {}
     for r in rows:
         r["consistency"] = cons.get(r["code"])
-    ranked = score(rows)
+    ranked = score(rows) if rows else []
     now = datetime.now().isoformat(timespec="seconds")
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO fund_rank VALUES (?,?,?)", (category, now, json.dumps(ranked)))
-    return {"category": category, "computed_at": now, "count": len(ranked), "rows": ranked, "skipped": len(funds) - len(ranked)}
+        conn.execute("INSERT OR REPLACE INTO fund_young VALUES (?,?)", (category, json.dumps(young)))
+    return {"category": category, "computed_at": now, "count": len(ranked), "rows": ranked, "young": young, "skipped": len(young)}
 
 
 
