@@ -1,14 +1,10 @@
 """The sidebar tools: My holdings, Find shares, IPOs, My money, My journal and the track record. Split out of app.py."""
 
-import re
-import threading
-import time
-import uuid
 from datetime import date, datetime, timedelta
 import pandas as pd
 import streamlit as st
-from stock_research import assistant, bond_research, config, fixed_income, llm, market_data, news, portfolio, products, research, storage
-from stock_research.card_view import (CHECK_ABOUT, DECISION_NOTE, GROUP_WORD, HORIZON_PICK, NUMS, OFFICIAL_ICON, PLAIN_METRIC, RISK_HINT, RISK_LABEL, SIGNAL, TONE_ICON, VERDICT, _ago, _amt, _at_a_glance, _before_you_decide, _call_box, _card_bars, _checklist_block, _first_sentence, _giving_back, _health_block, _horizons, _invest_block, _live_prices, _money, _news_and_filings, _news_block, _news_mood, _note_decision, _official_block, _official_counts, _official_summary, _plain, _price_block, _price_head, _quote, _sig_box, _simple_verdict, _sizing_form, _verdict_box, clean_headline, dur, next_step, render_card)  # noqa: F401
+from stock_research import market_data, portfolio, products
+from stock_research.card_view import _amt, _money  # noqa: F401
 
 
 TAX_SLABS = {0: "0% · income up to ₹12 lakh (no tax after the rebate)", 5: "5% · ₹4-8 lakh part of income", 10: "10% · ₹8-12 lakh",
