@@ -90,7 +90,7 @@ PLANS = {"support": "Support and resistance", "pivot": "Pivot points"}
 SPLIT_YEAR = 2022             # rules fixed on 2016-2022; 2023 onward is the check they never saw
 
 
-def simulate(df: pd.DataFrame, signals: pd.Series, plan: str = "atr", hold: int | None = None) -> list[dict]:
+def simulate(df: pd.DataFrame, signals: pd.Series, plan: str = "atr", hold: int | None = None, lv: pd.DataFrame | None = None) -> list[dict]:
     """The trades the signals would have made, one at a time per share: enter at the next day's open; leave at the first of
     the target, the stop or the close of the `hold`-th day. Plans: "atr" (Plan 7: +3/-2 ATR from the entry), "support" and
     "pivot" (levels from the signal day, see levels(); trades under MIN_RR reward-to-risk, or whose next open is already at or
@@ -98,7 +98,10 @@ def simulate(df: pd.DataFrame, signals: pd.Series, plan: str = "atr", hold: int 
     opening beyond a level leaves at that open. Returns after costs; a trade still open when the data ends is left out."""
     hold = hold or HOLD_DAYS
     o, h, lo, c, atr = (df[k].to_numpy() for k in ("open", "high", "low", "close", "atr"))
-    lv = None if plan == "atr" else levels(df, plan)
+    if plan != "atr" and lv is None:
+        lv = levels(df, plan)                          # pass lv to reuse it across many calls
+    if plan == "atr":
+        lv = None
     days = [d.date() for d in df.index]
     sig = signals.reindex(df.index, fill_value=False).to_numpy()
     out, free_from = [], 0
@@ -112,7 +115,7 @@ def simulate(df: pd.DataFrame, signals: pd.Series, plan: str = "atr", hold: int 
         if lv is None:
             target, stop = entry + TARGET_ATR * atr[i], entry - STOP_ATR * atr[i]
         else:
-            stop, target, rr = (float(lv[k].iloc[i]) for k in ("stop", "target", "rr"))
+            stop, target, rr = (float(lv[k].iat[i]) for k in ("stop", "target", "rr"))
             if not np.isfinite(rr) or rr < MIN_RR or not stop < entry < target:
                 continue
         exit_, reason, k = None, None, None

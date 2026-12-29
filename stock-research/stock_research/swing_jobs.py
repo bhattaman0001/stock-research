@@ -15,6 +15,7 @@ from stock_research import swing
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS swing_stats (setup TEXT PRIMARY KEY, at TEXT, stats TEXT);
 CREATE TABLE IF NOT EXISTS swing_signals (day TEXT, setup TEXT, symbol TEXT, close REAL, atr REAL, PRIMARY KEY (day, setup, symbol));
+CREATE TABLE IF NOT EXISTS swing_checklist (symbol TEXT PRIMARY KEY, day TEXT, data TEXT);
 """
 BACKFILL_DAYS = 5 * 252
 STALE_DAYS = 7                  # a share's prices may lag Nifty's by a refresh or two; a week behind means they stopped
@@ -101,39 +102,86 @@ def _results(symbol: str) -> list[datetime]:
     return [datetime.combine(date.fromisoformat(r[0][:10]), time(23, 59)) for r in rows if len(r[0]) >= 10]
 
 
-def backtest(symbols=None, prices_fn=None, nifty=None, delivery_fn=None, results_fn=None) -> None:
-    """Every setup on every share: the trades it would have made, its record per period, and the setups showing on the last day."""
-    from stock_research import market_data
+def _members() -> dict[str, str]:
+    """Nifty 500 member -> its industry, from the saved index list."""
+    from stock_research import storage
+    with closing(storage.connect()) as conn:
+        try:
+            return dict(conn.execute("SELECT symbol, industry FROM index_members WHERE idx = 'nifty500'").fetchall())
+        except Exception:
+            return {}
+
+
+def _variants():
+    for setup in swing.SETUPS:
+        for plan in swing.PLANS:
+            for hold in swing.HOLDS:
+                yield setup, plan, hold
+
+
+def backtest(symbols=None, prices_fn=None, nifty=None, nifty_frame=None, vix=None, members=None, delivery_fn=None, results_fn=None) -> None:
+    """Every setup on every share, bare and with the five filters (and with each filter left out), for both trade plans and
+    both holds: the trades it would have made and its record per period. Then the checklist row of every Nifty 500 share."""
+    from stock_research import market_data, swing_market
     prices_fn = prices_fn or market_data.load_prices
     delivery_fn, results_fn = delivery_fn or _delivery, results_fn or _results
-    nifty = nifty if nifty is not None else market_data.load_prices("^NSEI")["close"]
+    nifty_frame = nifty_frame if nifty_frame is not None else market_data.load_prices("^NSEI")
+    nifty = nifty if nifty is not None else nifty_frame["close"]
+    vix = vix if vix is not None else market_data.load_prices("^INDIAVIX")["close"]
+    members = members if members is not None else _members()
     symbols = symbols if symbols is not None else _symbols()
-    trades = {k: [] for k in swing.SETUPS}
-    signals = []
-    last_day = nifty.index.max() - pd.Timedelta(days=STALE_DAYS)   # prices stopped before this (suspended, delisted): no signal "today"
-    _job.update(total=len(symbols))
-    for n, sym in enumerate(symbols):
-        _job.update(done=n, current=sym)
+    market = swing_market.market_frame(nifty_frame, vix)
+    _job.update(total=len(symbols), current="loading prices")
+    frames = {}
+    for sym in symbols:
         df = prices_fn(sym)
-        if df is None or len(df) < 30:
-            continue
+        if df is not None and len(df) >= 30:
+            frames[sym] = df
+    lines = swing_market.industry_lines({s: f for s, f in frames.items() if s in members}, members)
+    fresh_from = nifty.index.max() - pd.Timedelta(days=STALE_DAYS)
+    trades: dict[str, list] = {}
+    add = lambda key, ts: trades.setdefault(key, []).extend(ts)
+    checklist = []
+    for n, (sym, df) in enumerate(frames.items()):
+        _job.update(done=n, current=sym)
         dv = delivery_fn(sym)
         if len(dv):
             df = df.join(dv.rename("deliv_pct"), how="left")
         ind = swing.indicators(df)
-        res = swing.public_days(results_fn(sym), ind.index)
-        for name, rule in swing.SETUPS.items():
-            sig = rule(ind, res).fillna(False).astype(bool)
-            trades[name] += swing.simulate(ind, sig)
-            if sig.iloc[-1] and ind.index[-1] >= last_day:
-                signals.append((ind.index[-1].date().isoformat(), name, sym, float(ind["close"].iloc[-1]), float(ind["atr"].iloc[-1])))
+        sector = swing_market.sector_strength(sym, members[sym], lines, df, nifty) if sym in members else pd.Series(False, index=ind.index)
+        f = swing.add_filters(ind, market, sector)
+        res = swing.public_days(results_fn(sym), f.index)
+        lv = {plan: swing.levels(f, plan) for plan in swing.PLANS}
+        others = {x: f[[y for y in swing.FILTERS if y != x]].all(axis=1) for x in swing.FILTERS}
+        today = []
+        for setup, rule in swing.SETUPS.items():
+            sig = rule(f, res).fillna(False).astype(bool)
+            if sig.iloc[-1]:
+                today.append(setup)
+            for plan in swing.PLANS:
+                for hold in swing.HOLDS:
+                    add(f"{setup}|bare|{plan}|{hold}", swing.simulate(f, sig, plan, hold, lv[plan]))
+                    add(f"{setup}|filtered|{plan}|{hold}", swing.simulate(f, sig & f["all_filters"], plan, hold, lv[plan]))
+                    for x in swing.FILTERS:
+                        add(f"{setup}|without_{x}|{plan}|{hold}", swing.simulate(f, sig & others[x], plan, hold, lv[plan]))
+        if sym in members and f.index[-1] >= fresh_from:
+            last = f.iloc[-1]
+            p = swing.pivots(f.iloc[[-1]]).iloc[0]
+            checklist.append((sym, f.index[-1].date().isoformat(), json.dumps({
+                "industry": members[sym], "close": float(last["close"]), "setups": today,
+                "checks": {x: bool(last[x]) for x in swing.FILTERS}, "all": bool(last["all_filters"]),
+                "levels": {plan: {k: (None if pd.isna(lv[plan][k].iat[-1]) else float(lv[plan][k].iat[-1])) for k in ("stop", "target", "rr")}
+                           for plan in swing.PLANS},
+                "pp": float(p.pp), "r1": float(p.r1), "s1": float(p.s1)})))
     at = datetime.now().isoformat(timespec="seconds")
+    keys = {f"{s}|{v}|{p}|{h}" for s, p, h in _variants() for v in ("bare", "filtered", *(f"without_{x}" for x in swing.FILTERS))}
     with closing(_connect()) as conn, conn:
-        for name, ts in trades.items():
-            conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (name, at, json.dumps(swing.stats(ts, nifty))))
-        conn.execute("DELETE FROM swing_signals")
-        conn.executemany("INSERT OR REPLACE INTO swing_signals VALUES (?, ?, ?, ?, ?)", signals)
-    _job.update(done=len(symbols))
+        conn.execute("DELETE FROM swing_stats")                    # Plan 7 rows (keyed by setup alone) go too
+        for key in sorted(keys):
+            conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (key, at, json.dumps(swing.stats(trades.get(key, []), nifty))))
+        conn.execute("DELETE FROM swing_checklist")
+        conn.executemany("INSERT OR REPLACE INTO swing_checklist VALUES (?, ?, ?)", checklist)
+    _job.update(done=len(frames))
 
 
 def _start(kind: str, fn, **kw) -> bool:
@@ -164,10 +212,24 @@ def backtest_start(**kw) -> bool:
 # ---------------------------------------------------------------- reading the results
 
 def stats_rows() -> list[dict]:
+    """Every saved variant: key 'setup|variant|plan|hold' split out, with its record."""
     with closing(_connect()) as conn:
         rows = conn.execute("SELECT setup, at, stats FROM swing_stats").fetchall()
-    order = list(swing.SETUPS)
-    return sorted(({"setup": s, "at": at, "stats": json.loads(js)} for s, at, js in rows), key=lambda r: order.index(r["setup"]) if r["setup"] in order else 99)
+    out = []
+    for key, at, js in rows:
+        parts = key.split("|")
+        r = {"key": key, "at": at, "stats": json.loads(js)}
+        if len(parts) == 4:
+            r.update(setup=parts[0], variant=parts[1], plan=parts[2], hold=int(parts[3]))
+        out.append(r)
+    return out
+
+
+def _edge(key: str) -> bool:
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT stats FROM swing_stats WHERE setup = ?", (key,)).fetchone()
+    s = json.loads(row[0]) if row else {}
+    return bool(s.get("shown") and s.get("edge"))
 
 
 def _nse_close(symbol: str, day: str) -> float | None:
@@ -181,22 +243,65 @@ def _capital() -> float | None:
     return allocation.profile().get("investable")
 
 
-def today_signals(all_setups: bool = False) -> list[dict]:
-    """The setups showing on the last backtested day, with stop, target and a size risking RISK of your capital. Prices are
-    NSE's actual close (Yahoo's are adjusted for dividends), with the ATR scaled to it. Only setups shown with an edge, unless
-    all_setups."""
-    ok = {r["setup"] for r in stats_rows() if all_setups or (r["stats"]["shown"] and r["stats"]["edge"])}
-    with closing(_connect()) as conn:
-        rows = conn.execute("SELECT day, setup, symbol, close, atr FROM swing_signals ORDER BY setup, symbol").fetchall()
+def checklist_rows(plan: str = "support", hold: int = 2, results_due: dict | None = ...) -> list[dict]:
+    """Every Nifty 500 share at the last close: its setups today, the six checks (results_ok None = unknown), how many pass,
+    and the chosen plan's entry (NSE's actual close; fills at the next open), stop, target, reward-to-risk, time limit, shares
+    at 1% risk, and pivot levels. signal = a setup today, every tested filter passing, R:R at least 2, and that setup's
+    filtered version for this plan and hold has an edge."""
+    if results_due is ...:
+        results_due = results_due_soon()
     capital = _capital()
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT symbol, day, data FROM swing_checklist ORDER BY symbol").fetchall()
     out = []
-    for day, setup, sym, adj, atr in rows:
-        if setup not in ok:
-            continue
-        close = _nse_close(sym, day) or adj
-        atr = atr * close / adj if adj else atr
-        stop, target = close - swing.STOP_ATR * atr, close + swing.TARGET_ATR * atr
-        shares = int(capital * RISK // (close - stop)) if capital and close > stop else None
-        out.append({"day": day, "setup": setup, "symbol": sym, "close": close, "stop": stop, "target": target,
-                    "hold_days": swing.HOLD_DAYS, "shares": shares})
+    for sym, day, js in rows:
+        d = json.loads(js)
+        close = _nse_close(sym, day) or d["close"]
+        k = close / d["close"] if d["close"] else 1.0                # Yahoo's closes are dividend-adjusted; NSE's are not
+        lv = d["levels"][plan]
+        stop = lv["stop"] * k if lv["stop"] is not None else None
+        target = lv["target"] * k if lv["target"] is not None else None
+        rr = lv["rr"]
+        checks = dict(d["checks"])
+        checks["results_ok"] = None if results_due is None else sym not in results_due
+        passed = sum(1 for v in checks.values() if v)
+        signal = bool(d["setups"]) and d["all"] and rr is not None and rr >= swing.MIN_RR and \
+            any(_edge(f"{s}|filtered|{plan}|{hold}") for s in d["setups"])
+        shares = int(capital * RISK // (close - stop)) if capital and stop is not None and close > stop else None
+        out.append({"symbol": sym, "day": day, "industry": d.get("industry"), "setups": d["setups"], "checks": checks, "passed": passed,
+                    "entry": close, "stop": stop, "target": target, "rr": rr, "hold_days": hold, "shares": shares,
+                    "pp": d["pp"] * k, "r1": d["r1"] * k, "s1": d["s1"] * k, "signal": signal})
     return out
+
+
+def results_due_soon(days: int = 2, today: date | None = None, get=None) -> dict | None:
+    """{symbol: meeting date} for board meetings on financial results within the next `days` trading days (weekdays after
+    today), from NSE's event calendar. None when NSE cannot be reached, so the check shows as unknown, never as clear."""
+    import re
+    if get is None:
+        from stock_research import ipo
+        get = ipo._get
+    today = today or date.today()
+    window = {d.date() for d in pd.bdate_range(today + timedelta(days=1), periods=days)}
+    try:
+        cal = get("/api/event-calendar")
+    except Exception:
+        return None
+    if not isinstance(cal, list):
+        return None
+    out = {}
+    for e in cal:
+        if not re.search(r"financial result", str(e.get("purpose", "")) + " " + str(e.get("bm_desc", "")), re.I):
+            continue
+        try:
+            d = datetime.strptime(str(e.get("date", "")), "%d-%b-%Y").date()
+        except ValueError:
+            continue
+        if d in window:
+            out[str(e.get("symbol", "")).upper()] = d
+    return out
+
+
+def today_signals(plan: str = "support", hold: int = 2) -> list[dict]:
+    """The checklist rows marked as signals for this plan and hold."""
+    return [r for r in checklist_rows(plan, hold) if r["signal"]]
