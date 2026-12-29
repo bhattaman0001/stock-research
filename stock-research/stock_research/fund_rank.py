@@ -29,19 +29,75 @@ from stock_research import news, products, storage
 # under two spellings ("Equity Scheme - ..." and "Equity Schemes - ..."), so each category below is a pattern on the heading.
 # ====================================================================================================
 
-CATEGORIES = {   # label: (pattern on the AMFI heading, optional pattern the scheme name must match, kind)
-    "Large Cap": (r"equity schemes? - large cap", None, "equity"),
-    "Flexi Cap": (r"equity schemes? - flexi cap", None, "equity"),
-    "Large & Mid Cap": (r"equity schemes? - large & mid cap", None, "equity"),
-    "Mid Cap": (r"equity schemes? - mid cap", None, "equity"),
-    "Small Cap": (r"equity schemes? - small cap", None, "equity"),
-    "ELSS (tax saving)": (r"equity schemes? - elss", None, "equity"),
-    "Nifty 50 Index": (r"index funds", r"nifty ?50 index(?! ?equal)", "equity"),
-    "Aggressive Hybrid": (r"hybrid schemes? - aggressive hybrid", None, "hybrid"),
-    "Balanced Advantage": (r"hybrid schemes? - (balanced advantage|dynamic asset allocation)", None, "hybrid"),
-    "Short Duration Debt": (r"(debt scheme - short duration|debt oriented schemes - short term)", None, "debt"),
-    "Corporate Bond": (r"corporate bond", None, "debt"),
+# (pattern on the heading's part after the dash, label), checked in order within each family. AMFI uses two namings side by side
+# (SEBI's 2017 one and the newer one: "Short Duration Fund" and "Short Term Fund"); both map to the same label.
+_FAMILY = (("exchange traded|\\betf\\b", None), ("index fund", "index"), ("fund of funds|\\bfof\\b", "fof"), ("life cycle", "life"),
+           ("solution oriented|retirement|children", "solution"), ("hybrid", "hybrid"), ("equity", "equity"), ("debt|income", "debt"))
+_LABELS = {
+    "equity": [("elss", "ELSS (tax saving)"), ("large & mid cap", "Large & Mid Cap"), ("large cap", "Large Cap"), ("mid cap", "Mid Cap"),
+               ("small cap", "Small Cap"), ("flexi cap", "Flexi Cap"), ("multi cap", "Multi Cap"), ("focused", "Focused"),
+               ("value", "Value"), ("contra", "Contra"), ("dividend yield", "Dividend Yield"), ("sectoral|thematic", "Sectoral / Thematic")],
+    "hybrid": [("aggressive", "Aggressive Hybrid"), ("conservative", "Conservative Hybrid"), ("balanced advantage|dynamic asset", "Balanced Advantage"),
+               ("balanced hybrid", "Balanced Hybrid"), ("equity savings", "Equity Savings"), ("multi asset", "Multi Asset Allocation"),
+               ("arbitrage", "Arbitrage")],
+    "debt": [("10.?year|constant", "Gilt (10-year constant)"), ("gilt", "Gilt"), ("overnight", "Overnight"), ("liquid", "Liquid"),
+             ("money market", "Money Market"), ("ultra short to short|low duration", "Low Duration"), ("ultra short", "Ultra Short Duration"),
+             ("medium to long", "Medium to Long Duration"), ("medium", "Medium Duration"), ("long", "Long Duration"),
+             ("short", "Short Duration Debt"), ("dynamic", "Dynamic Bond"), ("floating|floater", "Floater"), ("banking and psu", "Banking and PSU"),
+             ("corporate bond", "Corporate Bond"), ("credit risk", "Credit Risk"), ("sectoral", "Debt (sector)")],
+    "solution": [("retirement", "Retirement"), ("children", "Children's")],
 }
+DEBT_INDEX = re.compile(r"\b(sdl|g-?sec|gilt|bond|psu|debt|crisil|t-?bill|target maturity|corporate|money market|liquid|overnight)\b", re.I)
+NIFTY50 = re.compile(r"nifty ?50 index(?! ?equal)", re.I)
+
+
+def category(heading: str, name: str = "") -> str | None:
+    """The label one fund belongs to, from its AMFI heading (inside 'Open Ended Schemes(...)', or mfapi's category text) and its
+    name; None for ETFs (their own tab) and headings that fit no family."""
+    low = (heading or "").lower()
+    family = next((f for pat, f in _FAMILY if re.search(pat, low)), "none")
+    if family in (None, "none"):
+        return None
+    if family == "index":
+        return "Index Funds (debt)" if "debt" in low or DEBT_INDEX.search(name or "") else \
+               "Index Funds (hybrid)" if "hybrid" in low else "Index Funds (equity)"
+    if family == "fof":
+        return "Fund of Funds (overseas)" if "overseas" in low else "Fund of Funds (domestic)"
+    if family == "life":
+        return "Life Cycle"
+    tail = low.split(" - ", 1)[-1]
+    return next((label for pat, label in _LABELS[family] if re.search(pat, tail)), None)
+
+
+def categories(text: str | None = None) -> list[str]:
+    """Every label with at least one open-ended Direct-Growth fund in AMFI's list today, plus Nifty 50 Index (a name filter inside
+    equity index funds), sorted."""
+    return sorted({c for c, _ in _direct_growth(text)} | {"Nifty 50 Index"})
+
+
+def _direct_growth(text: str | None = None):
+    """(label, {code, name}) for every open-ended Direct-Growth scheme; IDCW (dividend) options and Regular plans are left out."""
+    current = None
+    for line in (text if text is not None else _navall_text()).splitlines():
+        line = line.strip()
+        if m := HEADING.match(line):
+            current = m.group(1)
+            continue
+        if line.endswith(")") and "Schemes" in line and ";" not in line:          # a closed-ended or interval heading
+            current = None
+            continue
+        parts = line.split(";")
+        if current is None or len(parts) < 6 or not parts[0].strip().isdigit():
+            continue
+        name = parts[3].strip()
+        plan, option = (parts[4].lower(), parts[5].lower()) if len(parts) >= 8 else (name.lower(), name.lower())
+        if "direct" not in plan or "growth" not in option or "idcw" in option:
+            continue
+        label = category(current, name)
+        if label:
+            yield label, {"code": int(parts[0]), "name": name}
+
+
 HEADING = re.compile(r"^Open Ended Schemes\s*\((.*)\)\s*$")
 _navall: dict = {}
 
@@ -54,28 +110,15 @@ def _navall_text(get=None) -> str:
     return _navall["text"]
 
 
-def universe(category: str, get=None) -> list[dict]:
-    """Every Direct-Growth scheme in one category: [{code, name}]. IDCW (dividend) options and Regular plans are left out."""
-    head_re, name_re, _ = CATEGORIES[category]
-    out, current, seen = [], "", set()
-    for line in _navall_text(get).splitlines():
-        line = line.strip()
-        if m := HEADING.match(line):
-            current = m.group(1).lower()
-            continue
-        parts = line.split(";")
-        if len(parts) < 6 or not parts[0].strip().isdigit() or not re.search(head_re, current):
-            continue
-        name = parts[3].strip()
-        plan, option = (parts[4].lower(), parts[5].lower()) if len(parts) >= 8 else (name.lower(), name.lower())
-        if "direct" not in plan or "growth" not in option or "idcw" in option:
-            continue
-        if name_re and not re.search(name_re, name.lower()):
-            continue
-        code = int(parts[0])
-        if code not in seen:
-            seen.add(code)
-            out.append({"code": code, "name": name})
+def universe(category_label: str, get=None) -> list[dict]:
+    """Every Direct-Growth scheme in one category: [{code, name}]."""
+    text = _navall_text(get)
+    out, seen = [], set()
+    for label, f in _direct_growth(text):
+        hit = (label == "Index Funds (equity)" and NIFTY50.search(f["name"])) if category_label == "Nifty 50 Index" else label == category_label
+        if hit and f["code"] not in seen:
+            seen.add(f["code"])
+            out.append(f)
     return out
 
 
@@ -233,6 +276,12 @@ def score(rows: list[dict]) -> list[dict]:
     return json.loads(df.to_json(orient="records"))
 
 
+def saved_categories() -> list[str]:
+    """The categories ranked and saved before: the list to show when AMFI cannot be reached."""
+    with closing(_connect()) as conn:
+        return sorted(r[0] for r in conn.execute("SELECT category FROM fund_rank"))
+
+
 def cached(category: str) -> dict | None:
     """The saved ranking of a category whatever its age (rank_category refreshes it), or None if never ranked."""
     with closing(_connect()) as conn:
@@ -287,16 +336,12 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
 
 def category_of(amfi_category: str) -> str | None:
     """Which ranked category a fund's own AMFI category text (from mfapi.in) belongs to, if any."""
-    low = (amfi_category or "").lower()
-    for label, (head_re, name_re, _) in CATEGORIES.items():
-        if name_re is None and re.search(head_re, low):
-            return label
-    return None
+    return category(amfi_category)
 
 
 def position(code: int, amfi_category: str, name: str = "") -> dict | None:
     """Where one fund stands in its category: {'category', 'rank', 'count', 'score', 'row', 'best'}, or None if not ranked."""
-    label = "Nifty 50 Index" if re.search(CATEGORIES["Nifty 50 Index"][1], name.lower()) else category_of(amfi_category)
+    label = "Nifty 50 Index" if NIFTY50.search(name or "") else category(amfi_category, name)
     if not label:
         return None
     r = rank_category(label)

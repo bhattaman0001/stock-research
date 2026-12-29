@@ -655,7 +655,10 @@ def _funds_tab() -> None:
     """Mutual funds in Find investments: every ranked fund of every category in one sortable list. Saved rankings show at once;
     Scan again re-ranks all categories (about a minute each)."""
     from stock_research import discover, fund_rank
-    cats = list(fund_rank.CATEGORIES)
+    try:
+        cats = fund_rank.categories()
+    except Exception:                                   # AMFI unreachable: the categories ranked before
+        cats = fund_rank.saved_categories()
     if st.button("Scan again", icon=":material/refresh:", key="disc_funds_again",
                  help=f"Download every fund's NAV again and re-rank all {len(cats)} categories: about a minute each"):
         bar = st.progress(0.0)

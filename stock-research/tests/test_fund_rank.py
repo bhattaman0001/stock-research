@@ -95,4 +95,56 @@ def test_a_fund_knows_its_place_and_the_lines_name_the_best(monkeypatch):
     lines = fr.rank_lines(pos)
     assert lines[0].startswith("Rank in its category (Flexi Cap") and "#3 of 3" in lines[0]
     assert any(l.startswith("Best in Flexi Cap:") for l in lines)
-    assert REAL_POSITION(5, "Debt Scheme - Gilt Fund") is None
+    assert REAL_POSITION(5, "Exchange Traded Funds (ETFs) - Gold ETF") is None      # ETFs have their own tab: not ranked here
+
+
+# ---- Plan 10: every AMFI category
+
+NAVALL10 = """Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date
+Open Ended Schemes(Equity Scheme - Large Cap Fund)
+1;x;y;Alpha Large Cap Fund - Direct Plan - Growth;100;29-Dec-2026
+Open Ended Schemes(Equity Schemes - Large Cap Fund)
+2;x;y;Beta Large Cap Fund - Direct Plan - Growth;100;29-Dec-2026
+3;x;y;Beta Large Cap Fund - Regular Plan - Growth;100;29-Dec-2026
+Open Ended Schemes(Equity Schemes - Thematic Fund)
+4;x;y;Gamma Manufacturing Fund - Direct Plan - Growth;100;29-Dec-2026
+Open Ended Schemes(Income/Debt Oriented Schemes - Short Term Fund)
+5;x;y;Delta Short Term Fund - Direct Plan - Growth;100;29-Dec-2026
+Open Ended Schemes(Debt Scheme - Short Duration Fund)
+6;x;y;Eps Short Duration Fund - Direct Plan - Growth;100;29-Dec-2026
+Open Ended Schemes(Exchange Traded Funds (ETFs) - Gold ETF)
+7;x;y;Zeta Gold ETF;100;29-Dec-2026
+Open Ended Schemes(Other Scheme - Index Funds)
+8;x;y;Eta Nifty 50 Index Fund - Direct Plan - Growth;100;29-Dec-2026
+9;x;y;Theta Nifty SDL Apr 2030 Index Fund - Direct Plan - Growth;100;29-Dec-2026
+Close Ended Schemes(Income)
+10;x;y;Iota FMP Series 1 - Direct Plan - Growth;100;29-Dec-2026
+"""
+
+
+def test_categories_come_from_amfi_headings():
+    cats = fr.categories(text=NAVALL10)
+    assert {"Large Cap", "Sectoral / Thematic", "Short Duration Debt", "Index Funds (equity)", "Index Funds (debt)", "Nifty 50 Index"} <= set(cats)
+    assert not any("ETF" in c for c in cats) and "Income" not in cats                 # ETFs have their own tab; closed-ended left out
+
+
+def test_old_and_new_amfi_names_merge_into_one_category():
+    get = lambda url: NAVALL10.encode()
+    assert {f["code"] for f in fr.universe("Large Cap", get=get)} == {1, 2}     # both namings; Regular plan left out
+    assert {f["code"] for f in fr.universe("Short Duration Debt", get=get)} == {5, 6}
+    assert {f["code"] for f in fr.universe("Index Funds (debt)", get=get)} == {9}
+    assert {f["code"] for f in fr.universe("Nifty 50 Index", get=get)} == {8}
+
+
+def test_a_funds_own_category_text_maps_to_the_same_label():
+    assert fr.category_of("Equity Scheme - Large Cap Fund") == "Large Cap"
+    assert fr.category_of("Income/Debt Oriented Schemes - Short Term Fund") == "Short Duration Debt"
+    assert fr.category_of("Exchange Traded Funds (ETFs) - Gold ETF") is None
+
+
+def test_saved_categories_are_the_ones_ranked_before():
+    import json
+    from contextlib import closing
+    with closing(fr._connect()) as conn, conn:
+        conn.execute("INSERT INTO fund_rank VALUES (?, ?, ?)", ("Gilt", "2026-12-29T10:00:00", json.dumps([])))
+    assert fr.saved_categories() == ["Gilt"]

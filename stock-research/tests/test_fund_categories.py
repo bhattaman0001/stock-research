@@ -5,6 +5,10 @@ from streamlit.testing.v1 import AppTest
 from stock_research import fund_rank
 
 
+OLD_ELEVEN = ["Large Cap", "Flexi Cap", "Large & Mid Cap", "Mid Cap", "Small Cap", "ELSS (tax saving)", "Nifty 50 Index",
+              "Aggressive Hybrid", "Balanced Advantage", "Short Duration Debt", "Corporate Bond"]
+
+
 def _ranked(cat, n=2):
     rows = [{"code": i, "name": f"{cat} Fund {i}", "rank": i, "score": 90.0 - i, "cagr3": 0.15, "max_drawdown": -0.2} for i in range(1, n + 1)]
     return {"category": cat, "computed_at": "2026-12-29T18:00:00", "count": n, "rows": rows}
@@ -12,6 +16,7 @@ def _ranked(cat, n=2):
 
 def _app(monkeypatch, saved):
     monkeypatch.setattr(fund_rank, "cached", lambda cat: saved.get(cat))
+    monkeypatch.setattr(fund_rank, "categories", lambda: OLD_ELEVEN)
     def run():
         from stock_research import sidebar_tools
         sidebar_tools._funds_tab()
