@@ -270,21 +270,6 @@ def fetch_official(symbol: str, get=None, progress=None, embed=None, force: bool
 OFFICIAL_KINDS = ("results", "presentation", "transcript", "rating", "announcement", "annual_report", "filing")
 
 
-def refetch_unmarked(symbol: str) -> int:
-    """Clear this share's official documents stored without page markers, so the next fetch stores them page by page.
-    Returns how many were cleared."""
-    with closing(storage.connect()) as conn:
-        ids = [r[0] for r in conn.execute(f"SELECT doc_id FROM documents WHERE symbol = ? AND source = 'NSE filing' AND doc_type IN "
-                                          f"({','.join('?' * len(OFFICIAL_KINDS))})", (symbol, *OFFICIAL_KINDS)).fetchall()]   # never your own PDFs
-    gone = 0
-    for doc_id in ids:
-        text = storage.document_text(doc_id)
-        if text is None or "[p. " not in text:
-            storage.delete_document(doc_id)
-            gone += 1
-    return gone
-
-
 def official_docs(symbol: str) -> list[dict]:
     """Official documents already stored for a share (NSE filings and PDFs dropped into data/filings), newest first."""
     with closing(storage.connect()) as conn:

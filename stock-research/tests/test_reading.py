@@ -40,13 +40,6 @@ def test_a_documents_full_text_is_kept_for_reading():
     assert storage.document_text(storage.make_id("ITC", "transcript", "https://x/a.pdf")) == "[p. 1]\nHello\n\n[p. 2]\nWorld"
 
 
-def test_filings_stored_without_page_numbers_are_cleared_for_a_fresh_fetch():
-    storage.add_document("ITC", "transcript", "Old", "2026-08-10", "https://x/old.pdf", "NSE filing", "no markers here")
-    storage.add_document("ITC", "transcript", "New", "2026-11-10", "https://x/new.pdf", "NSE filing", "[p. 1]\nmarked")
-    assert news.refetch_unmarked("ITC") == 1
-    assert [d["title"] for d in news.official_docs("ITC")] == ["New"]
-
-
 def test_page_markers_become_numbered_pages():
     from stock_research import reading
     assert reading.pages("[p. 1]\nHello\n\n[p. 2]\nWorld") == [(1, "Hello"), (2, "World")]
@@ -434,13 +427,6 @@ def test_a_document_without_stored_text_is_skipped_not_saved_as_empty():
     ask = _Counter()
     assert reading.read_document(reading.official("ITC")[0], ask=ask) == reading.NOTHING and ask.calls == 0
     assert reading._saved(doc_id) is None
-
-
-def test_your_own_pdfs_are_never_cleared_for_refetching():
-    storage.add_document("ITC", "filing", "My notes", "", "data/filings/ITC/notes.pdf", "Your PDF", "no markers")
-    storage.add_document("ITC", "transcript", "Old", "2026-08-10", "https://x/old.pdf", "NSE filing", "no markers")
-    assert news.refetch_unmarked("ITC") == 1
-    assert [d["title"] for d in news.official_docs("ITC")] == ["My notes"]
 
 
 def test_a_long_statement_row_in_capitals_is_dropped():
