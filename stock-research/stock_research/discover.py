@@ -60,21 +60,21 @@ def schemes(slab: float, gsec: float | None) -> list[dict]:
 
 # ---------------------------------------------------------------- ETFs
 
-def etfs(rows_fn=None, n: int = TOP) -> dict[str, list[dict]]:
+def etfs(rows_fn=None) -> list[dict]:
+    """Every ETF NSE lists, each with its group (broad, sector, gold, silver, international, debt) and the call its own page gives.
+    Thin ones (under ₹1 crore traded today) are kept and marked: their call says why not to buy. Best 1-year return first within
+    each group; NSE's 0 (no 1-year figure) goes last."""
     from stock_research import market_data
-    groups: dict[str, list[dict]] = {}
+    out = []
     for r in (rows_fn or market_data._nse_etf_rows)():
         price, nav, traded = _num(r.get("ltP")), _num(r.get("nav")), _num(r.get("trdVal"))
-        if not price or traded is None or traded < verdict.MIN_TURNOVER:
-            continue
-        info = {"price": price, "nav": nav, "premium": price / nav - 1 if nav else None, "underlying": r.get("assets") or ""}
-        v = verdict.etf_decide({"name": r["symbol"], "kind": "etf", "turnover": traded, "etf": info}, [])
-        ret = _num(r.get("perChange365d"))                # NSE gives 0 when it has no 1-year figure
-        groups.setdefault(v["type"], []).append({"symbol": r["symbol"], "tracks": info["underlying"], "price": price, "nav": nav,
-                                                 "premium": info["premium"], "return_1y": ret / 100 if ret else None,
-                                                 "traded": traded, "call": v["call"], "hold": v["hold"]})
-    # NSE gives 0 when it has no 1-year figure: those go last, shown as unknown
-    return {t: sorted(g, key=lambda x: (x["return_1y"] is None, -(x["return_1y"] or 0)))[:n] for t, g in groups.items()}
+        info = {"price": price, "nav": nav, "premium": price / nav - 1 if nav and price else None, "underlying": r.get("assets") or ""}
+        v = verdict.etf_decide({"name": r["symbol"], "kind": "etf", "turnover": traded or 0.0, "etf": info}, [])
+        ret = _num(r.get("perChange365d"))
+        out.append({"symbol": r["symbol"], "group": v["type"], "tracks": info["underlying"], "price": price, "nav": nav,
+                    "premium": info["premium"], "return_1y": ret / 100 if ret else None, "traded": traded or 0.0,
+                    "thin": (traded or 0.0) < verdict.MIN_TURNOVER, "call": v["call"], "hold": v["hold"]})
+    return sorted(out, key=lambda x: (x["group"], x["return_1y"] is None, -(x["return_1y"] or 0)))
 
 
 # ---------------------------------------------------------------- REITs and InvITs

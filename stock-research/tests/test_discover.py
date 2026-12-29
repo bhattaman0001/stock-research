@@ -29,12 +29,15 @@ ETF_ROWS = [
     {"symbol": "MON100", "assets": "Nasdaq100", "ltP": "283.45", "nav": "252.98", "perChange365d": "40.0", "trdVal": "123919234"}]
 
 
-def test_etfs_are_grouped_by_what_they_hold_and_thinly_traded_ones_are_left_out():
+def test_every_etf_is_listed_with_its_group_and_thin_ones_are_marked():
     out = discover.etfs(rows_fn=lambda: ETF_ROWS)
-    assert [r["symbol"] for r in out["broad"]] == ["JUNIORBEES", "NIFTYBEES"]        # best 1-year first; TINYETF trades too little
-    assert out["gold"][0]["symbol"] == "GOLDBEES" and out["international"][0]["call"] == "Wait"   # 12% above its real value
-    assert out["gold"][1]["return_1y"] is None                                         # NSE's 0 means no 1-year figure: last
-    assert out["debt"][0]["symbol"] == "LIQUIDETF"
+    assert len(out) == len(ETF_ROWS)                                                  # nothing left out
+    by = {r["symbol"]: r for r in out}
+    assert by["TINYETF"]["thin"] and by["TINYETF"]["call"] == "Don't invest"          # trades too little: never a buy
+    assert by["GOLDBEES"]["group"] == "gold" and by["MON100"]["group"] == "international" and by["MON100"]["call"] == "Wait"
+    assert not by["NIFTYBEES"]["thin"]
+    gold = [r for r in out if r["group"] == "gold"]
+    assert gold[-1]["return_1y"] is None                                              # NSE's 0 means no 1-year figure: last in its group
 
 
 def test_bonds_are_kept_only_in_the_a_aa_and_aaa_series_with_python_worked_yields():

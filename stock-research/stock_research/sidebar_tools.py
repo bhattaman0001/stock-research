@@ -590,6 +590,36 @@ def _scan_again(label: str, key: str) -> bool:
     return st.button(label, icon=":material/refresh:", key=key)
 
 
+GROUP_NAME = {"broad": "Broad market", "sector": "Sector / theme", "international": "International", "gold": "Gold", "silver": "Silver",
+              "debt": "Debt and liquid"}
+
+
+def _etfs_tab() -> None:
+    """ETFs in Find investments: every ETF NSE lists in one sortable list; thin ones are marked by their call."""
+    c = st.columns([4, 1], vertical_alignment="center")
+    c[0].caption("Every ETF on NSE. Under ₹1 crore traded today is thinly traded: you may not get a fair price, so its call says "
+                 "don't invest. Price above its real value (NAV) by more than 3% is a Wait. Click a column to sort.")
+    with c[1]:
+        if _scan_again("Scan again", "disc_etfs_again"):
+            _etf_list.clear()
+            market_data._etf_rows.clear()
+    try:
+        rows, at = _etf_list()
+    except Exception as exc:
+        st.warning(f"NSE's ETF list could not be read: {type(exc).__name__}.")
+        return
+    thin = sum(e["thin"] for e in rows)
+    st.caption(f"NSE lists {len(rows)} ETFs: all {len(rows)} shown ({thin} thinly traded). Read at {at}.")
+    num = st.column_config.NumberColumn
+    _clickable(_calls(pd.DataFrame([{"ETF": e["symbol"], "Group": GROUP_NAME.get(e["group"], e["group"]), "Tracks": e["tracks"],
+                                     "Price": e["price"], "vs real value": None if e["premium"] is None else 100 * e["premium"],
+                                     "1-year return": None if e["return_1y"] is None else 100 * e["return_1y"],
+                                     "Traded today (₹ cr)": e["traded"] / 1e7, "Call": e["call"]} for e in rows])),
+               "disc_etf_all", lambda i, rows=rows: (rows[i]["symbol"], "share"),
+               column_config={"Price": num(format="₹%.2f"), "vs real value": num(format="%+.1f%%"), "1-year return": num(format="%+.1f%%"),
+                              "Traded today (₹ cr)": num(format="%.2f")})
+
+
 def _funds_tab() -> None:
     """Mutual funds in Find investments: every ranked fund of every category in one sortable list. Saved rankings show at once;
     Scan again re-ranks all categories (about a minute each)."""
@@ -669,27 +699,7 @@ def _discover_dialog() -> None:
     with t_funds:
         _funds_tab()
     with t_etfs:
-        c = st.columns([4, 1], vertical_alignment="center")
-        c[0].caption("Every ETF on NSE trading ₹1 crore+ a day, grouped by what it holds, best 1-year return first. Price above its real "
-                     "value (NAV) by more than 3% is a Wait.")
-        with c[1]:
-            if _scan_again("Scan again", "disc_etfs_again"):
-                _etf_list.clear()
-                market_data._etf_rows.clear()
-        try:
-            groups, at = _etf_list()
-            st.caption(f"Read at {at}")
-        except Exception as exc:
-            st.warning(f"NSE's ETF list could not be read: {type(exc).__name__}.")
-            groups = {}
-        for t in ("broad", "sector", "international", "gold", "silver", "debt"):
-            if rows := groups.get(t):
-                st.markdown(f"**{t.title() if t != 'debt' else 'Debt and liquid'}**")
-                _clickable(_calls(pd.DataFrame([{"ETF": e["symbol"], "Tracks": e["tracks"], "Price": _money(e["price"]),
-                                                 "vs real value": f"{e['premium']:+.1%}" if e["premium"] is not None else "—",
-                                                 "1-year return": f"{e['return_1y']:+.1%}" if e["return_1y"] is not None else "—",
-                                                 "Call": e["call"]} for e in rows])),
-                           f"disc_etf_{t}", lambda i, rows=rows: (rows[i]["symbol"], "share"))
+        _etfs_tab()
     with t_reits:
         st.caption("Every REIT and InvIT listed on NSE, judged on payout yield against the government bond, whether its cash covers the "
                    "payout, and its debt. Reads each trust's figures, about a minute.")
