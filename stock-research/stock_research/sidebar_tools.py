@@ -591,10 +591,33 @@ def _scan_again(label: str, key: str) -> bool:
 
 
 @st.dialog("Find investments", width="large")
+def _funds_tab() -> None:
+    """Mutual funds in Find investments: every category shown at once as pills; one click ranks and lists it."""
+    from stock_research import discover, fund_rank
+    cat = st.pills("Category", list(fund_rank.CATEGORIES), default="Large Cap", required=True, key="disc_cat")
+    again = st.button("Scan again", icon=":material/refresh:", key="disc_funds_again", help="Download every fund's NAV again "
+                      "and re-rank the category: about a minute")
+    st.caption("Ranked on the last 3 years of daily NAVs: SIP return, steadiness, worst fall. Only Direct-Growth plans.")
+    try:
+        if again:
+            with st.spinner("Downloading every fund's NAV in this category…"):
+                fund_rank.rank_category(cat, force=True)
+        r = fund_rank.rank_category(cat)
+        st.caption(f"Ranked {r['computed_at'][:16].replace('T', ' ')}")
+        rows = discover.funds(cat, rank_fn=lambda _c: r)
+        _clickable(_calls(pd.DataFrame([{"Fund": f["name"], "Rank": f"{f['rank']} of {f['of']}", "Score": f"{f['score']:.0f}/100",
+                                         "3-year return": f"{f['return_3y']:.1%} a year" if f["return_3y"] is not None else "—",
+                                         "Worst fall": f"{f['worst_fall']:.0%}" if f["worst_fall"] is not None else "—",
+                                         "Call": f["call"]} for f in rows])),
+                   f"disc_fund_{cat}", lambda i, rows=rows: (rows[i]["name"], "fund", ("code", rows[i]["code"])))
+    except Exception as exc:
+        st.warning(f"This category could not be ranked: {type(exc).__name__}.")
+
+
 def _discover_dialog() -> None:
     """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
     a single search would give. Click a name for its full analysis; each tab can be scanned again for the latest data."""
-    from stock_research import allocation, discover, fixed_income, fund_rank, market_data
+    from stock_research import allocation, discover, fixed_income, market_data
     slab = allocation.profile()["slab"]
     g = fixed_income.gsec_yield()
     gsec = g[0] if g else None
@@ -628,25 +651,7 @@ def _discover_dialog() -> None:
                                              "Traded today": _amt(b["traded"]), "Call": b["call"]} for b in rows])),
                        f"disc_bond_{sr}", lambda i, rows=rows: (rows[i]["name"], "bond"))
     with t_funds:
-        c = st.columns([4, 1], vertical_alignment="bottom")
-        cat = c[0].selectbox("Category", list(fund_rank.CATEGORIES), key="disc_cat")
-        again = c[1].button("Scan again", icon=":material/refresh:", key="disc_funds_again", help="Download every fund's NAV again "
-                            "and re-rank the category: about a minute")
-        st.caption("Ranked on the last 3 years of daily NAVs: SIP return, steadiness, worst fall. Only Direct-Growth plans.")
-        try:
-            if again:
-                with st.spinner("Downloading every fund's NAV in this category…"):
-                    fund_rank.rank_category(cat, force=True)
-            r = fund_rank.rank_category(cat)
-            st.caption(f"Ranked {r['computed_at'][:16].replace('T', ' ')}")
-            rows = discover.funds(cat, rank_fn=lambda _c: r)
-            _clickable(_calls(pd.DataFrame([{"Fund": f["name"], "Rank": f"{f['rank']} of {f['of']}", "Score": f"{f['score']:.0f}/100",
-                                             "3-year return": f"{f['return_3y']:.1%} a year" if f["return_3y"] is not None else "—",
-                                             "Worst fall": f"{f['worst_fall']:.0%}" if f["worst_fall"] is not None else "—",
-                                             "Call": f["call"]} for f in rows])),
-                       f"disc_fund_{cat}", lambda i, rows=rows: (rows[i]["name"], "fund", ("code", rows[i]["code"])))
-        except Exception as exc:
-            st.warning(f"This category could not be ranked: {type(exc).__name__}.")
+        _funds_tab()
     with t_etfs:
         c = st.columns([4, 1], vertical_alignment="center")
         c[0].caption("Every ETF on NSE trading ₹1 crore+ a day, grouped by what it holds, best 1-year return first. Price above its real "
