@@ -212,3 +212,9 @@ def test_refresh_retries_an_incomplete_fetch_but_not_an_empty_one(monkeypatch): 
     monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-12-20T10:00:00", "saved": 3, "complete": False})
     research._refresh_annual("PART", today=date(2026, 12, 29))
     assert asked == ["PART"]
+
+
+def test_coffee_can_window_is_the_last_ten_fiscal_years_not_ten_rows():          # 4
+    h = _hist(13, start=2014).drop([pd.Timestamp("2016-03-31"), pd.Timestamp("2019-03-31")])   # 11 rows, FY2014-FY2026, 2 gaps
+    c = checklists.coffee_can(h, lender=False)
+    assert min(r["year"] for r in c["rows"]) == 2017 and c["label"] == "8 of 10 years"

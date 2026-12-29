@@ -91,7 +91,7 @@ def coffee_can(hist, lender: bool) -> dict:
     if hist is None or len(hist) == 0:
         return {"pass": None, "years": 0, "label": "no yearly results", "rows": []}
     h = hist.sort_index()
-    window = h.iloc[-CAN_YEARS:]
+    window = h[h.index.year > h.index.year.max() - CAN_YEARS]          # the last 10 fiscal years, gaps and all
     rows = []
     for when, r in window.iterrows():
         pos = h.index.get_loc(when)
