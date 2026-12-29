@@ -68,11 +68,10 @@ def fetch(symbol: str, get=None, years: int | None = None) -> int:
         key = (end, r["consolidated"])
         if key not in newest or (filed or datetime.max) < (newest[key][1] or datetime.max):   # the original, not a restatement
             newest[key] = (r, filed)
-    if years:      # a card needs only the recent years: pick the basis from the list, then fetch just those filings
-        have = {b: {e for e, bb in newest if bb == b} for b in ("Consolidated", "Non-Consolidated")}
-        basis = "Consolidated" if have["Consolidated"] and have["Consolidated"] >= have["Non-Consolidated"] else "Non-Consolidated"
-        keep = sorted((k for k in newest if k[1] == basis), reverse=True)[:years]
-        newest = {k: newest[k] for k in keep}
+    have = {b: {e for e, bb in newest if bb == b} for b in ("Consolidated", "Non-Consolidated")}   # one basis, chosen from the list
+    basis = "Consolidated" if have["Consolidated"] and have["Consolidated"] >= have["Non-Consolidated"] else "Non-Consolidated"
+    keep = sorted((k for k in newest if k[1] == basis), reverse=True)[:years]       # years=None keeps all
+    newest = {k: newest[k] for k in keep}
     out = []
     for (end, basis), (r, filed) in newest.items():
         try:

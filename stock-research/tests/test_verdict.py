@@ -233,3 +233,11 @@ def test_reason_names_both_checks():
     assert any("Buffett (85/100)" in r and "Coffee Can (10 of 10 years)" in r and r.startswith("Raised to Invest") for r in v["reasons"])
     v = verdict.decide(_with(_ck(False, False), score=80, margin=0.30))
     assert any(r.startswith("Lowered to Invest small") for r in v["reasons"])
+
+
+def test_a_failed_past_test_turns_the_adjustment_off():
+    from stock_research import investor_backtest
+    investor_backtest.save({"years": [], "wins": 2, "judged": 9, "kept": False})
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest small"
+    investor_backtest.save({"years": [], "wins": 7, "judged": 9, "kept": True})
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"

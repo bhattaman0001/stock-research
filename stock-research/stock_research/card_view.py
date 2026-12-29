@@ -517,7 +517,7 @@ def _colour(ok) -> str:
 def _checklist_block(card: dict) -> None:
     """Buffett's points and Coffee Can's years side by side; both move the long-run call one step when they agree."""
     import pandas as pd
-    from stock_research import checklists
+    from stock_research import checklists, investor_backtest
     ck = card["checklists"]
     cols = st.columns(2, gap="small")
     if b := ck.get("buffett"):
@@ -543,7 +543,7 @@ def _checklist_block(card: dict) -> None:
             st.caption("Uses return on equity in place of return on capital (NSE's filings before 2018 give no borrowings). Sales "
                        "growth is not compared for FY2017 and FY2018: excise was counted in sales, then GST replaced it.")
     st.caption("✓ passes · ✗ fails · – missing, or the rule does not fit banks and lenders. When both pass the long-run call goes "
-               "up one step; when both fail it goes down one step; otherwise it is unchanged. Untested until the past test is run.")
+               "up one step; when both fail it goes down one step; otherwise it is unchanged. " + investor_backtest.summary(investor_backtest.load()))
 
 
 def _news_and_filings(card: dict, key: int | str) -> None:
