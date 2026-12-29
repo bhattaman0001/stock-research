@@ -70,3 +70,15 @@ def test_savings_account_verdict_has_no_lock():
     from stock_research import fixed_income, verdict
     v = verdict.scheme_decide(fixed_income.SCHEMES["posa"], 30.0, 0.07)
     assert any("No lock" in r for r in v["reasons"]) and "1 years" not in v["hold"]
+
+
+def test_reits_tab_counts_every_trust(monkeypatch):
+    rows = [{"symbol": f"T{i}", "name": f"Trust {i}", "kind": "REIT" if i < 2 else "InvIT", "yield": 0.07, "payout_of_cash": 0.9,
+             "debt_to_assets": 0.3, "traded": 5e6 if i == 0 else 5e7, "thin": i == 0, "call": "Wait"} for i in range(5)]
+    discover.save_reits(rows, at="2026-12-29 18:00")
+    def run():
+        from stock_research import sidebar_tools
+        sidebar_tools._reits_tab(0.07)
+    at = AppTest.from_function(run, default_timeout=30).run()
+    assert not at.exception and len(at.dataframe[0].value) == 5
+    assert "NSE lists 5 REITs and InvITs (2 REITs, 3 InvITs): all 5 shown (1 thinly traded)" in _captions(at)

@@ -600,6 +600,37 @@ def _sgb_list() -> dict:
     return discover.sgbs()
 
 
+def _reits_tab(gsec: float | None) -> None:
+    """REITs and InvITs in Find investments: every trust NSE lists, from the last saved scan."""
+    from stock_research import discover
+    st.caption("Every REIT and InvIT listed on NSE, judged on payout yield against the government bond, whether its cash covers the "
+               "payout, and its debt. Reads each trust's figures, about a minute.")
+    done = discover.latest_reits()                   # the last list worked out, kept in the database
+    if st.button("Scan again" if done else "Work it out", key="disc_reits_go", icon=":material/refresh:" if done else ":material/calculate:"):
+        bar = st.progress(0.0)
+        rows = discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))
+        discover.save_reits(rows)
+        done = discover.latest_reits()
+        bar.empty()
+    if done:
+        stale = done["at"][:10] != date.today().isoformat()
+        st.caption(f"Worked out {done['at']}" + (" · scan again for today's prices and payouts" if stale else ""))
+        rows = done["rows"]
+        reits = sum(r["kind"] == "REIT" for r in rows)
+        st.caption(f"NSE lists {len(rows)} REITs and InvITs ({reits} REITs, {len(rows) - reits} InvITs): all {len(rows)} shown "
+                   f"({sum(bool(r.get('thin')) for r in rows)} thinly traded).")
+        _clickable(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
+                                         "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
+                                         "Payout of its cash": f"{r['payout_of_cash']:.0%}" if r["payout_of_cash"] is not None else "—",
+                                         "Debt to assets": f"{r['debt_to_assets']:.0%}" if r["debt_to_assets"] is not None else "—",
+                                         "Traded today": _amt(r["traded"]) if r.get("traded") else "—",
+                                         "Call": r["call"]} for r in rows])),
+                   "disc_reit", lambda i: (rows[i]["symbol"], "share"))
+        st.caption("Payout yield is the last 12 months' payouts over today's price. A trust trading under ₹1 crore a day is a Wait: you "
+                   "may not get a fair price. Where Yahoo has no statements, the price and payouts come from NSE and cash cover and debt "
+                   "show —: those trusts cannot get more than Invest small.")
+
+
 def _schemes_tab(slab: float, gsec: float | None) -> None:
     """Government schemes in Find investments: every open savings scheme at this quarter's rates, then the Sovereign Gold Bonds
     traded on NSE (no new ones are being issued, so the exchange is the only way to buy them)."""
@@ -741,7 +772,7 @@ def _funds_tab() -> None:
 def _discover_dialog() -> None:
     """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
     a single search would give. Click a name for its full analysis; each tab can be scanned again for the latest data."""
-    from stock_research import allocation, discover, fixed_income
+    from stock_research import allocation, fixed_income
     slab = allocation.profile()["slab"]
     g = fixed_income.gsec_yield()
     gsec = g[0] if g else None
@@ -755,29 +786,7 @@ def _discover_dialog() -> None:
     with t_etfs:
         _etfs_tab()
     with t_reits:
-        st.caption("Every REIT and InvIT listed on NSE, judged on payout yield against the government bond, whether its cash covers the "
-                   "payout, and its debt. Reads each trust's figures, about a minute.")
-        done = discover.latest_reits()                   # the last list worked out, kept in the database
-        if st.button("Scan again" if done else "Work it out", key="disc_reits_go", icon=":material/refresh:" if done else ":material/calculate:"):
-            bar = st.progress(0.0)
-            rows = discover.reits(gsec, progress=lambda i, n, name: bar.progress(i / n, f"Reading {name}"))
-            discover.save_reits(rows)
-            done = discover.latest_reits()
-            bar.empty()
-        if done:
-            stale = done["at"][:10] != date.today().isoformat()
-            st.caption(f"Worked out {done['at']}" + (" · scan again for today's prices and payouts" if stale else ""))
-            rows = done["rows"]
-            _clickable(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
-                                             "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
-                                             "Payout of its cash": f"{r['payout_of_cash']:.0%}" if r["payout_of_cash"] is not None else "—",
-                                             "Debt to assets": f"{r['debt_to_assets']:.0%}" if r["debt_to_assets"] is not None else "—",
-                                             "Traded today": _amt(r["traded"]) if r.get("traded") else "—",
-                                             "Call": r["call"]} for r in rows])),
-                       "disc_reit", lambda i: (rows[i]["symbol"], "share"))
-            st.caption("Payout yield is the last 12 months' payouts over today's price. A trust trading under ₹1 crore a day is a Wait: you "
-                       "may not get a fair price. Where Yahoo has no statements, the price and payouts come from NSE and cash cover and debt "
-                       "show —: those trusts cannot get more than Invest small.")
+        _reits_tab(gsec)
     with t_schemes:
         _schemes_tab(slab, gsec)
 
