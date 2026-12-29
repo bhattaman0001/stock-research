@@ -16,6 +16,7 @@ import pandas as pd
 from stock_research import checklists, config
 
 COST, HOLD_YEARS = 0.005, 3
+MIN_PRICED = 0.5            # a start year is judged only when at least half its members have prices (else survivorship decides it)
 _SCHEMA = "CREATE TABLE IF NOT EXISTS investor_backtest (id INTEGER PRIMARY KEY CHECK (id = 1), at TEXT, result TEXT)"
 
 
@@ -25,19 +26,21 @@ def _price_on(series: pd.Series, day: pd.Timestamp) -> float | None:
 
 
 def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Series) -> dict:
-    """{'years': [{year, passes, rest, unknown, passes_median, rest_median, nifty}], 'kept': bool}."""
+    """{'years': [{year, members, unpriced, passes, rest, unknown, passes_median, rest_median, nifty, judged}], 'wins',
+    'judged', 'kept': bool, or None when no year could be judged}."""
     out = []
     for year in start_years:
         start = pd.Timestamp(f"{year}-09-01")
         end = start + pd.DateOffset(years=HOLD_YEARS)
         if prices.index.max() < end:
             continue
-        groups = {"pass": [], "fail": [], "unknown": []}
-        for symbol in universe_fn(start):
-            if symbol not in prices:
-                continue
-            p0, p1 = _price_on(prices[symbol], start), _price_on(prices[symbol], end)
+        groups, unpriced = {"pass": [], "fail": [], "unknown": []}, 0
+        members = universe_fn(start)
+        for symbol in members:
+            p0 = _price_on(prices[symbol], start) if symbol in prices else None
+            p1 = _price_on(prices[symbol], end) if symbol in prices else None
             if not p0 or p1 is None:
+                unpriced += 1
                 continue
             hist = history_fn(symbol, start.date().isoformat())
             lender = hist is not None and len(hist) > 0 and hist["sales"].isna().all()
@@ -46,12 +49,44 @@ def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Se
             groups[key].append(p1 / p0 - 1 - COST)
         n0, n1 = _price_on(nifty, start), _price_on(nifty, end)
         med = lambda xs: float(pd.Series(xs).median()) if xs else None
-        out.append({"year": year, "passes": len(groups["pass"]), "rest": len(groups["fail"]), "unknown": len(groups["unknown"]),
-                    "passes_median": med(groups["pass"]), "rest_median": med(groups["fail"]),
-                    "nifty": n1 / n0 - 1 if n0 and n1 else None})
-    judged = [y for y in out if y["passes_median"] is not None and y["rest_median"] is not None]
+        row = {"year": year, "members": len(members), "unpriced": unpriced, "passes": len(groups["pass"]), "rest": len(groups["fail"]),
+               "unknown": len(groups["unknown"]), "passes_median": med(groups["pass"]), "rest_median": med(groups["fail"]),
+               "nifty": n1 / n0 - 1 if n0 and n1 else None}
+        row["judged"] = (bool(members) and unpriced <= len(members) * (1 - MIN_PRICED)
+                         and row["passes_median"] is not None and row["rest_median"] is not None)
+        out.append(row)
+    judged = [y for y in out if y["judged"]]
     wins = sum(y["passes_median"] > y["rest_median"] for y in judged)
-    return {"years": out, "wins": wins, "judged": len(judged), "kept": bool(judged) and wins > len(judged) / 2}
+    return {"years": out, "wins": wins, "judged": len(judged), "kept": (wins > len(judged) / 2) if judged else None}
+
+
+def universe_from(pit_dir) -> callable:
+    """Members of Nifty 100 + Midcap 150 on a day, from the point-in-time interval files (marketcalls/india-index-pit-universe,
+    MIT): broad/intervals/<INDEX>.csv with current_symbol, start, end."""
+    from pathlib import Path
+    iv = pd.concat([pd.read_csv(Path(pit_dir) / "broad" / "intervals" / f"{i}.csv") for i in ("NIFTY100", "NIFTYMIDCAP150")])
+    iv["end"] = iv["end"].fillna("2099-01-01")
+    def members(day) -> list[str]:
+        d = str(pd.Timestamp(day).date())
+        return sorted(set(iv.loc[(iv["start"] <= d) & (iv["end"] > d), "current_symbol"]))
+    return members
+
+
+def main(pit_dir, prices_file, fetch: bool = False) -> dict:
+    """The live run: optionally fetch every member's full yearly results, run 2015-2023, save, and return the result.
+    prices_file: a parquet of daily closes, one column per NSE symbol (index members of the day, delisted ones included)."""
+    from stock_research import annual_results, market_data
+    members = universe_from(pit_dir)
+    if fetch:
+        for s in sorted({m for y in range(2015, 2024) for m in members(pd.Timestamp(f"{y}-09-01"))}):
+            annual_results.fetch(s)
+    prices = pd.read_parquet(prices_file).sort_index()
+    n = market_data.load_prices("^NSEI")
+    nifty = n["close"]
+    nifty.index = pd.to_datetime(nifty.index)
+    result = run(range(2015, 2024), members, lambda s, before: annual_results.history(s, before=before), prices, nifty)
+    save(result)
+    return result
 
 
 def save(result: dict) -> None:
@@ -72,5 +107,15 @@ def summary(r: dict | None) -> str:
     """One line for the card: the past test's result, or that it has not been run."""
     if not r:
         return "Not tested on past data yet."
+    if r.get("kept") is None:
+        return f"Past test ({r['at'][:10]}): too few members had prices to judge any start year, so it decided nothing."
     return (f"Past test ({r['at'][:10]}): Coffee Can passes beat the rest in {r['wins']} of {r['judged']} start years "
             f"(2015 onward, next 3 years, after costs), so the adjustment is {'on' if r['kept'] else 'off'}.")
+
+
+if __name__ == "__main__":
+    import argparse
+    a = argparse.ArgumentParser(description="Past test of Coffee Can (saves the result that turns the verdict adjustment on or off)")
+    a.add_argument("pit_dir"); a.add_argument("prices_file"); a.add_argument("--fetch", action="store_true")
+    x = a.parse_args()
+    print(json.dumps(main(x.pit_dir, x.prices_file, x.fetch), indent=1))

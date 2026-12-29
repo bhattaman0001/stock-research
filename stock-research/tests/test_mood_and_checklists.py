@@ -126,8 +126,8 @@ def test_coffee_can_slow_sales_year_fails():
 
 
 def test_coffee_can_seven_years_labelled():
-    c = checklists.coffee_can(_hist(7, start=2020), lender=False)
-    assert c["pass"] is True and c["years"] == 7 and c["label"] == "7 of 10 years"
+    c = checklists.coffee_can(_hist(7, start=2020), lender=False)          # 7 filings, 6 with a year before them to grow from
+    assert c["pass"] is True and c["years"] == 6 and c["label"] == "6 of 10 years"
 
 
 def test_coffee_can_too_new_under_five():
@@ -175,3 +175,10 @@ def test_annual_results_fetched_only_when_stale(monkeypatch):
     monkeypatch.setattr(annual_results, "fetched_at", lambda s: "2026-08-01T10:00:00")
     research._refresh_annual("ITC", today=date(2026, 12, 29))
     assert asked == [("ITC", 12), ("ITC", 12)]
+
+
+def test_coffee_can_counts_only_years_with_return_on_equity():
+    h = _hist(11, start=2015)
+    h.loc[pd.Timestamp("2017-03-31"):pd.Timestamp("2024-03-31"), "equity"] = float("nan")
+    c = checklists.coffee_can(h, lender=False)
+    assert c["years"] == 2 and c["pass"] is None and c["label"] == "too new"

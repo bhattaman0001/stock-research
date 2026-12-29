@@ -58,7 +58,7 @@ def test_falls_back_to_standalone_when_consolidated_has_gaps():
 
 
 def test_newer_years_filled_from_stored_statements():
-    rows = _years("Non-Consolidated", range(2020, 2025), 0)
+    rows = _years("Consolidated", range(2020, 2025), 0)
     annual_results.fetch("CCC", get=_fake(rows, _details(rows)))
     when = pd.Timestamp("2025-03-31")
     inc = pd.DataFrame({when: {"Total Revenue": 1.2e12, "Net Income": 2.5e11}})
@@ -103,3 +103,13 @@ def test_card_fetch_takes_one_basis_and_the_last_years():
     assert len(asked) == 13
     h = annual_results.history("GGG", stmt_fn=lambda s, k: pd.DataFrame())
     assert set(h["basis"]) == {"Consolidated"} and h.index.min() == pd.Timestamp("2013-03-31")
+
+
+def test_yfinance_years_not_added_to_a_standalone_series():
+    rows = _years("Non-Consolidated", range(2020, 2025), 0)
+    annual_results.fetch("HHH", get=_fake(rows, _details(rows)))
+    when = pd.Timestamp("2025-03-31")
+    inc = pd.DataFrame({when: {"Total Revenue": 9e12, "Net Income": 2.5e11}})
+    bal = pd.DataFrame({when: {"Stockholders Equity": 9e12}})
+    h = annual_results.history("HHH", stmt_fn=lambda s, k: {"income": inc, "balance": bal}[k])
+    assert when not in h.index

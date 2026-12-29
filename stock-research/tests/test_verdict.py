@@ -241,3 +241,11 @@ def test_a_failed_past_test_turns_the_adjustment_off():
     assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest small"
     investor_backtest.save({"years": [], "wins": 7, "judged": 9, "kept": True})
     assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"
+
+
+def test_an_unreadable_or_unjudged_past_test_does_not_break_the_verdict(monkeypatch):
+    from stock_research import investor_backtest
+    investor_backtest.save({"years": [], "wins": 0, "judged": 0, "kept": None})
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"
+    monkeypatch.setattr(investor_backtest, "load", lambda: (_ for _ in ()).throw(OSError("disk")))
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"

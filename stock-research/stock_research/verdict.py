@@ -152,8 +152,11 @@ def _investor_step(call: str, hold: str, price: str | None, capped: bool, ck: di
     if b.get("pass") is None or c.get("pass") is None or b["pass"] != c["pass"]:
         return call, hold, None
     from stock_research import investor_backtest
-    past = investor_backtest.load()
-    if past and not past.get("kept"):                 # the past test found no edge: the checks stay on the card only
+    try:
+        past = investor_backtest.load()
+    except Exception:
+        past = None
+    if past and past.get("kept") is False:            # the past test found no edge: the checks stay on the card only
         return call, hold, None
     named = f"Buffett ({b.get('score')}/100) and Coffee Can ({c.get('label')})"
     if b["pass"]:

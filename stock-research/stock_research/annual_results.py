@@ -5,7 +5,7 @@ Source: NSE's results list (/api/corporates-financial-results?period=Annual) and
 ₹ lakh: re_net_sale (sales; absent for banks), re_net_profit or, in the newer format, re_pl_own_par / re_con_pro_loss /
 re_proloss_ord_act (net profit), re_pdup (paid-up share capital) and re_res_reval (reserves excluding revaluation).
 Equity = share capital + reserves at the year end. NSE's list stops a year or two back, so the newest years come from the
-stored yfinance statements. One basis per company: consolidated when it covers every year the standalone figures cover, else
+stored yfinance statements (group-wide, so only when the series is consolidated). One basis per company: consolidated when it covers every year the standalone figures cover, else
 standalone, so a series never mixes the two.
 """
 
@@ -146,6 +146,8 @@ def history(symbol: str, stmt_fn=None, before: str | None = None) -> pd.DataFram
     out = out.sort_index()
     out["equity"] = _drop_unit_slips(out["equity"])
     if before:
+        return out
+    if len(out) and basis != "Consolidated":      # yfinance's figures are group-wide: never appended to a standalone series
         return out
     yf = _yf_years(symbol, stmt_fn or _stored_statements)
     if len(yf):

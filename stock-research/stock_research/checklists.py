@@ -103,13 +103,16 @@ def coffee_can(hist, lender: bool) -> dict:
         checks = [roe >= CAN_ROE] if roe is not None else []
         if not lender and not skipped and growth is not None:
             checks.append(growth >= CAN_GROWTH)
+        counted = roe is not None and (lender or skipped or growth is not None)    # both tests known, where they apply
         rows.append({"year": when.year, "sales_growth": growth, "roe": None if roe == float("-inf") else roe,
-                     "negative_equity": roe == float("-inf"), "ok": all(checks) if checks else None,
-                     "sales_growth_skipped": skipped and not lender})
-    years = len(rows)
-    if years < CAN_MIN_YEARS:
+                     "negative_equity": roe == float("-inf"), "ok": all(checks) if counted else (False if checks and not all(checks) else None),
+                     "sales_growth_skipped": skipped and not lender, "counted": counted})
+    years = sum(r["counted"] for r in rows)
+    if years < CAN_MIN_YEARS:              # a failed year still fails; otherwise too few fully checked years to judge
+        if any(r["ok"] is False for r in rows):
+            return {"pass": False, "years": years, "label": f"{years} of {CAN_YEARS} years", "rows": rows}
         return {"pass": None, "years": years, "label": "too new", "rows": rows}
-    ok = None if not any(r["ok"] is not None for r in rows) else all(r["ok"] is not False for r in rows)
+    ok = all(r["ok"] is not False for r in rows)
     return {"pass": ok, "years": years, "label": f"{years} of {CAN_YEARS} years", "rows": rows}
 
 

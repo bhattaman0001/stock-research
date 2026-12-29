@@ -50,3 +50,19 @@ def test_cost_taken_off_and_nifty_reported():
     out = _run({"GOOD": _hist(0.25), "BAD": _hist(0.05)}, {"GOOD": 0.0, "BAD": 0.0}, nifty_rise=0.0)
     y = out["years"][0]
     assert abs(y["passes_median"] + investor_backtest.COST) < 1e-6 and abs(y["nifty"]) < 1e-6
+
+
+def test_missing_prices_are_counted_and_a_mostly_unpriced_year_is_not_judged():
+    hists = {"GOOD": _hist(0.25), "BAD": _hist(0.05), "GONE1": _hist(0.05), "GONE2": _hist(0.05), "GONE3": _hist(0.05)}
+    out = _run(hists, {"GOOD": 0.2, "BAD": 0.05})
+    y = out["years"][0]
+    assert y["unpriced"] == 3 and y["judged"] is False and out["judged"] == 0 and out["kept"] is None
+
+
+def test_runner_builds_inputs_from_files(tmp_path):
+    iv = tmp_path / "broad" / "intervals"; iv.mkdir(parents=True)
+    for name in ("NIFTY100", "NIFTYMIDCAP150"):
+        (iv / f"{name}.csv").write_text("current_symbol,symbol_at_entry,start,end,company,start_is_index_start\n"
+                                        "AAA,AAA,2015-01-01,,A Ltd,True\nOLD,OLD,2015-01-01,2016-01-01,O Ltd,True\n")
+    fn = investor_backtest.universe_from(tmp_path)
+    assert fn(pd.Timestamp("2015-09-01")) == ["AAA", "OLD"] and fn(pd.Timestamp("2017-09-01")) == ["AAA"]
