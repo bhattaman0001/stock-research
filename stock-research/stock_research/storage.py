@@ -37,10 +37,12 @@ CREATE TABLE IF NOT EXISTS fetch_log (
 """
 
 
-def connect() -> sqlite3.Connection:
+def connect(*schemas: str) -> sqlite3.Connection:
+    """The research database, with the base tables and any module's own (each a CREATE ... IF NOT EXISTS script)."""
     config.DATA_DIR.mkdir(exist_ok=True)
     conn = sqlite3.connect(config.RESEARCH_DB)
-    conn.executescript(_SCHEMA)
+    for script in (_SCHEMA, *schemas):
+        conn.executescript(script)
     return conn
 
 
@@ -118,9 +120,7 @@ CREATE INDEX IF NOT EXISTS query_log_ts ON query_log (ts);"""
 
 
 def _connect() -> sqlite3.Connection:
-    conn = connect()
-    conn.executescript(_SCHEMA_querylog)
-    return conn
+    return connect(_SCHEMA_querylog)
 
 
 def record(kind: str, query: str, response: str, session: str = "", **meta) -> dict:

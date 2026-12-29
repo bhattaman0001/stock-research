@@ -93,9 +93,7 @@ CREATE TABLE IF NOT EXISTS fund_rank (category TEXT PRIMARY KEY, computed_at TEX
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 def history(code: int, get=None, force: bool = False) -> pd.Series:

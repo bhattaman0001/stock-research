@@ -167,9 +167,7 @@ NOTHING = {"good": [], "bad": [], "notice": [], "watch": [], "tone": {"word": "u
 
 def _connect():
     from stock_research import storage
-    conn = storage.connect()
-    conn.executescript(_SCHEMA_SQL)
-    return conn
+    return storage.connect(_SCHEMA_SQL)
 
 
 READER_VERSION = 3          # raise when the prompt or the checks change, so saved readings are read again under the new rules

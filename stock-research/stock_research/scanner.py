@@ -40,9 +40,7 @@ CREATE TABLE IF NOT EXISTS scan_progress (idx TEXT, as_of TEXT, symbol TEXT, row
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 def members(key: str, get=None) -> list[dict]:

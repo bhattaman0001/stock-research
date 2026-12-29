@@ -27,10 +27,7 @@ _job: dict = {"running": False, "kind": "", "done": 0, "total": 0, "current": ""
 
 def _connect():
     from stock_research import nse_data, storage
-    conn = storage.connect()
-    conn.executescript(nse_data._SCHEMA)
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(nse_data._SCHEMA, _SCHEMA)
 
 
 def status() -> dict:

@@ -28,9 +28,7 @@ CREATE TABLE IF NOT EXISTS backtests (symbol TEXT, as_of TEXT, result TEXT, PRIM
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 # ====================================================================================================

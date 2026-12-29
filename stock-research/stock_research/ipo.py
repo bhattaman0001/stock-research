@@ -34,9 +34,7 @@ CREATE TABLE IF NOT EXISTS ipo_history (symbol TEXT PRIMARY KEY, row TEXT, fetch
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 @sources.track("nse")

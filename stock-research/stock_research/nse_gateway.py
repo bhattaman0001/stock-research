@@ -30,9 +30,7 @@ def space() -> None:
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 def _good(data) -> bool:

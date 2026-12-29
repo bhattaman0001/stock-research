@@ -25,9 +25,7 @@ CREATE TABLE IF NOT EXISTS holdings (
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 # ====================================================================================================

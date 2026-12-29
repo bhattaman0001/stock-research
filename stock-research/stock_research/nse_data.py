@@ -25,9 +25,7 @@ GAP_WARN = 0.01            # NSE's and Yahoo's close more than 1% apart on the s
 
 
 def _connect():
-    conn = storage.connect()
-    conn.executescript(_SCHEMA)
-    return conn
+    return storage.connect(_SCHEMA)
 
 
 def _num(text) -> float | None:
