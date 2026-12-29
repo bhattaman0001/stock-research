@@ -233,6 +233,16 @@ def score(rows: list[dict]) -> list[dict]:
     return json.loads(df.to_json(orient="records"))
 
 
+def cached(category: str) -> dict | None:
+    """The saved ranking of a category whatever its age (rank_category refreshes it), or None if never ranked."""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT computed_at, rows FROM fund_rank WHERE category=?", (category,)).fetchone()
+    if not row:
+        return None
+    rows = json.loads(row[1])
+    return {"category": category, "computed_at": row[0], "count": len(rows), "rows": rows}
+
+
 def rank_category(category: str, get=None, navall_get=None, force: bool = False, workers: int = 8) -> dict:
     """{'category', 'computed_at', 'count', 'rows': [...best first]}. Cached for a week in research.db."""
     with closing(_connect()) as conn:

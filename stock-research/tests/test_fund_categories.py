@@ -1,28 +1,53 @@
-"""The Mutual funds tab of Find investments: every category is visible at once, one click picks it."""
+"""The Mutual funds tab of Find investments: every ranked fund of every category in one sortable list."""
 
 from streamlit.testing.v1 import AppTest
 
-from stock_research import discover, fund_rank
+from stock_research import fund_rank
 
 
-def _app(monkeypatch):
-    monkeypatch.setattr(fund_rank, "rank_category", lambda cat, force=False: {"computed_at": "2026-12-29T18:00:00", "category": cat})
-    monkeypatch.setattr(discover, "funds", lambda cat, rank_fn=None: [
-        {"name": f"{cat} Fund A", "rank": 1, "of": 9, "score": 80.0, "return_3y": 0.15, "worst_fall": -0.2, "call": "Invest", "code": 1}])
+def _ranked(cat, n=2):
+    rows = [{"code": i, "name": f"{cat} Fund {i}", "rank": i, "score": 90.0 - i, "cagr3": 0.15, "max_drawdown": -0.2} for i in range(1, n + 1)]
+    return {"category": cat, "computed_at": "2026-12-29T18:00:00", "count": n, "rows": rows}
+
+
+def _app(monkeypatch, saved):
+    monkeypatch.setattr(fund_rank, "cached", lambda cat: saved.get(cat))
     def run():
         from stock_research import sidebar_tools
         sidebar_tools._funds_tab()
     return AppTest.from_function(run, default_timeout=30)
 
 
-def test_every_category_is_a_visible_pill_not_a_dropdown(monkeypatch):
-    at = _app(monkeypatch).run()
-    assert not at.exception and not at.selectbox
-    assert list(at.pills(key="disc_cat").options) == list(fund_rank.CATEGORIES)
-    assert at.pills(key="disc_cat").value == "Large Cap"
+def test_one_list_of_every_saved_fund_with_its_category(monkeypatch):
+    saved = {"Large Cap": _ranked("Large Cap", 3), "Small Cap": _ranked("Small Cap", 2)}
+    at = _app(monkeypatch, saved).run()
+    assert not at.exception and not at.selectbox and not at.pills
+    df = at.dataframe[0].value
+    assert len(df) == 5 and set(df["Category"]) == {"Large Cap", "Small Cap"}
+    assert {"Fund", "Category", "Rank", "Of", "Score", "3-year return", "Worst fall", "Call"} <= set(df.columns)
 
 
-def test_clicking_a_category_shows_its_funds(monkeypatch):
-    at = _app(monkeypatch).run()
-    at.pills(key="disc_cat").set_value("Small Cap").run()
-    assert "Small Cap Fund A" in at.dataframe[0].value.to_string()
+def test_unranked_categories_are_named(monkeypatch):
+    at = _app(monkeypatch, {"Large Cap": _ranked("Large Cap")}).run()
+    text = " ".join(c.value for c in at.caption)
+    assert "Not ranked yet" in text and "Small Cap" in text and "ELSS (tax saving)" in text
+
+
+def test_cached_reads_any_age_and_none_when_missing(tmp_path, monkeypatch):
+    import json
+    from contextlib import closing
+    with closing(fund_rank._connect()) as conn, conn:
+        conn.execute("INSERT INTO fund_rank VALUES (?, ?, ?)", ("Mid Cap", "2020-01-01T10:00:00", json.dumps([{"code": 1}])))
+    assert fund_rank.cached("Mid Cap")["count"] == 1 and fund_rank.cached("Small Cap") is None
+
+
+def test_find_investments_is_the_dialog_not_the_funds_tab():
+    from stock_research import sidebar_tools
+    assert hasattr(sidebar_tools._discover_dialog, "__wrapped__") and not hasattr(sidebar_tools._funds_tab, "__wrapped__")
+
+
+def test_numbers_sort_as_numbers(monkeypatch):
+    saved = {"Large Cap": _ranked("Large Cap", 3)}
+    saved["Large Cap"]["rows"][0]["score"] = 100.0
+    df = _app(monkeypatch, saved).run().dataframe[0].value
+    assert df["Score"].dtype.kind == "f" and df["3-year return"].dtype.kind == "f" and df["Rank"].dtype.kind == "i"

@@ -590,30 +590,46 @@ def _scan_again(label: str, key: str) -> bool:
     return st.button(label, icon=":material/refresh:", key=key)
 
 
-@st.dialog("Find investments", width="large")
 def _funds_tab() -> None:
-    """Mutual funds in Find investments: every category shown at once as pills; one click ranks and lists it."""
+    """Mutual funds in Find investments: every ranked fund of every category in one sortable list. Saved rankings show at once;
+    Scan again re-ranks all categories (about a minute each)."""
     from stock_research import discover, fund_rank
-    cat = st.pills("Category", list(fund_rank.CATEGORIES), default="Large Cap", required=True, key="disc_cat")
-    again = st.button("Scan again", icon=":material/refresh:", key="disc_funds_again", help="Download every fund's NAV again "
-                      "and re-rank the category: about a minute")
-    st.caption("Ranked on the last 3 years of daily NAVs: SIP return, steadiness, worst fall. Only Direct-Growth plans.")
-    try:
-        if again:
-            with st.spinner("Downloading every fund's NAV in this category…"):
+    cats = list(fund_rank.CATEGORIES)
+    if st.button("Scan again", icon=":material/refresh:", key="disc_funds_again",
+                 help=f"Download every fund's NAV again and re-rank all {len(cats)} categories: about a minute each"):
+        bar = st.progress(0.0)
+        for i, cat in enumerate(cats):
+            bar.progress(i / len(cats), text=f"Ranking {cat}…")
+            try:
                 fund_rank.rank_category(cat, force=True)
-        r = fund_rank.rank_category(cat)
-        st.caption(f"Ranked {r['computed_at'][:16].replace('T', ' ')}")
-        rows = discover.funds(cat, rank_fn=lambda _c: r)
-        _clickable(_calls(pd.DataFrame([{"Fund": f["name"], "Rank": f"{f['rank']} of {f['of']}", "Score": f"{f['score']:.0f}/100",
-                                         "3-year return": f"{f['return_3y']:.1%} a year" if f["return_3y"] is not None else "—",
-                                         "Worst fall": f"{f['worst_fall']:.0%}" if f["worst_fall"] is not None else "—",
+            except Exception as exc:
+                st.warning(f"{cat} could not be ranked: {type(exc).__name__}.")
+        bar.empty()
+    rows, missing, oldest = [], [], None
+    for cat in cats:
+        r = fund_rank.cached(cat)
+        if not r:
+            missing.append(cat)
+            continue
+        oldest = min(oldest or r["computed_at"], r["computed_at"])
+        rows += [f | {"category": cat} for f in discover.funds(cat, rank_fn=lambda _c, r=r: r, n=None)]
+    st.caption("Every Direct-Growth fund in each category, ranked on the last 3 years of daily NAVs: SIP return, steadiness, worst "
+               "fall. Click a column to sort." + (f" Oldest ranking {oldest[:10]}." if oldest else ""))
+    if rows:
+        num = st.column_config.NumberColumn
+        _clickable(_calls(pd.DataFrame([{"Fund": f["name"], "Category": f["category"], "Rank": f["rank"], "Of": f["of"],
+                                         "Score": f["score"], "3-year return": None if f["return_3y"] is None else 100 * f["return_3y"],
+                                         "Worst fall": None if f["worst_fall"] is None else 100 * f["worst_fall"],
                                          "Call": f["call"]} for f in rows])),
-                   f"disc_fund_{cat}", lambda i, rows=rows: (rows[i]["name"], "fund", ("code", rows[i]["code"])))
-    except Exception as exc:
-        st.warning(f"This category could not be ranked: {type(exc).__name__}.")
+                   "disc_fund_all", lambda i, rows=rows: (rows[i]["name"], "fund", ("code", rows[i]["code"])),
+                   column_config={"Rank": num(help="Rank within its category"), "Of": num(help="Funds ranked in its category"),
+                                  "Score": num(format="%.0f", help="Out of 100"), "3-year return": num(format="%.1f%%", help="A year"),
+                                  "Worst fall": num(format="%.1f%%")})
+    if missing:
+        st.caption(f"Not ranked yet: {', '.join(missing)}. Press Scan again to rank them.")
 
 
+@st.dialog("Find investments", width="large")
 def _discover_dialog() -> None:
     """The best names right now in funds, ETFs, REITs/InvITs, bonds (AAA, AA and A series) and government schemes, each with the call
     a single search would give. Click a name for its full analysis; each tab can be scanned again for the latest data."""
