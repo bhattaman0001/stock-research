@@ -195,3 +195,8 @@ def test_return_on_equity_still_checked_in_the_covid_year():
     h = _hist(11, start=2016)
     h.loc[pd.Timestamp("2021-03-31"), "net_profit"] = 50.0                          # 10% return on equity in FY2021
     assert checklists.coffee_can(h, lender=False)["pass"] is False
+
+
+def test_coffee_can_bar_is_11_percent_return_on_equity():
+    assert checklists.coffee_can(_hist(11, start=2015, roe=0.12), lender=False)["pass"] is True
+    assert checklists.coffee_can(_hist(11, start=2015, roe=0.105), lender=False)["pass"] is False

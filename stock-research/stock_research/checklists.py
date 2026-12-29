@@ -4,9 +4,9 @@
     own money, skipped for lenders), then points out of 100: return on equity 25, wide steady margins 20, profit into cash 20,
     little debt 15, profit growing 10, a sensible price 10. Missing or not-applicable rules are left out and the points scaled to
     100. Pass = no deal-breaker failed and 70+ points; under 3 rules checked = not known.
-  Coffee Can (Saurabh Mukherjea, built on Indian companies): sales growth 10%+ and return on equity 15%+ in every one of the last
-    10 years, from NSE's yearly filings (annual_results). Return on equity stands in for the original return on capital: NSE's
-    filings before 2018 carry no borrowings. 5-9 years of data: the same test on those years, labelled; under 5: too new.
+  Coffee Can (Saurabh Mukherjea, built on Indian companies): sales growth 10%+ and return on equity 11%+ in every one of the last
+    10 years, from NSE's yearly filings (annual_results). Return on equity stands in for the original return on capital (NSE's
+    filings before 2018 carry no borrowings); the original's 15% is before tax, about 11% after 25% tax, so the bar is 11%. 5-9 years of data: the same test on those years, labelled; under 5: too new.
     Lenders: return on equity only. Sales growth is not checked for FY2017 and FY2018 (FY2017 filings count excise duty in
     sales and GST replaced it from July 2017) or for FY2021 (Covid: nearly every company grew under 10%; your choice after the
     past test, so a slow Covid year does not fail an otherwise steady company). Return on equity is checked every year.
@@ -80,7 +80,8 @@ def buffett(m: dict, value: dict | None, lender: bool) -> dict:
             "pass": ok, "breaker": breaker}
 
 
-CAN_YEARS, CAN_MIN_YEARS, CAN_GROWTH, CAN_ROE = 10, 5, 0.10, 0.15
+CAN_YEARS, CAN_MIN_YEARS, CAN_GROWTH = 10, 5, 0.10
+CAN_ROE = 0.11      # the original's 15% return on capital is before tax; after 25% tax that is about 11% return on equity
 SKIP_SALES_YEARS = {2017: "excise counted in sales", 2018: "GST replaced excise", 2021: "Covid"}   # fiscal years ending March
 
 
@@ -184,5 +185,5 @@ def checklist_lines(c: dict | None) -> list[str]:
         bad = _failed_years(k)
         out.append(f"Coffee Can check (Python rules): {summary('coffee_can', k).removeprefix('Coffee Can').lstrip(': ')}"
                    + (f"; failing years: {'; '.join(bad)}" if bad else "")
-                   + " (sales growth 10%+ and return on equity 15%+ every year).")
+                   + " (sales growth 10%+ and return on equity 11%+ every year).")
     return out

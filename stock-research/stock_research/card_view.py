@@ -506,7 +506,7 @@ def _at_a_glance(card: dict) -> None:
 
 CHECK_ABOUT = {"buffett": "Warren Buffett: a wonderful business (high returns, little debt, cash-rich) at a sensible price. Two rules are "
                           "deal-breakers; the rest earn points. Passes at 70/100.",
-               "coffee_can": "Saurabh Mukherjea's Coffee Can, built on Indian companies: sales growth 10%+ and return on equity 15%+ in "
+               "coffee_can": "Saurabh Mukherjea's Coffee Can, built on Indian companies: sales growth 10%+ and return on equity 11%+ in "
                              "every one of the last 10 years."}
 
 
@@ -540,7 +540,8 @@ def _checklist_block(card: dict) -> None:
                              hide_index=True, width="stretch")
             if c["pass"] is None and c.get("label") == "too new":
                 st.caption("Under 5 years of yearly results: too new to judge consistency, so it does not move the call.")
-            st.caption("Uses return on equity in place of return on capital (NSE's filings before 2018 give no borrowings). Sales "
+            st.caption("Uses return on equity in place of return on capital (NSE's filings before 2018 give no borrowings): the original's 15% "
+                       "before tax is about 11% after tax. Sales "
                        "growth is not compared for FY2017 and FY2018 (excise, then GST) or FY2021 (Covid).")
     st.caption("✓ passes · ✗ fails · – missing, or the rule does not fit banks and lenders. When both pass the long-run call goes "
                "up one step; when both fail it goes down one step; otherwise it is unchanged. " + investor_backtest.summary(investor_backtest.load()))
