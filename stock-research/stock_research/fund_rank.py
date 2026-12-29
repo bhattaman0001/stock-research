@@ -10,6 +10,7 @@ Run: python -m stock_research.fund_rank "Flexi Cap"
 """
 
 import json
+import threading
 import math
 import re
 import sys
@@ -341,6 +342,44 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
 
 
 
+
+
+_rank_lock = threading.Lock()
+_rank_job: dict = {"running": False, "done": 0, "total": 0, "current": "", "failed": {}}
+
+
+def rank_all(cats=None, rank_fn=None) -> None:
+    """Rank every category again, one at a time (about a minute each); a category that fails is named and the rest go on."""
+    cats = list(cats if cats is not None else categories())
+    rank_fn = rank_fn or rank_category
+    _rank_job.update(total=len(cats), done=0, failed={})
+    for n, cat in enumerate(cats):
+        _rank_job.update(done=n, current=cat)
+        try:
+            rank_fn(cat, force=True)
+        except Exception as exc:
+            _rank_job["failed"][cat] = type(exc).__name__
+    _rank_job.update(done=len(cats), current="")
+
+
+def rank_all_start(**kw) -> bool:
+    """rank_all in the background; False when a ranking job is already running."""
+    with _rank_lock:
+        if _rank_job["running"]:
+            return False
+        _rank_job.update(running=True, done=0, total=0, current="", failed={})
+
+    def work():
+        try:
+            rank_all(**kw)
+        finally:
+            _rank_job["running"] = False
+    threading.Thread(target=work, name="fund-rank-all", daemon=True).start()
+    return True
+
+
+def rank_all_status() -> dict:
+    return dict(_rank_job, failed=dict(_rank_job["failed"]))
 
 
 def category_of(amfi_category: str) -> str | None:

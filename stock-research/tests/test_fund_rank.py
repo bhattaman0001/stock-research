@@ -163,3 +163,26 @@ def test_young_funds_are_listed_as_too_new():
     out = discover.funds("Flexi Cap", rank_fn=lambda c: fr.cached(c), n=None)
     baby = next(f for f in out if f["code"] == 6)
     assert baby["call"] == "Too new to rank" and baby["rank"] is None and len(out) == 4
+
+
+def test_one_failed_category_does_not_stop_the_rest():
+    done = []
+    def rank(cat, force=False):
+        if cat == "Gilt":
+            raise ValueError("AMFI down")
+        done.append(cat)
+    fr.rank_all(cats=["Large Cap", "Gilt", "Liquid"], rank_fn=rank)
+    st = fr.rank_all_status()
+    assert done == ["Large Cap", "Liquid"] and st["failed"] == {"Gilt": "ValueError"} and (st["done"], st["total"]) == (3, 3)
+
+
+def test_a_second_ranking_job_is_refused_while_one_runs():
+    import threading, time
+    gate = threading.Event()
+    assert fr.rank_all_start(cats=["A"], rank_fn=lambda c, force=False: gate.wait(2)) is True
+    assert fr.rank_all_start(cats=["A"], rank_fn=lambda c, force=False: None) is False
+    gate.set()
+    for _ in range(100):
+        if not fr.rank_all_status()["running"]:
+            break
+        time.sleep(0.02)

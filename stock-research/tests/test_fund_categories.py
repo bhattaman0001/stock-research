@@ -56,3 +56,13 @@ def test_numbers_sort_as_numbers(monkeypatch):
     saved["Large Cap"]["rows"][0]["score"] = 100.0
     df = _app(monkeypatch, saved).run().dataframe[0].value
     assert df["Score"].dtype.kind == "f" and df["3-year return"].dtype.kind == "f" and df["Rank"].dtype.kind == "i"
+
+
+def test_scan_again_ranks_every_category_in_the_background(monkeypatch):
+    started = []
+    monkeypatch.setattr(fund_rank, "rank_all_start", lambda **kw: started.append(1) or True)
+    monkeypatch.setattr(fund_rank, "rank_all_status", lambda: {"running": True, "done": 3, "total": 43, "current": "Gilt", "failed": {}})
+    at = _app(monkeypatch, {"Large Cap": _ranked("Large Cap")}).run()
+    at.button(key="disc_funds_again").click().run()
+    assert started == [1] and not at.exception
+    assert any("3 of 43" in p.text for p in at.get("progress")) or "3 of 43" in " ".join(c.value for c in at.caption)

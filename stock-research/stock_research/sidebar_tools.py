@@ -660,15 +660,20 @@ def _funds_tab() -> None:
     except Exception:                                   # AMFI unreachable: the categories ranked before
         cats = fund_rank.saved_categories()
     if st.button("Scan again", icon=":material/refresh:", key="disc_funds_again",
-                 help=f"Download every fund's NAV again and re-rank all {len(cats)} categories: about a minute each"):
-        bar = st.progress(0.0)
-        for i, cat in enumerate(cats):
-            bar.progress(i / len(cats), text=f"Ranking {cat}…")
-            try:
-                fund_rank.rank_category(cat, force=True)
-            except Exception as exc:
-                st.warning(f"{cat} could not be ranked: {type(exc).__name__}.")
-        bar.empty()
+                 help=f"Download every fund's NAV again and re-rank all {len(cats)} categories in the background: about a minute "
+                      "each. The list below keeps showing the saved rankings meanwhile."):
+        if not fund_rank.rank_all_start(cats=cats):
+            st.caption("A ranking is already running.")
+
+    @st.fragment(run_every=5 if fund_rank.rank_all_status()["running"] else None)
+    def _progress() -> None:
+        j = fund_rank.rank_all_status()
+        if j["running"]:
+            st.progress(j["done"] / j["total"] if j["total"] else 0.0,
+                        text=f"Ranking every category: {j['done']} of {j['total'] or '…'} ({j['current']}). Reopen to see new rankings.")
+        elif j["failed"]:
+            st.caption("Could not be ranked last time: " + ", ".join(f"{c} ({e})" for c, e in j["failed"].items()) + ".")
+    _progress()
     rows, missing, oldest = [], [], None
     for cat in cats:
         r = fund_rank.cached(cat)
