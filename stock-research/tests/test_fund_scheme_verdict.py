@@ -109,3 +109,8 @@ def test_savings_account_and_floating_rate_bonds_are_schemes():
 def test_frsb_rate_follows_nsc():
     from stock_research import fixed_income
     assert fixed_income.SCHEMES["frsb"].rate == fixed_income.SCHEMES["nsc"].rate + 0.35
+
+
+def test_a_savings_account_is_never_an_invest_call():
+    from stock_research import fixed_income, verdict
+    assert verdict.scheme_decide(fixed_income.SCHEMES["posa"], 30.0, None)["call"] == "Wait"

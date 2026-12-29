@@ -63,7 +63,9 @@ def schemes(slab: float, gsec: float | None) -> list[dict]:
 
 
 SGB_MIN_TRADED = 1e5          # ₹1 lakh traded on the day, as for bonds: below this the price may be old
-_MONTHS = {m: i for i, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)}
+_MONTHS = {m: m.title() for m in ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")} | {
+    "D": "Dec", "DE": "Dec", "MR": "Mar", "N": "Nov", "NV": "Nov", "OC": "Oct", "F": "Feb", "FE": "Feb", "S": "Sep", "SE": "Sep",
+    "AU": "Aug", "AP": "Apr", "MY": "May"}       # NSE's short codes; J and JU (Jan, Jun or Jul) are not guessed
 
 
 def sgbs(get=None, today: date | None = None) -> dict:
@@ -76,25 +78,30 @@ def sgbs(get=None, today: date | None = None) -> dict:
         from stock_research import news
         get = lambda url: news._nse(url, False)
     today = today or date.today()
+    error = None
     for back in range(0, 8):                            # the newest file NSE has published (today's, after the close)
         day = today - timedelta(days=back)
         if day.weekday() >= 5:
             continue
         try:
             data = get(nse_data.ARCHIVE.format(stamp=day.strftime("%d%m%Y")))
-        except Exception:
+        except Exception as exc:
+            error = exc
             continue
         rows = []
         for r in csv.DictReader(io.StringIO(data.decode("utf-8", "replace")), skipinitialspace=True):
             r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
             if r.get("SERIES") != "GB" or r.get("DATE1") != day.strftime("%d-%b-%Y"):
                 continue
-            m = re.match(r"SGB([A-Z]{3})(\d{2})", r["SYMBOL"])
+            m = re.match(r"SGB([A-Z]{1,3})(\d{2})", r["SYMBOL"])
             traded = (_num(r.get("TURNOVER_LACS")) or 0.0) * 1e5
             rows.append({"symbol": r["SYMBOL"], "price": _num(r.get("CLOSE_PRICE")), "traded": traded, "thin": traded < SGB_MIN_TRADED,
-                         "matures": f"{m.group(1).title()} 20{m.group(2)}" if m and m.group(1) in _MONTHS else None})
+                         "matures": f"{_MONTHS[m.group(1)]} 20{m.group(2)}" if m and m.group(1) in _MONTHS else None})
         if rows:
             return {"day": day, "rows": rows}
+        error = None                                    # a file was read: an empty list is a real answer
+    if error is not None:
+        raise error
     return {"day": None, "rows": []}
 
 
@@ -269,7 +276,7 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
     and a Wait; those with no trade today are listed last with no price. Bonds maturing within 3 months and yields above 20% (stale
     price or an expected default) are left out."""
     today, names = today or date.today(), (names_fn or bond_names)()
-    out, left = [], {"below_a": 0, "unrated": 0, "high_yield": 0, "maturing": 0}
+    out, left = [], {"below_a": 0, "unrated": 0, "high_yield": 0, "no_yield": 0, "maturing": 0, "no_maturity": 0, "no_coupon": 0}
     for r in (rows_fn or _traded_bonds)():
         text = (r.get("credit_rating") or "").strip()
         s = series_of(text)
@@ -281,11 +288,14 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
         try:
             matures = datetime.strptime(r["maturity_date"], "%d-%b-%Y").date()
         except (KeyError, TypeError, ValueError):
-            left["maturing"] += 1
+            left["no_maturity"] += 1
             continue
         years = (matures - today).days / 365.25
         if years < 0.25:
             left["maturing"] += 1
+            continue
+        if price and traded and coupon is None:          # traded, but NSE gives no coupon: no yield can be worked out
+            left["no_coupon"] += 1
             continue
         if not price or not face or coupon is None:     # no trade today: listed without a price, so no yield to work out
             series, rating = s
@@ -298,7 +308,10 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
         accrued = face * coupon / 100 * since_last if years % 1 > 1e-6 else 0.0
         # the exchange quotes the clean price; the buyer also pays the interest built up since the last coupon
         y = fixed_income.ytm(fixed_income.Bond(kind="corporate", face=face, coupon_pct=coupon, price=price + accrued, years=years, freq=1))
-        if y is None or y <= 0 or y > BOND_MAX_YTM:
+        if y is None or y <= 0:
+            left["no_yield"] += 1
+            continue
+        if y > BOND_MAX_YTM:
             left["high_yield"] += 1
             continue
         series, rating = s

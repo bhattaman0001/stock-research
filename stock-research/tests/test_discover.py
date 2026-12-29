@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from stock_research import discover
 
 
@@ -71,7 +73,7 @@ def test_bonds_are_kept_only_in_the_a_aa_and_aaa_series_with_python_worked_yield
     assert by["AAA1"]["call"] == "Buy" and by["A1"]["call"] == "Buy a small part"
     assert by["THIN"]["thin"] and by["THIN"]["call"] == "Wait" and not by["AA1"]["thin"]
     assert by["PP"]["rating"] == "AA+"
-    assert res["left_out"] == {"below_a": 1, "unrated": 0, "high_yield": 1, "maturing": 1}
+    assert res["left_out"] == {"below_a": 1, "unrated": 0, "high_yield": 0, "no_yield": 1, "maturing": 1, "no_maturity": 0, "no_coupon": 0}
 
 
 def test_a_trust_list_uses_the_reit_rules():
@@ -149,3 +151,28 @@ def test_sgbs_use_todays_file_once_published():
         return BHAV
     out = discover.sgbs(get=get, today=date(2026, 12, 29))
     assert out["day"] == date(2026, 12, 29) and "29122026" in asked[0]
+
+
+def test_sgb_short_month_codes_are_read():
+    rows = b"SYMBOL, SERIES, DATE1, CLOSE_PRICE, TURNOVER_LACS\n" + b"\n".join(
+        f"{s}, GB, 29-Dec-2026, 12000, 5".encode() for s in ("SGBDE30III", "SGBD29VIII", "SGBMR29XII", "SGBNV29VII", "SGBN28VIII", "SGBOC28VII", "SGBJ28VIII"))
+    by = {r["symbol"]: r["matures"] for r in discover.sgbs(get=lambda url: rows, today=date(2026, 12, 29))["rows"]}
+    assert by["SGBDE30III"] == "Dec 2030" and by["SGBD29VIII"] == "Dec 2029" and by["SGBMR29XII"] == "Mar 2029"
+    assert by["SGBNV29VII"] == "Nov 2029" and by["SGBN28VIII"] == "Nov 2028" and by["SGBOC28VII"] == "Oct 2028"
+    assert by["SGBJ28VIII"] is None                                                   # J could be Jan, Jun or Jul: not guessed
+
+
+def test_sgbs_raise_when_nse_cannot_be_reached():
+    def boom(url):
+        raise ConnectionError("NSE down")
+    with pytest.raises(ConnectionError):
+        discover.sgbs(get=boom, today=date(2026, 12, 29))
+
+
+def test_bond_left_out_reasons_are_counted_separately():
+    base = {"ltP": "1000", "coupr": "9", "face_value": "1000", "maturity_date": "25-Jun-2029", "credit_rating": "AA/Stable", "trdValcsv": 500000}
+    rows = [base | {"symbol": "NOCPN", "coupr": "-"}, base | {"symbol": "NOMAT", "maturity_date": "-"},
+            base | {"symbol": "NOYLD", "ltP": "5000"}]
+    res = discover.bonds(slab=30.0, gsec=0.07, rows_fn=lambda: rows, names_fn=lambda: {}, today=date(2026, 12, 25))
+    assert res["rows"] == [] and res["left_out"]["no_coupon"] == 1 and res["left_out"]["no_maturity"] == 1
+    assert res["left_out"]["no_yield"] == 1 and res["left_out"]["maturing"] == 0 and res["left_out"]["high_yield"] == 0

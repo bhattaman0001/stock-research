@@ -124,7 +124,7 @@ Close Ended Schemes(Income)
 
 def test_categories_come_from_amfi_headings():
     cats = fr.categories(text=NAVALL10)
-    assert {"Large Cap", "Sectoral / Thematic", "Short Duration Debt", "Index Funds (equity)", "Index Funds (debt)", "Nifty 50 Index"} <= set(cats)
+    assert {"Large Cap", "Sectoral / Thematic", "Short Duration Debt", "Index Funds (equity)", "Index Funds (debt)"} <= set(cats)
     assert not any("ETF" in c for c in cats) and "Income" not in cats                 # ETFs have their own tab; closed-ended left out
 
 
@@ -186,3 +186,57 @@ def test_a_second_ranking_job_is_refused_while_one_runs():
         if not fr.rank_all_status()["running"]:
             break
         time.sleep(0.02)
+
+
+# ---- Plan 10 review fixes
+
+def test_the_heading_decides_index_funds_before_the_name():
+    assert fr.category("Index Funds - Equity Funds", "Groww Nifty PSU Bank Index Fund") == "Index Funds (equity)"
+    assert fr.category("Other Scheme - Index Funds", "SBI BSE PSU BANK INDEX FUND") == "Index Funds (equity)"
+    assert fr.category("Index Funds - Hybrid Fund", "HDFC Nifty LargeMidcap250 Plus 8-13 yr G-sec 70:30 Index Fund") == "Index Funds (hybrid)"
+    assert fr.category("Other Scheme - Index Funds", "Theta Nifty SDL Apr 2030 Index Fund") == "Index Funds (debt)"
+    assert fr.category("Other Scheme - Index Funds", "Abc CRISIL IBX PSU Bond Index Fund") == "Index Funds (debt)"
+
+
+def test_a_failed_download_is_not_called_young():
+    good = fake_mfapi(paths())
+    def get(url):
+        if url.endswith("/3"):
+            raise TimeoutError("mfapi slow")
+        return good(url)
+    res = fr.rank_category("Flexi Cap", get=get, navall_get=navall_get)
+    assert [y["code"] for y in res["young"]] == [6] and res["failed"] == [3]
+
+
+def test_failed_downloads_fall_back_to_saved_prices_or_save_nothing():
+    def boom(url):
+        raise ConnectionError("mfapi down")
+    with pytest.raises(ValueError):                                                   # never downloaded: nothing to rank, nothing saved
+        fr.rank_category("Flexi Cap", get=boom, navall_get=navall_get, force=True)
+    assert fr.cached("Flexi Cap") is None
+    fr.rank_category("Flexi Cap", get=fake_mfapi(paths()), navall_get=navall_get)
+    before = fr.cached("Flexi Cap")
+    again = fr.rank_category("Flexi Cap", get=boom, navall_get=navall_get, force=True)   # saved prices still rank them
+    assert [r["code"] for r in again["rows"]] == [r["code"] for r in before["rows"]] and again["failed"] == []
+
+
+def test_an_empty_download_does_not_wipe_saved_prices():
+    fr.history(1, get=fake_mfapi(paths()))
+    n = len(fr.history(1))
+    fr.history(1, get=lambda url: {"meta": {}, "data": []})
+    assert len(fr.history(1)) == n
+
+
+def test_nifty_50_is_not_a_second_listed_category():
+    assert "Nifty 50 Index" not in fr.categories(text=NAVALL10)
+
+
+def test_a_download_that_fails_once_is_retried():
+    good, tries = fake_mfapi(paths()), {}
+    def flaky(url):
+        tries[url] = tries.get(url, 0) + 1
+        if url.endswith("/3") and tries[url] == 1:
+            raise TimeoutError("busy")
+        return good(url)
+    res = fr.rank_category("Flexi Cap", get=flaky, navall_get=navall_get)
+    assert res["failed"] == [] and 3 in [r["code"] for r in res["rows"]]

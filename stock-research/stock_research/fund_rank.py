@@ -48,7 +48,7 @@ _LABELS = {
              ("corporate bond", "Corporate Bond"), ("credit risk", "Credit Risk"), ("sectoral", "Debt (sector)")],
     "solution": [("retirement", "Retirement"), ("children", "Children's")],
 }
-DEBT_INDEX = re.compile(r"\b(sdl|g-?sec|gilt|bond|psu|debt|crisil|t-?bill|target maturity|corporate|money market|liquid|overnight)\b", re.I)
+DEBT_INDEX = re.compile(r"\b(sdl|g-?sec|gilt|bond|debt|t-?bill|target maturity|money market|liquid|overnight)\b", re.I)
 NIFTY50 = re.compile(r"nifty ?50 index(?! ?equal)", re.I)
 
 
@@ -59,9 +59,12 @@ def category(heading: str, name: str = "") -> str | None:
     family = next((f for pat, f in _FAMILY if re.search(pat, low)), "none")
     if family in (None, "none"):
         return None
-    if family == "index":
-        return "Index Funds (debt)" if "debt" in low or DEBT_INDEX.search(name or "") else \
-               "Index Funds (hybrid)" if "hybrid" in low else "Index Funds (equity)"
+    if family == "index":                               # the heading decides; the name only for the generic 'Index Funds' heading
+        if "hybrid" in low:
+            return "Index Funds (hybrid)"
+        if "equity" in low:
+            return "Index Funds (equity)"
+        return "Index Funds (debt)" if "debt" in low or DEBT_INDEX.search(name or "") else "Index Funds (equity)"
     if family == "fof":
         return "Fund of Funds (overseas)" if "overseas" in low else "Fund of Funds (domestic)"
     if family == "life":
@@ -71,9 +74,9 @@ def category(heading: str, name: str = "") -> str | None:
 
 
 def categories(text: str | None = None) -> list[str]:
-    """Every label with at least one open-ended Direct-Growth fund in AMFI's list today, plus Nifty 50 Index (a name filter inside
-    equity index funds), sorted."""
-    return sorted({c for c, _ in _direct_growth(text)} | {"Nifty 50 Index"})
+    """Every label with at least one open-ended Direct-Growth fund in AMFI's list today, sorted. Nifty 50 Index (a name filter
+    inside equity index funds, used for a single fund's place) is not listed, so no fund appears twice."""
+    return sorted({c for c, _ in _direct_growth(text)})
 
 
 def _direct_growth(text: str | None = None):
@@ -147,14 +150,19 @@ def history(code: int, get=None, force: bool = False) -> pd.Series:
         row = conn.execute("SELECT fetched_at FROM fund_meta WHERE code=?", (code,)).fetchone()
         fresh = row and datetime.fromisoformat(row[0]) > datetime.now() - timedelta(days=REFRESH_DAYS)
         if force or get or not fresh:
-            raw = (get or products._get)(f"{products.API}/{code}")
-            data = [(datetime.strptime(r["date"], "%d-%m-%Y").strftime("%Y-%m-%d"), float(r["nav"])) for r in raw.get("data") or [] if float(r["nav"]) > 0]
+            try:
+                raw = (get or products._get)(f"{products.API}/{code}")
+                data = [(datetime.strptime(r["date"], "%d-%m-%Y").strftime("%Y-%m-%d"), float(r["nav"])) for r in raw.get("data") or []
+                        if float(r["nav"]) > 0]
+            except Exception:
+                data, raw = [], {}
             meta = raw.get("meta") or {}
-            with conn:
-                conn.execute("DELETE FROM fund_nav WHERE code=?", (code,))
-                conn.executemany("INSERT OR REPLACE INTO fund_nav VALUES (?,?,?)", [(code, d, v) for d, v in data])
-                conn.execute("INSERT OR REPLACE INTO fund_meta VALUES (?,?,?,?,?)", (code, meta.get("scheme_name", ""), meta.get("fund_house", ""),
-                             meta.get("scheme_category", ""), datetime.now().isoformat(timespec="seconds")))
+            if data:                                    # an empty or failed download keeps the prices already saved
+                with conn:
+                    conn.execute("DELETE FROM fund_nav WHERE code=?", (code,))
+                    conn.executemany("INSERT OR REPLACE INTO fund_nav VALUES (?,?,?)", [(code, d, v) for d, v in data])
+                    conn.execute("INSERT OR REPLACE INTO fund_meta VALUES (?,?,?,?,?)", (code, meta.get("scheme_name", ""),
+                                 meta.get("fund_house", ""), meta.get("scheme_category", ""), datetime.now().isoformat(timespec="seconds")))
         rows = conn.execute("SELECT date, nav FROM fund_nav WHERE code=? ORDER BY date", (code,)).fetchall()
     return pd.Series([v for _, v in rows], index=pd.to_datetime([d for d, _ in rows]), name=code, dtype=float)
 
@@ -318,15 +326,20 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
             return f, pd.Series(dtype=float)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         loaded = list(pool.map(one, funds))
-    rows, monthlies, young = [], {}, []
+    # mfapi refuses some of many parallel downloads: those with no prices are tried once more, one at a time
+    loaded = [one(f) if nav.empty else (f, nav) for f, nav in loaded]
+    rows, monthlies, young, failed = [], {}, [], []
     for f, nav in loaded:
         m = metrics(nav)
         if m:
             rows.append({"code": f["code"], "name": f["name"], **m})
             monthlies[f["code"]] = monthly(nav[nav.index >= nav.index[-1] - pd.DateOffset(years=WINDOW_YEARS)])
-        else:                                           # under 3 years of prices (or none read): listed, not ranked
-            years = round((nav.index[-1] - nav.index[0]).days / 365.25, 1) if len(nav) else None
-            young.append({"code": f["code"], "name": f["name"], "years": years})
+        elif len(nav):                                  # under 3 years of prices: listed, not ranked
+            young.append({"code": f["code"], "name": f["name"], "years": round((nav.index[-1] - nav.index[0]).days / 365.25, 1)})
+        else:                                           # no prices could be read: neither ranked nor called young
+            failed.append(f["code"])
+    if not rows and not young:
+        raise ValueError(f"No prices could be read for any fund in '{category}': the saved ranking is kept.")
     cons = consistency(monthlies) if monthlies else {}
     for r in rows:
         r["consistency"] = cons.get(r["code"])
@@ -335,7 +348,8 @@ def rank_category(category: str, get=None, navall_get=None, force: bool = False,
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO fund_rank VALUES (?,?,?)", (category, now, json.dumps(ranked)))
         conn.execute("INSERT OR REPLACE INTO fund_young VALUES (?,?)", (category, json.dumps(young)))
-    return {"category": category, "computed_at": now, "count": len(ranked), "rows": ranked, "young": young, "skipped": len(young)}
+    return {"category": category, "computed_at": now, "count": len(ranked), "rows": ranked, "young": young, "failed": failed,
+            "skipped": len(young)}
 
 
 

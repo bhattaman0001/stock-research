@@ -648,7 +648,7 @@ def _schemes_tab(slab: float, gsec: float | None) -> None:
     try:
         sg = _sgb_list()
     except Exception as exc:
-        st.warning(f"NSE's daily file could not be read: {type(exc).__name__}.")
+        st.warning(f"The Sovereign Gold Bond list could not be read from NSE ({type(exc).__name__}). Try again in a few minutes.")
         return
     if not sg["rows"]:
         st.caption("No Sovereign Gold Bond traded on NSE in the last week.")
@@ -681,9 +681,11 @@ def _bonds_tab(slab: float, gsec: float | None) -> None:
     rows, left = res["rows"], res["left_out"]
     none = sum(b.get("no_trade", False) for b in rows)
     thin = sum(b["thin"] for b in rows) - none
+    why = [f"{left[k]} {t}" for k, t in (("below_a", "rated below A"), ("unrated", "unrated"), ("high_yield", "with a yield above 20%"),
+                                          ("no_yield", "whose yield cannot be worked out"), ("maturing", "maturing within 3 months"),
+                                          ("no_maturity", "with no maturity date"), ("no_coupon", "with no coupon")) if left.get(k)]
     st.caption(f"{len(rows)} rated A to AAA shown: {len(rows) - none - thin} traded well today, {thin} thinly, {none} not at all "
-               f"(listed last, no price). Left out: {left['below_a']} rated below A, {left['unrated']} unrated, {left['high_yield']} "
-               f"with a yield above 20%, {left['maturing']} maturing within 3 months. Read at {at}.")
+               f"(listed last, no price). Left out: {', '.join(why) or 'none'}. Read at {at}.")
     num = st.column_config.NumberColumn
     _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": b["matures"],
                                      "Yield": None if b["ytm"] is None else 100 * b["ytm"],

@@ -417,6 +417,10 @@ def scheme_decide(s, slab: float, gsec: float | None) -> Decision:
     if s.key == "ssy":
         reasons.append("Only in the name of a daughter under 10.")
     hold = f"{s.years:g} years"
+    if s.key == "posa":                                 # a place for cash you may need any day, not an investment
+        reasons += ["No lock: you can take the money out any time.",
+                    "A savings account for money you may need any day: for investing, the other schemes and a government bond pay more."]
+        return {"call": "Wait", "colour": COLOUR["Wait"], "hold": "", "timing": None, "reasons": reasons, "business": None, "price": None}
     if gsec is None:
         call = "Invest"
         reasons.append("The government bond's yield could not be read, so it was not compared.")
