@@ -96,11 +96,27 @@ def save(result: dict) -> None:
                      (datetime.now().isoformat(timespec="seconds"), json.dumps(result)))
 
 
-def load() -> dict | None:
+def _read() -> dict | None:
     with closing(sqlite3.connect(config.RESEARCH_DB)) as conn:
         conn.execute(_SCHEMA)
         row = conn.execute("SELECT at, result FROM investor_backtest WHERE id = 1").fetchone()
     return None if not row else json.loads(row[1]) | {"at": row[0]}
+
+
+_cache: dict = {}
+
+
+def load() -> dict | None:
+    """The saved result, read again only when the database file changes (a save here or by the runner in another process),
+    so the verdict does not open the database on every call."""
+    import os
+    try:
+        key = (str(config.RESEARCH_DB), os.stat(config.RESEARCH_DB).st_mtime_ns)
+    except OSError:
+        key = (str(config.RESEARCH_DB), None)
+    if _cache.get("key") != key:
+        _cache.update(key=key, value=_read())
+    return _cache["value"]
 
 
 def summary(r: dict | None) -> str:

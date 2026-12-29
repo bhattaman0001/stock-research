@@ -266,3 +266,16 @@ def test_summary_says_on_by_your_choice(monkeypatch):
     monkeypatch.setattr(verdict, "OWNER_KEEPS_ON", True)
     s = investor_backtest.summary({"at": "2026-12-29T22:00:00", "wins": 3, "judged": 6, "kept": False})
     assert "3 of 6" in s and "on by your choice" in s
+
+
+def test_the_past_result_is_read_once_until_it_is_saved_again(monkeypatch):      # 10
+    from stock_research import investor_backtest
+    investor_backtest.save({"years": [], "wins": 5, "judged": 9, "kept": True})
+    reads = []
+    real = investor_backtest._read
+    monkeypatch.setattr(investor_backtest, "_read", lambda: reads.append(1) or real())
+    for _ in range(3):
+        verdict.decide(_with(_ck(True, True), score=55, margin=0.50))
+    assert len(reads) <= 1
+    investor_backtest.save({"years": [], "wins": 1, "judged": 9, "kept": False})
+    assert investor_backtest.load()["kept"] is False
