@@ -17,6 +17,7 @@ import pandas as pd
 
 from stock_research import fixed_income, fund_rank, verdict
 from stock_research.bond_research import after_tax
+from stock_research.nse_data import _num
 
 TOP = 5
 BOND_TOP = 10
@@ -58,13 +59,6 @@ def schemes(slab: float, gsec: float | None) -> list[dict]:
 
 
 # ---------------------------------------------------------------- ETFs
-
-def _num(x) -> float | None:
-    try:
-        return float(str(x).replace(",", ""))
-    except (TypeError, ValueError):
-        return None
-
 
 def etfs(rows_fn=None, n: int = TOP) -> dict[str, list[dict]]:
     from stock_research import market_data

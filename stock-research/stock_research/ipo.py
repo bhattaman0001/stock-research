@@ -27,6 +27,7 @@ import pandas as pd
 
 from stock_research import sources
 from stock_research import market_data, news, nse_gateway, storage
+from stock_research.nse_data import _num
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS ipo_history (symbol TEXT PRIMARY KEY, row TEXT, fetched_at TEXT);
@@ -40,13 +41,6 @@ def _connect():
 @sources.track("nse")
 def _get(path: str, get=None) -> object:
     return nse_gateway.get_json(path, get)
-
-
-def _num(text) -> float | None:
-    try:
-        return float(str(text).replace(",", "").strip())
-    except (TypeError, ValueError):
-        return None
 
 
 def _date(text: str | None) -> str | None:
@@ -109,21 +103,13 @@ def closed(get=None, today: date | None = None) -> list[dict]:
     return sorted(out, key=lambda r: r["end"], reverse=True)
 
 
-def _working_days_after(day: str, n: int) -> str:
-    d = date.fromisoformat(day)
-    while n:
-        d += timedelta(days=1)
-        if market_data._is_trading_day(d):
-            n -= 1
-    return d.isoformat()
-
-
-def _working_days_before(day: str, n: int) -> str:
-    d = date.fromisoformat(day)
-    while n:
-        d -= timedelta(days=1)
-        if market_data._is_trading_day(d):
-            n -= 1
+def _working_days(day: str, n: int) -> str:
+    """The n-th trading day after (n > 0) or before (n < 0) a day."""
+    d, step = date.fromisoformat(day), timedelta(days=1 if n > 0 else -1)
+    for _ in range(abs(n)):
+        d += step
+        while not market_data._is_trading_day(d):
+            d += step
     return d.isoformat()
 
 
@@ -132,14 +118,14 @@ def allotment_date(d: dict) -> str | None:
     if d.get("end"):
         return key_dates(d["end"])["allotment"]
     if d.get("listing_date"):
-        return _working_days_before(d["listing_date"][:10], 2)
+        return _working_days(d["listing_date"][:10], -2)
     return None
 
 
 def key_dates(end: str) -> dict:
     """SEBI's T+3 timetable from the closing day T: allotment on T+1, refunds and shares in your demat account on T+2, listing on T+3
     (working days). Expected dates: the registrar and NSE announce the actual ones."""
-    return {"allotment": _working_days_after(end, 1), "credit": _working_days_after(end, 2), "listing": _working_days_after(end, 3)}
+    return {"allotment": _working_days(end, 1), "credit": _working_days(end, 2), "listing": _working_days(end, 3)}
 
 
 CAT_NAMES = {"1": "qib", "2": "nii", "3": "retail"}

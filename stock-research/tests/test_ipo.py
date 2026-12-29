@@ -99,3 +99,9 @@ def test_closed_issues_are_found_with_their_t_plus_3_dates_and_a_listing_plan():
     v = ipo.verdict(d, ev, today=date(2026, 12, 23))
     assert v["call"] == "Apply (for the listing)" and v["listing_plan"][0].startswith("Expected open: past IPOs like this opened a median")
     assert v["dates"][0]["date"] == "2027-01-22"                                       # 30 days after allotment (Wed 23 Dec)
+
+
+def test_t_plus_dates_skip_weekends_both_ways():
+    from stock_research import ipo
+    assert ipo.key_dates("2026-12-04") == {"allotment": "2026-12-07", "credit": "2026-12-08", "listing": "2026-12-09"}
+    assert ipo.allotment_date({"listing_date": "2026-12-07"}) == "2026-12-03"
