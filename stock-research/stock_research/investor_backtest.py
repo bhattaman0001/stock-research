@@ -16,16 +16,22 @@ import pandas as pd
 from stock_research import checklists, config
 
 COST, HOLD_YEARS = 0.005, 3
+MIN_GROUP = 5               # a start year is judged only with at least 5 passes and 5 others: one share cannot decide a year
+FRESH_DAYS = 10             # a start price older than this (suspended, delisted, missing data) leaves the share out
 MIN_PRICED = 0.5            # a start year is judged only when at least half its members have prices (else survivorship decides it)
 _SCHEMA = "CREATE TABLE IF NOT EXISTS investor_backtest (id INTEGER PRIMARY KEY CHECK (id = 1), at TEXT, result TEXT)"
 
 
-def _price_on(series: pd.Series, day: pd.Timestamp) -> float | None:
+def _price_on(series: pd.Series, day: pd.Timestamp, fresh_days: int | None = None) -> float | None:
+    """The last price on or before the day; None when there is none, or it is older than fresh_days."""
     s = series.loc[:day].dropna()
-    return float(s.iloc[-1]) if len(s) else None
+    if not len(s) or (fresh_days is not None and (day - s.index[-1]).days > fresh_days):
+        return None
+    return float(s.iloc[-1])
 
 
-def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Series) -> dict:
+def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Series, min_group: int = MIN_GROUP,
+        lender_fn=None) -> dict:
     """{'years': [{year, members, unpriced, passes, rest, unknown, passes_median, rest_median, nifty, judged}], 'wins',
     'judged', 'kept': bool, or None when no year could be judged}."""
     out = []
@@ -37,13 +43,13 @@ def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Se
         groups, unpriced = {"pass": [], "fail": [], "unknown": []}, 0
         members = universe_fn(start)
         for symbol in members:
-            p0 = _price_on(prices[symbol], start) if symbol in prices else None
+            p0 = _price_on(prices[symbol], start, FRESH_DAYS) if symbol in prices else None
             p1 = _price_on(prices[symbol], end) if symbol in prices else None
             if not p0 or p1 is None:
                 unpriced += 1
                 continue
             hist = history_fn(symbol, start.date().isoformat())
-            lender = hist is not None and len(hist) > 0 and hist["sales"].isna().all()
+            lender = bool(lender_fn and lender_fn(symbol))
             c = checklists.coffee_can(hist, lender)
             key = "unknown" if c["pass"] is None else "pass" if c["pass"] else "fail"
             groups[key].append(p1 / p0 - 1 - COST)
@@ -53,7 +59,7 @@ def run(start_years, universe_fn, history_fn, prices: pd.DataFrame, nifty: pd.Se
                "unknown": len(groups["unknown"]), "passes_median": med(groups["pass"]), "rest_median": med(groups["fail"]),
                "nifty": n1 / n0 - 1 if n0 and n1 else None}
         row["judged"] = (bool(members) and unpriced <= len(members) * (1 - MIN_PRICED)
-                         and row["passes_median"] is not None and row["rest_median"] is not None)
+                         and row["passes"] >= max(min_group, 1) and row["rest"] >= max(min_group, 1))
         out.append(row)
     judged = [y for y in out if y["judged"]]
     wins = sum(y["passes_median"] > y["rest_median"] for y in judged)
@@ -84,7 +90,8 @@ def main(pit_dir, prices_file, fetch: bool = False) -> dict:
     n = market_data.load_prices("^NSEI")
     nifty = n["close"]
     nifty.index = pd.to_datetime(nifty.index)
-    result = run(range(2015, 2024), members, lambda s, before: annual_results.history(s, before=before), prices, nifty)
+    result = run(range(2015, 2024), members, lambda s, before: annual_results.history(s, before=before), prices, nifty,
+                 lender_fn=lambda s: checklists.is_lender(s))
     save(result)
     return result
 
@@ -128,7 +135,7 @@ def summary(r: dict | None) -> str:
     from stock_research import verdict
     state = ("on" if r["kept"] else "on by your choice (the test alone would turn it off)" if verdict.OWNER_KEEPS_ON
              else "off")
-    return (f"Past test ({r['at'][:10]}): Coffee Can passes beat the rest in {r['wins']} of {r['judged']} start years "
+    return (f"Past test ({r['at'][:10]}): Coffee Can passes beat the rest in {r['wins']} of {r['judged']} judged start years "
             f"(2015 onward, next 3 years, after costs), so the adjustment is {state}.")
 
 

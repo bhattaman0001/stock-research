@@ -17,13 +17,13 @@ def _prices(rise):
     return pd.DataFrame({s: [100 * (1 + r) ** (i / 250) for i in range(len(idx))] for s, r in rise.items()}, index=idx)
 
 
-def _run(hists, rise, nifty_rise=0.10, years=range(2015, 2024)):
-    px = _prices(rise)
+def _run(hists, rise, nifty_rise=0.10, years=range(2015, 2024), min_group=1, lender_fn=None, px=None):
+    px = _prices(rise) if px is None else px
     def history_fn(symbol, before):
         h = hists[symbol]
         return h[h["filed"] < before]
     return investor_backtest.run(start_years=years, universe_fn=lambda day: list(hists), history_fn=history_fn,
-                                 prices=px, nifty=_prices({"N": nifty_rise})["N"])
+                                 prices=px, nifty=_prices({"N": nifty_rise})["N"], min_group=min_group, lender_fn=lender_fn)
 
 
 def test_kept_when_passes_beat_rest_most_years():
@@ -66,3 +66,29 @@ def test_runner_builds_inputs_from_files(tmp_path):
                                         "AAA,AAA,2015-01-01,,A Ltd,True\nOLD,OLD,2015-01-01,2016-01-01,O Ltd,True\n")
     fn = investor_backtest.universe_from(tmp_path)
     assert fn(pd.Timestamp("2015-09-01")) == ["AAA", "OLD"] and fn(pd.Timestamp("2017-09-01")) == ["AAA"]
+
+
+
+# ---- deferred review minors
+
+def test_a_year_needs_five_in_each_group_to_be_judged():                         # 7
+    hists = {"GOOD": _hist(0.25), "BAD": _hist(0.05)}
+    out = _run(hists, {"GOOD": 0.2, "BAD": 0.05}, min_group=investor_backtest.MIN_GROUP)
+    assert out["judged"] == 0 and out["kept"] is None and all(not y["judged"] for y in out["years"])
+
+
+def test_lenders_come_from_the_lender_rule_not_missing_sales():                 # 6
+    h = _hist(0.25)
+    h["sales"] = float("nan")
+    hists = {"NOSALES": h, "BAD": _hist(0.05)}
+    out = _run(hists, {"NOSALES": 0.2, "BAD": 0.05}, lender_fn=lambda s: False)
+    assert out["years"][0]["passes"] == 0 and out["years"][0]["unknown"] == 1
+    out = _run(hists, {"NOSALES": 0.2, "BAD": 0.05}, lender_fn=lambda s: s == "NOSALES")
+    assert out["years"][0]["passes"] == 1
+
+
+def test_a_stale_start_price_leaves_the_share_out():                             # 8
+    px = _prices({"GOOD": 0.2, "BAD": 0.05})
+    px.loc[pd.Timestamp("2015-07-01"):, "BAD"] = float("nan")                     # stopped trading two months before the start
+    out = _run({"GOOD": _hist(0.25), "BAD": _hist(0.05)}, {}, px=px)
+    assert out["years"][0]["unpriced"] == 1 and out["years"][0]["rest"] == 0

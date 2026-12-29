@@ -123,6 +123,14 @@ def _history(symbol: str):
     return annual_results.history(symbol)
 
 
+def is_lender(symbol: str, kind: str = "stock") -> bool:
+    """A bank or other financial firm: labelled so, or named so in its stored sector, industry or NSE industry."""
+    from stock_research import valuation
+    info = fundamentals.load_info(symbol)
+    return kind in LENDER_KINDS or bool(valuation.LENDER_WORDS.search(" ".join(
+        x for x in (info.get("sector"), info.get("industry"), valuation._nse_industry(symbol)) if x)))
+
+
 def run(symbol: str, kind: str = "stock", value: dict | None = None) -> dict | None:
     """{'buffett': {...}, 'coffee_can': {...}} for one share, or None without stored numbers."""
     if kind in ("reit", "etf", "bond_fund", "index"):        # trusts and funds: these company checklists do not apply
@@ -131,10 +139,7 @@ def run(symbol: str, kind: str = "stock", value: dict | None = None) -> dict | N
     if not rows:
         return None
     m = {r["metric"]: r["value"] for r in rows}
-    info = fundamentals.load_info(symbol)
-    from stock_research import valuation
-    lender = kind in LENDER_KINDS or bool(valuation.LENDER_WORDS.search(" ".join(
-        x for x in (info.get("sector"), info.get("industry"), valuation._nse_industry(symbol)) if x)))
+    lender = is_lender(symbol, kind)
     try:
         hist = _history(symbol)
     except Exception:
