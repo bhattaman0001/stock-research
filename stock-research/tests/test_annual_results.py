@@ -122,3 +122,56 @@ def test_a_symbol_with_an_ampersand_is_encoded():
         return []
     annual_results.fetch("M&M", get=get)
     assert "symbol=M%26M&" in asked[0]
+
+
+# ---- deferred review minors
+
+def test_a_fetch_with_failed_details_is_not_complete():                       # 1
+    rows = _years("Non-Consolidated", range(2015, 2025), 0)
+    det = _details(rows)
+    def get(path):
+        if "seq_id=2019" in path or "seq_id=2020" in path:
+            raise TimeoutError("NSE slow")
+        return _fake(rows, det)(path)
+    annual_results.fetch("PPP", get=get, years=12)
+    f = annual_results.last_fetch("PPP")
+    assert f["saved"] == 8 and f["complete"] is False
+
+
+def test_an_empty_fetch_is_still_recorded():                                   # 11
+    annual_results.fetch("ZZZ", get=lambda path: [])
+    f = annual_results.last_fetch("ZZZ")
+    assert f["saved"] == 0 and f["complete"] is True and f["at"]
+
+
+def test_no_broadcast_date_falls_back_to_year_end_plus_60_days():              # 3
+    rows = [_list_row(2016, "Non-Consolidated", 1)]
+    rows[0]["broadCastDate"] = "-"
+    annual_results.fetch("QQQ", get=_fake(rows, _details(rows)))
+    assert len(annual_results.history("QQQ", before="2016-06-01")) == 1
+    assert annual_results.history("QQQ", before="2016-05-29").empty
+
+
+def test_consolidated_chosen_when_it_covers_the_window():                       # 12
+    rows = _years("Consolidated", range(2014, 2026), 0) + _years("Non-Consolidated", range(2012, 2026), 10000)
+    annual_results.fetch("RRR", get=_fake(rows, _details(rows)), years=12)
+    h = annual_results.history("RRR", stmt_fn=lambda s, k: pd.DataFrame())
+    assert set(h["basis"]) == {"Consolidated"} and len(h) == 12
+
+
+def test_a_unit_slip_year_is_dropped_whole():                                   # 2
+    rows = _years("Non-Consolidated", range(2014, 2019), 0)
+    det = {r["seqNumber"]: _detail("3600000", "900000", "80472", "3207187") for r in rows}
+    det["2016"] = _detail("36000", "9000", "804.72", "32071.87")                 # the whole filing in crore, not lakh
+    annual_results.fetch("SSS", get=_fake(rows, det))
+    h = annual_results.history("SSS", stmt_fn=lambda s, k: pd.DataFrame())
+    assert h.loc[pd.Timestamp("2016-03-31"), ["sales", "net_profit", "equity"]].isna().all()
+
+
+def test_a_real_jump_in_the_newest_year_is_kept():                              # 2
+    rows = _years("Non-Consolidated", range(2014, 2019), 0)
+    det = {r["seqNumber"]: _detail("3600000", "900000", "80472", "3207187") for r in rows}
+    det["2018"] = _detail("3600000", "900000", "80472", "32071870")             # equity up 10x (a merger) in the newest year
+    annual_results.fetch("TTT", get=_fake(rows, det))
+    h = annual_results.history("TTT", stmt_fn=lambda s, k: pd.DataFrame())
+    assert pd.notna(h.loc[pd.Timestamp("2018-03-31"), "equity"])

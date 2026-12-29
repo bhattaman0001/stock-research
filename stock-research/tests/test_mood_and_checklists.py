@@ -168,11 +168,11 @@ def test_annual_results_fetched_only_when_stale(monkeypatch):
     from stock_research import annual_results, research
     asked = []
     monkeypatch.setattr(annual_results, "fetch", lambda s, years=None: asked.append((s, years)) or 1)
-    monkeypatch.setattr(annual_results, "fetched_at", lambda s: None)
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: None)
     research._refresh_annual("ITC", today=date(2026, 12, 29))
-    monkeypatch.setattr(annual_results, "fetched_at", lambda s: "2026-12-01T10:00:00")
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-12-01T10:00:00", "saved": 12, "complete": True})
     research._refresh_annual("ITC", today=date(2026, 12, 29))
-    monkeypatch.setattr(annual_results, "fetched_at", lambda s: "2026-08-01T10:00:00")
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-08-01T10:00:00", "saved": 12, "complete": True})
     research._refresh_annual("ITC", today=date(2026, 12, 29))
     assert asked == [("ITC", 12), ("ITC", 12)]
 
@@ -200,3 +200,15 @@ def test_return_on_equity_still_checked_in_the_covid_year():
 def test_coffee_can_bar_is_11_percent_return_on_equity():
     assert checklists.coffee_can(_hist(11, start=2015, roe=0.12), lender=False)["pass"] is True
     assert checklists.coffee_can(_hist(11, start=2015, roe=0.105), lender=False)["pass"] is False
+
+
+def test_refresh_retries_an_incomplete_fetch_but_not_an_empty_one(monkeypatch):   # 1, 11
+    from datetime import date
+    from stock_research import annual_results, research
+    asked = []
+    monkeypatch.setattr(annual_results, "fetch", lambda s, years=None: asked.append(s) or 0)
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-12-20T10:00:00", "saved": 0, "complete": True})
+    research._refresh_annual("EMPTY", today=date(2026, 12, 29))
+    monkeypatch.setattr(annual_results, "last_fetch", lambda s: {"at": "2026-12-20T10:00:00", "saved": 3, "complete": False})
+    research._refresh_annual("PART", today=date(2026, 12, 29))
+    assert asked == ["PART"]
