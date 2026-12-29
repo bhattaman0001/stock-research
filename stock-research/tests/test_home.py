@@ -314,7 +314,11 @@ def test_business_health_is_one_plain_row_per_question():
 def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monkeypatch, value):
     """A real card carries a fair value and checklists; the made-up card above does not, so this draws them explicitly."""
     rule = lambda ok: {"rule": "A rule", "value": 1.0, "pass": ok, "shown": "1.0"}
-    checks = {k: {"rules": [rule(True), rule(False), rule(None)], "passed": 1, "out_of": 2} for k in ("graham", "lynch", "buffett")}
+    checks = {"buffett": {"rules": [rule(True) | {"points": 25}, rule(False) | {"points": 15}, rule(None) | {"points": 20}], "passed": 1,
+                          "out_of": 2, "score": 63, "pass": False, "breaker": None},
+              "coffee_can": {"pass": True, "years": 10, "label": "10 of 10 years",
+                             "rows": [{"year": 2016 + i, "sales_growth": 0.12, "roe": 0.2, "negative_equity": False, "ok": True,
+                                       "sales_growth_skipped": 2016 + i in (2017, 2018)} for i in range(10)]}}
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
     monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
     monkeypatch.setattr(products, "search_funds", lambda q: [])
@@ -327,7 +331,8 @@ def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monk
     assert any(b.startswith(("④ What would famous investors say?", "③ What would famous investors say?")) for b in bars)
     assert not any("Is the price fair?" in b for b in bars)          # the verdict already shows price against worth
     text = md(at)
-    assert "Benjamin Graham" in text
+    assert "Warren Buffett" in text and "63/100" in text and "Coffee Can" in text and "10 of 10 years" in text
+    assert "; 25 points)" in text and "return on equity in place of" in text.lower()
 
 
 def test_a_bond_is_researched_online_and_the_call_is_shown_before_the_write_up(app, monkeypatch):

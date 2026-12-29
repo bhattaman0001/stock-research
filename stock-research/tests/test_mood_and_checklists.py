@@ -150,3 +150,28 @@ def test_coffee_can_skips_sales_growth_across_gst():
 def test_coffee_can_lender_uses_return_on_equity_only():
     h = _hist(10, growth=0.0, start=2016)
     assert checklists.coffee_can(h, lender=True)["pass"] is True
+
+
+def test_summaries_and_chat_lines_have_both():
+    b = {"rules": [{"rule": "Earns 15%+", "pass": False, "shown": "12%", "points": 25}], "passed": 0, "out_of": 4, "score": 50,
+         "pass": False, "breaker": "return on equity under 15%"}
+    c = {"pass": True, "years": 7, "label": "7 of 10 years", "rows": []}
+    assert checklists.summary("buffett", b) == "Buffett 50/100, fails (return on equity under 15%)"
+    assert checklists.summary("coffee_can", c) == "Coffee Can passes, 7 of 10 years"
+    assert checklists.summary("coffee_can", {"pass": None, "label": "too new"}) == "Coffee Can: too new"
+    lines = checklists.checklist_lines({"buffett": b, "coffee_can": c})
+    assert lines[0].startswith("Buffett check (Python rules): 50/100, fails") and lines[1].startswith("Coffee Can check (Python rules): passes")
+
+
+def test_annual_results_fetched_only_when_stale(monkeypatch):
+    from datetime import date
+    from stock_research import annual_results, research
+    asked = []
+    monkeypatch.setattr(annual_results, "fetch", lambda s, years=None: asked.append((s, years)) or 1)
+    monkeypatch.setattr(annual_results, "fetched_at", lambda s: None)
+    research._refresh_annual("ITC", today=date(2026, 12, 29))
+    monkeypatch.setattr(annual_results, "fetched_at", lambda s: "2026-12-01T10:00:00")
+    research._refresh_annual("ITC", today=date(2026, 12, 29))
+    monkeypatch.setattr(annual_results, "fetched_at", lambda s: "2026-08-01T10:00:00")
+    research._refresh_annual("ITC", today=date(2026, 12, 29))
+    assert asked == [("ITC", 12), ("ITC", 12)]

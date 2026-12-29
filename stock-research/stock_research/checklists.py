@@ -140,14 +140,45 @@ def run(symbol: str, kind: str = "stock", value: dict | None = None) -> dict | N
 NAMES = {"buffett": "Buffett", "coffee_can": "Coffee Can"}
 
 
+def summary(k: str, r: dict) -> str:
+    """One short line: 'Buffett 85/100, passes', 'Coffee Can passes, 10 of 10 years', 'Coffee Can: too new'."""
+    if k == "buffett":
+        if r.get("pass") is None:
+            return "Buffett: not enough figures"
+        return (f"Buffett {r['score']}/100, {'passes' if r['pass'] else 'fails'}"
+                + (f" ({r['breaker']})" if r.get("breaker") and not r["pass"] else ""))
+    if r.get("pass") is None:
+        return f"Coffee Can: {r.get('label') or 'not known'}"
+    return f"Coffee Can {'passes' if r['pass'] else 'fails'}, {r['label']}"
+
+
+def _failed_years(r: dict) -> list[str]:
+    out = []
+    for x in r.get("rows") or []:
+        if x["ok"] is False:
+            bits = []
+            if x.get("negative_equity"):
+                bits.append("equity below zero")
+            elif x.get("roe") is not None and x["roe"] < CAN_ROE:
+                bits.append(f"return on equity {x['roe']:.0%}")
+            if x.get("sales_growth") is not None and x["sales_growth"] < CAN_GROWTH and not x.get("sales_growth_skipped"):
+                bits.append(f"sales growth {x['sales_growth']:.0%}")
+            out.append(f"FY{x['year']} ({', '.join(bits)})")
+    return out
+
+
 def checklist_lines(c: dict | None) -> list[str]:
-    """The checklists as fact lines for the chat model."""
+    """The checks as fact lines for the chat model."""
     if not c:
         return []
     out = []
-    for k, r in c.items():
-        passed = [x["rule"] for x in r["rules"] if x["pass"] is True]
-        failed = [f"{x['rule']} ({x['shown']})" for x in r["rules"] if x["pass"] is False]
-        out.append(f"{NAMES[k]} checklist (Python rules): passes {r['passed']} of {r['out_of']}"
-                   + (f"; fails: {'; '.join(failed)}" if failed else "") + (f"; passes: {'; '.join(passed)}" if passed else "") + ".")
+    if b := c.get("buffett"):
+        failed = [f"{x['rule']} ({x['shown']})" for x in b["rules"] if x["pass"] is False]
+        out.append(f"Buffett check (Python rules): {summary('buffett', b).removeprefix('Buffett ')}"
+                   + (f"; fails: {'; '.join(failed)}" if failed else "") + ".")
+    if k := c.get("coffee_can"):
+        bad = _failed_years(k)
+        out.append(f"Coffee Can check (Python rules): {summary('coffee_can', k).removeprefix('Coffee Can').lstrip(': ')}"
+                   + (f"; failing years: {'; '.join(bad)}" if bad else "")
+                   + " (sales growth 10%+ and return on equity 15%+ every year).")
     return out

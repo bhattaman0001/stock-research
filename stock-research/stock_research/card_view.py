@@ -504,24 +504,46 @@ def _at_a_glance(card: dict) -> None:
     st.markdown(" ".join(tags))
 
 
-CHECK_ABOUT = {"graham": "Benjamin Graham: buy cheap, safe businesses with a margin of safety. Strict: few large Indian shares pass all of it.",
-               "lynch": "Peter Lynch: growth at a fair price, from companies not yet crowded by big investors.",
-               "buffett": "Warren Buffett: a wonderful business (high returns, little debt, cash-rich) at a sensible price."}
+CHECK_ABOUT = {"buffett": "Warren Buffett: a wonderful business (high returns, little debt, cash-rich) at a sensible price. Two rules are "
+                          "deal-breakers; the rest earn points. Passes at 70/100.",
+               "coffee_can": "Saurabh Mukherjea's Coffee Can, built on Indian companies: sales growth 10%+ and return on equity 15%+ in "
+                             "every one of the last 10 years."}
+
+
+def _colour(ok) -> str:
+    return "green" if ok else "red" if ok is False else "gray"
 
 
 def _checklist_block(card: dict) -> None:
-    """Graham, Lynch and Buffett's rules, side by side: what passes, what fails, and the number behind each."""
+    """Buffett's points and Coffee Can's years side by side; both move the long-run call one step when they agree."""
+    import pandas as pd
     from stock_research import checklists
-    cols = st.columns(3, gap="small")
-    for col, (k, r) in zip(cols, card["checklists"].items()):
-        with col, st.container(border=True):
-            colour = "green" if r["out_of"] and r["passed"] / r["out_of"] >= 0.75 else "orange" if r["passed"] / max(r["out_of"], 1) >= 0.5 else "red"
-            st.markdown(f"#### {checklists.NAMES[k]} :{colour}[{r['passed']}/{r['out_of']}]")
-            st.caption(CHECK_ABOUT[k])
+    ck = card["checklists"]
+    cols = st.columns(2, gap="small")
+    if b := ck.get("buffett"):
+        with cols[0], st.container(border=True):
+            st.markdown(f"#### Buffett :{_colour(b['pass'])}[{checklists.summary('buffett', b).removeprefix('Buffett').lstrip(': ')}]")
+            st.caption(CHECK_ABOUT["buffett"])
             st.markdown("  \n".join(f"{':green[✓]' if x['pass'] else ':red[✗]' if x['pass'] is False else ':gray[–]'} {x['rule']} "
-                                    f":gray[({x['shown']})]" for x in r["rules"]))
-    st.caption("✓ passes · ✗ fails · – the figure is missing, or the rule does not fit banks and lenders. Each rule is checked by Python "
-               "on the company's own figures. These famous investors' rules are a second opinion next to the health score, not a verdict.")
+                                     f":gray[({x['shown']}; {x['points']} points)]" for x in b["rules"]))
+    if c := ck.get("coffee_can"):
+        with cols[1], st.container(border=True):
+            st.markdown(f"#### Coffee Can :{_colour(c['pass'])}[{checklists.summary('coffee_can', c).removeprefix('Coffee Can').lstrip(': ')}]")
+            st.caption(CHECK_ABOUT["coffee_can"])
+            if c["rows"]:
+                st.dataframe(pd.DataFrame([{"Year": f"FY{r['year']}",
+                                            "Sales growth": "not compared" if r["sales_growth_skipped"] else
+                                            ("–" if r["sales_growth"] is None else f"{r['sales_growth']:+.0%}"),
+                                            "Return on equity": "below zero" if r.get("negative_equity") else
+                                            ("–" if r["roe"] is None else f"{r['roe']:.0%}"),
+                                            "": "✓" if r["ok"] else "✗" if r["ok"] is False else "–"} for r in c["rows"]]),
+                             hide_index=True, width="stretch")
+            if c["pass"] is None and c.get("label") == "too new":
+                st.caption("Under 5 years of yearly results: too new to judge consistency, so it does not move the call.")
+            st.caption("Uses return on equity in place of return on capital (NSE's filings before 2018 give no borrowings). Sales "
+                       "growth is not compared for FY2017 and FY2018: excise was counted in sales, then GST replaced it.")
+    st.caption("✓ passes · ✗ fails · – missing, or the rule does not fit banks and lenders. When both pass the long-run call goes "
+               "up one step; when both fail it goes down one step; otherwise it is unchanged. Untested until the past test is run.")
 
 
 def _news_and_filings(card: dict, key: int | str) -> None:
@@ -556,9 +578,9 @@ def _card_bars(card: dict, key: int | str) -> list[tuple[str, str, object]]:
         qs = (card.get("quality") or {}).get("score")
         bars.append(("Is it a good business?" + (f" · {'Strong' if qs >= 65 else 'Average' if qs >= 45 else 'Weak'}, {qs:.0f}/100" if qs is not None else ""),
                      ":material/domain:", lambda: _health_block(card, key)))
-    if (ck := card.get("checklists")) and sum(r["out_of"] for r in ck.values()) >= 6:      # too few numbers (a new listing): leave it out
+    if ck := card.get("checklists"):
         from stock_research import checklists
-        summary = " · ".join(f"{checklists.NAMES[k]} {r['passed']}/{r['out_of']}" for k, r in ck.items())
+        summary = " · ".join(checklists.summary(k, r) for k, r in ck.items())
         bars.append((f"What would famous investors say? · {summary}", ":material/school:", lambda: _checklist_block(card)))
     docs = card.get("official") or []
     bars.append((f"News and filings · {_news_mood(card)[0]}" + (f" · {len(docs)} official filing{'s' if len(docs) != 1 else ''}" if docs else ""),

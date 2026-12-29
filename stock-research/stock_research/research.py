@@ -469,6 +469,22 @@ def new_figures(card: dict, symbol: str, df) -> None:
                   "history": _quiet(lambda: fundamentals.pe_history(symbol, df), [])} if company else None
 
 
+ANNUAL_STALE_DAYS = 90
+
+
+def _refresh_annual(symbol: str, today=None) -> None:
+    """Fetch NSE's yearly results (last 12 years) when never fetched or older than 90 days; a failure leaves Coffee Can 'not known'."""
+    from datetime import date, datetime
+    from stock_research import annual_results
+    at = annual_results.fetched_at(symbol)
+    if at and ((today or date.today()) - datetime.fromisoformat(at).date()).days <= ANNUAL_STALE_DAYS:
+        return
+    try:
+        annual_results.fetch(symbol, years=12)
+    except Exception:
+        pass
+
+
 def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, progress=None) -> dict:
     """Fetch (in parallel), then build the card. Never raises for a failed source: that step is listed in card['steps'] instead."""
     steps = fetch(symbol, name, kind, progress)
@@ -508,7 +524,9 @@ def analyse_listed(symbol: str, name: str, kind: str, info: dict | None = None, 
         except Exception as exc:
             card["value"] = None
             steps.append({"step": "fair value", "ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:100]}", "seconds": 0})
-        from stock_research import checklists           # Graham, Lynch and Buffett's rules on the same numbers
+        from stock_research import checklists           # Buffett's rules on the same numbers; Coffee Can on NSE's yearly filings
+        if kind in ("stock", "bank"):
+            _refresh_annual(symbol)
         try:
             card["checklists"] = checklists.run(symbol, kind, card.get("value"))
         except Exception as exc:

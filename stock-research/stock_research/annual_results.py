@@ -51,9 +51,10 @@ def _when(text: str, fmt: str) -> datetime | None:
         return None
 
 
-def fetch(symbol: str, get=None) -> int:
+def fetch(symbol: str, get=None, years: int | None = None) -> int:
     """Fetch and save every yearly filing. When a year was filed twice the first (original) filing wins: NSE's later rows are
-    restatements in the next year's format (ITC's FY2016 refiled in June 2017 counts excise in sales and gives reserves in crore)."""
+    restatements in the next year's format (ITC's FY2016 refiled in June 2017 counts excise in sales and gives reserves in crore).
+    `years`: only the newest that many years of one basis (about 12 calls instead of 40)."""
     get = get or _get
     try:
         rows = get(f"/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual")
@@ -67,6 +68,11 @@ def fetch(symbol: str, get=None) -> int:
         key = (end, r["consolidated"])
         if key not in newest or (filed or datetime.max) < (newest[key][1] or datetime.max):   # the original, not a restatement
             newest[key] = (r, filed)
+    if years:      # a card needs only the recent years: pick the basis from the list, then fetch just those filings
+        have = {b: {e for e, bb in newest if bb == b} for b in ("Consolidated", "Non-Consolidated")}
+        basis = "Consolidated" if have["Consolidated"] and have["Consolidated"] >= have["Non-Consolidated"] else "Non-Consolidated"
+        keep = sorted((k for k in newest if k[1] == basis), reverse=True)[:years]
+        newest = {k: newest[k] for k in keep}
     out = []
     for (end, basis), (r, filed) in newest.items():
         try:

@@ -90,3 +90,16 @@ def test_equity_out_of_line_with_neighbours_is_dropped():
     annual_results.fetch("FFF", get=_fake(rows, det))
     h = annual_results.history("FFF", stmt_fn=lambda s, k: pd.DataFrame())
     assert pd.isna(h.loc[pd.Timestamp("2016-03-31"), "equity"]) and h["equity"].notna().sum() == 4
+
+
+def test_card_fetch_takes_one_basis_and_the_last_years():
+    rows = _years("Consolidated", range(2010, 2025), 0) + _years("Non-Consolidated", range(2010, 2025), 10000)
+    asked = []
+    get = _fake(rows, _details(rows))
+    def counting(path):
+        asked.append(path)
+        return get(path)
+    assert annual_results.fetch("GGG", get=counting, years=12) == 12
+    assert len(asked) == 13
+    h = annual_results.history("GGG", stmt_fn=lambda s, k: pd.DataFrame())
+    assert set(h["basis"]) == {"Consolidated"} and h.index.min() == pd.Timestamp("2013-03-31")

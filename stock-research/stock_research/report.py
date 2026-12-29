@@ -180,7 +180,7 @@ def _checks(card) -> dict | None:
     ck = card.get("checklists")
     if not ck:
         return None
-    return _section("checks", "Famous investors' checks", lines=[" · ".join(f"{checklists.NAMES[k]} {r['passed']}/{r['out_of']}" for k, r in ck.items())])
+    return _section("checks", "Famous investors' checks", lines=[" · ".join(checklists.summary(k, r) for k, r in ck.items())])
 
 
 def _risks(card) -> dict | None:

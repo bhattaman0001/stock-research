@@ -65,6 +65,7 @@ Pick a type, type a name, and pick the match you mean. You get its full analysis
   - **Apply or skip,** based on about 580 past mainboard IPOs.
   - **Read IPO documents:** a background scan that reads each open and upcoming IPO's offer document (every risk headline, what the money is for, finances, business, litigation) and recent news, about 5 minutes each. Points cite the RHP's printed page.
 - **Swing signals:** four rule-based setups (breakout, pullback, delivery surge, results drift), bare and with five tested filters (Nifty trend, India VIX, sector strength, share trend, volume and delivery), two trade plans (support and resistance, or pivot points) with a 2:1 reward-to-risk gate, and a 2- or 10-day time limit; all tested on 10 years with costs and a separate 2023-onward check. A Nifty 500 checklist shows every share's checks, entry, stop, target, reward-to-risk, time limit and pivot levels.
+- **Investor checks:** Buffett (two deal-breakers, then points; passes at 70/100) and Coffee Can (sales growth 10%+ and return on equity 15%+ every year for 10 years, from NSE's yearly filings). When both pass the long-run call goes up one step, when both fail it goes down one step.
   - **Listing day:** the likely range, and how long to hold.
   - **Lock-in** dates.
 
@@ -105,7 +106,7 @@ How documents are stored and searched:
 | `products.py` | Mutual funds and the name finder |
 | `market_data.py`, `technicals.py` | Prices, market hours, indicators, trading costs |
 | `holdings.py`, `journal.py`, `ledger.py` | Your lots and tax, your decisions, the app's track record |
-| `scanner.py`, `market_mood.py`, `checklists.py`, `ipo.py` | Index scan, market mood, Graham / Lynch / Buffett checklists, IPOs |
+| `scanner.py`, `market_mood.py`, `checklists.py`, `annual_results.py`, `ipo.py` | Index scan, market mood, the Buffett and Coffee Can checks (NSE yearly results back to 2005), IPOs |
 | `news.py`, `sources.py`, `llm.py`, `assistant.py` | News and filings, the source tracker, the Ollama client and search, the write-up and its self-check |
 | `research.py`, `portfolio.py`, `storage.py`, `tune.py`, `config.py` | Share data, position sizing, the databases, rule tuning, settings |
 
