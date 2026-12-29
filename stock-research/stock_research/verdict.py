@@ -425,7 +425,9 @@ def scheme_decide(s, slab: float, gsec: float | None) -> Decision:
         call = "Invest" if after >= g_after else "Wait"
         reasons.append(f"The 10-year government bond pays {gsec * 100:.2f}% ({g_after:.2f}% after tax): this scheme pays "
                        + ("more, with the government's guarantee." if call == "Invest" else "less, so a government bond or a debt fund keeps more for you."))
-    reasons.append(f"Money is locked for {s.years:g} years" + (" (early exit allowed with a charge)" if s.key in ("scss", "mis", "td5", "ppf") else "") + ".")
+    lock = s.years if getattr(s, "lock_years", None) is None else s.lock_years
+    reasons.append(f"Money is locked for {lock:g} years" + (" (early exit allowed with a charge)" if s.key in ("scss", "mis", "td5", "ppf") else "") + "."
+                   if lock else "No lock: you can take the money out any time.")
     return {"call": call, "colour": COLOUR[call], "hold": hold if call == "Invest" else "", "timing": None, "reasons": reasons,
             "business": None, "price": None}
 

@@ -179,6 +179,7 @@ class Scheme:
     sec80c: bool = False           # the deposit counts for the ₹1.5 lakh Section 80C deduction (old tax regime)
     who: str = "Any resident Indian adult; joint accounts allowed."
     note: str = ""
+    lock_years: float | None = None  # how long money is locked, when not the whole term (None: the term)
 
 
 SCHEMES = {s.key: s for s in [
@@ -205,7 +206,17 @@ SCHEMES = {s.key: s for s in [
            "here it is shown left in, which is what you get if you reinvest it."),
     Scheme("rd", "Post Office Recurring Deposit (RD)", ("recurring deposit", "post office rd", "rd"), 6.7, "monthly", 5, min_amount=100,
            note="A fixed amount every month for 5 years. Missing a month costs a small fee; four missed months in a row close the account."),
+    Scheme("posa", "Post Office Savings Account", ("post office savings account", "post office savings", "posa"), 4.0, "cumulative", 1,
+           per_year=1, min_amount=500, lock_years=0,
+           note="A savings account: no lock, withdraw any time. Interest is added once a year; up to ₹10,000 a year of it is tax-free "
+                "under Section 80TTA (old tax regime)."),
 ]}
+SCHEMES["frsb"] = Scheme(       # its rate is the NSC rate plus 0.35%, reset every 1 January and 1 July
+    "frsb", "RBI Floating Rate Savings Bonds", ("floating rate savings bonds", "rbi bonds", "frsb", "rbi floating rate"),
+    round(SCHEMES["nsc"].rate + 0.35, 2), "payout", 7, per_year=2,
+    who="Resident Indians (not NRIs).",
+    note="Interest paid every 1 January and 1 July; the rate resets each half-year to the NSC rate plus 0.35%. Locked for 7 years "
+         "(earlier only from age 60). No upper limit. Interest is taxed at your slab.")
 
 AMOUNT_LABEL = {"payout": "Amount you deposit once (₹)", "cumulative": "Amount you deposit once (₹)", "doubling": "Amount you deposit once (₹)",
                 "yearly": "Amount you put in each year (₹)", "monthly": "Amount you put in each month (₹)"}

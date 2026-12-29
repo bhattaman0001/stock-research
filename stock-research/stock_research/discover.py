@@ -11,7 +11,7 @@ Every number is worked out here from those sources; the model writes nothing.
 
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 
@@ -55,9 +55,47 @@ def schemes(slab: float, gsec: float | None) -> list[dict]:
     out = []
     for s in fixed_income.SCHEMES.values():
         v = verdict.scheme_decide(s, slab, gsec)
+        lock = s.years if s.lock_years is None else s.lock_years
         out.append({"key": s.key, "name": s.name, "rate": s.rate, "after_tax": s.rate * (1 if s.tax_free else 1 - slab / 100 * 1.04),
-                    "years": s.years, "tax_free": s.tax_free, "who": s.who, "call": v["call"]})
+                    "years": s.years, "lock": years_text(lock) if lock else "none (withdraw any time)", "tax_free": s.tax_free,
+                    "who": s.who, "call": v["call"]})
     return sorted(out, key=lambda r: -r["after_tax"])
+
+
+SGB_MIN_TRADED = 1e5          # ₹1 lakh traded on the day, as for bonds: below this the price may be old
+_MONTHS = {m: i for i, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)}
+
+
+def sgbs(get=None, today: date | None = None) -> dict:
+    """{'day', 'rows'}: every Sovereign Gold Bond traded on NSE on the last trading day (series GB in NSE's daily file), with its
+    closing price, money traded and maturity read from the symbol (SGBAPR28I: April 2028). They pay 2.5% a year on the issue price
+    and are tax-free if held to maturity."""
+    import csv
+    from stock_research import nse_data
+    if get is None:
+        from stock_research import news
+        get = lambda url: news._nse(url, False)
+    today = today or date.today()
+    for back in range(1, 8):                            # the newest file NSE has published
+        day = today - timedelta(days=back)
+        if day.weekday() >= 5:
+            continue
+        try:
+            data = get(nse_data.ARCHIVE.format(stamp=day.strftime("%d%m%Y")))
+        except Exception:
+            continue
+        rows = []
+        for r in csv.DictReader(io.StringIO(data.decode("utf-8", "replace")), skipinitialspace=True):
+            r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
+            if r.get("SERIES") != "GB" or r.get("DATE1") != day.strftime("%d-%b-%Y"):
+                continue
+            m = re.match(r"SGB([A-Z]{3})(\d{2})", r["SYMBOL"])
+            traded = (_num(r.get("TURNOVER_LACS")) or 0.0) * 1e5
+            rows.append({"symbol": r["SYMBOL"], "price": _num(r.get("CLOSE_PRICE")), "traded": traded, "thin": traded < SGB_MIN_TRADED,
+                         "matures": f"{m.group(1).title()} 20{m.group(2)}" if m and m.group(1) in _MONTHS else None})
+        if rows:
+            return {"day": day, "rows": rows}
+    return {"day": None, "rows": []}
 
 
 # ---------------------------------------------------------------- ETFs

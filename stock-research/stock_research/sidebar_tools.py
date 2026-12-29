@@ -594,6 +594,45 @@ GROUP_NAME = {"broad": "Broad market", "sector": "Sector / theme", "internationa
               "debt": "Debt and liquid"}
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _sgb_list() -> dict:
+    from stock_research import discover
+    return discover.sgbs()
+
+
+def _schemes_tab(slab: float, gsec: float | None) -> None:
+    """Government schemes in Find investments: every open savings scheme at this quarter's rates, then the Sovereign Gold Bonds
+    traded on NSE (no new ones are being issued, so the exchange is the only way to buy them)."""
+    from stock_research import discover
+    st.caption("Government savings schemes at this quarter's rates, by what they pay after your tax. The government sets these rates "
+               "each quarter, so there is nothing to scan again.")
+    rows = discover.schemes(slab, gsec)
+    _clickable(_calls(pd.DataFrame([{"Scheme": x["name"], "Rate": x["rate"], "After your tax": x["after_tax"],
+                                     "Tax-free": "Yes" if x["tax_free"] else "", "Locked for": x["lock"], "Who can open it": x["who"],
+                                     "Call": x["call"]} for x in rows])),
+               "disc_scheme", lambda i: (rows[i]["name"], "scheme", ("key", rows[i]["key"])),
+               column_config={"Rate": st.column_config.NumberColumn(format="%.2f%%"),
+                              "After your tax": st.column_config.NumberColumn(format="%.2f%%")})
+    st.markdown("**Sovereign Gold Bonds on NSE**")
+    try:
+        sg = _sgb_list()
+    except Exception as exc:
+        st.warning(f"NSE's daily file could not be read: {type(exc).__name__}.")
+        return
+    if not sg["rows"]:
+        st.caption("No Sovereign Gold Bond traded on NSE in the last week.")
+        return
+    thin = sum(r["thin"] for r in sg["rows"])
+    st.caption(f"{len(sg['rows'])} Sovereign Gold Bond{'s' if len(sg['rows']) != 1 else ''} traded on NSE on {sg['day']:%d %b %Y} "
+               f"({thin} thinly traded, under ₹1 lakh: the price may be old). Each is worth 1 gram of gold at maturity and pays 2.5% a "
+               "year on its issue price; tax-free if held to maturity.")
+    st.dataframe(pd.DataFrame([{"Bond": r["symbol"], "Matures": r["matures"], "Price (1 gram)": r["price"],
+                                "Traded (₹ lakh)": r["traded"] / 1e5, "Thin": "Yes" if r["thin"] else ""} for r in sg["rows"]]),
+                 hide_index=True, width="stretch",
+                 column_config={"Price (1 gram)": st.column_config.NumberColumn(format="₹%.2f"),
+                                "Traded (₹ lakh)": st.column_config.NumberColumn(format="%.2f")})
+
+
 def _bonds_tab(slab: float, gsec: float | None) -> None:
     """Bonds in Find investments: every A, AA and AAA bond traded on NSE today in one sortable list, with what was left out and why."""
     c = st.columns([4, 1], vertical_alignment="center")
@@ -740,14 +779,7 @@ def _discover_dialog() -> None:
                        "may not get a fair price. Where Yahoo has no statements, the price and payouts come from NSE and cash cover and debt "
                        "show —: those trusts cannot get more than Invest small.")
     with t_schemes:
-        st.caption("Government savings schemes at this quarter's rates, by what they pay after your tax. The government sets these rates "
-                   "each quarter, so there is nothing to scan again.")
-        rows = discover.schemes(slab, gsec)
-        _clickable(_calls(pd.DataFrame([{"Scheme": x["name"], "Rate": f"{x['rate']:g}%",
-                                         "After your tax": f"{x['after_tax']:.2f}%" + (" (tax-free)" if x["tax_free"] else ""),
-                                         "Locked for": discover.years_text(x["years"]), "Who can open it": x["who"], "Call": x["call"]}
-                                        for x in rows])),
-                   "disc_scheme", lambda i: (rows[i]["name"], "scheme", ("key", rows[i]["key"])))
+        _schemes_tab(slab, gsec)
 
 
 def _reading_tool() -> None:

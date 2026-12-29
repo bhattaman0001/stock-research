@@ -47,3 +47,26 @@ def test_bond_tab_lists_every_a_to_aaa_bond_and_counts_the_rest(monkeypatch):
     assert df["Yield"].dtype.kind == "f"
     t = _captions(at)
     assert "3 rated A to AAA shown (1 thinly traded)" in t and "4 rated below A" in t and "3 maturing within 3 months" in t
+
+
+def test_schemes_tab_shows_lock_and_the_sgbs(monkeypatch):
+    from datetime import date
+    from stock_research import sidebar_tools
+    monkeypatch.setattr(discover, "sgbs", lambda: {"day": date(2026, 12, 29), "rows": [
+        {"symbol": "SGBAPR28I", "price": 12441.84, "traded": 1193000.0, "thin": False, "matures": "Apr 2028"}]})
+    sidebar_tools._sgb_list.clear()
+    def run():
+        from stock_research import sidebar_tools
+        sidebar_tools._schemes_tab(30.0, 0.07)
+    at = AppTest.from_function(run, default_timeout=30).run()
+    assert not at.exception
+    schemes = at.dataframe[0].value
+    assert "Post Office Savings Account" in set(schemes["Scheme"]) and "RBI Floating Rate Savings Bonds" in set(schemes["Scheme"])
+    assert "none (withdraw any time)" in set(schemes["Locked for"])
+    assert "SGBAPR28I" in set(at.dataframe[1].value["Bond"]) and "1 Sovereign Gold Bond" in _captions(at)
+
+
+def test_savings_account_verdict_has_no_lock():
+    from stock_research import fixed_income, verdict
+    v = verdict.scheme_decide(fixed_income.SCHEMES["posa"], 30.0, 0.07)
+    assert any("No lock" in r for r in v["reasons"]) and "1 years" not in v["hold"]

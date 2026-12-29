@@ -93,3 +93,19 @@ def test_fund_and_scheme_screens_open_with_the_verdict(monkeypatch):
 def test_a_scheme_limit_shows_even_without_your_money_set():
     s = allocation.size_scheme(fixed_income.SCHEMES["ppf"], "Invest", {"investable": None, "slab": 30.0})
     assert s["line"] == "Put in up to ₹1,50,000 a year (its limit), and at most 30% of your money in locked-in schemes"
+
+
+# ---- Plan 10: the missing government schemes
+
+def test_savings_account_and_floating_rate_bonds_are_schemes():
+    from stock_research import fixed_income
+    s = fixed_income.SCHEMES
+    assert s["posa"].rate == 4.0 and s["posa"].lock_years == 0 and s["frsb"].years == 7
+    from stock_research import discover
+    rows = {r["key"]: r for r in discover.schemes(30.0, 0.07)}
+    assert rows["posa"]["lock"] == "none (withdraw any time)" and rows["frsb"]["lock"] == "7 years"
+
+
+def test_frsb_rate_follows_nsc():
+    from stock_research import fixed_income
+    assert fixed_income.SCHEMES["frsb"].rate == fixed_income.SCHEMES["nsc"].rate + 0.35

@@ -113,3 +113,18 @@ def test_the_trust_list_is_saved_and_shown_again_after_a_restart(tmp_path, monke
     discover.save_reits(rows, at="2026-12-25 22:30")
     got = discover.latest_reits()
     assert got == {"at": "2026-12-25 22:30", "rows": rows}
+
+
+BHAV = b"""SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER
+ITC, EQ, 29-Dec-2026, 300, 300, 301, 299, 300, 300.5, 300, 1000, 3.0, 10, 500, 50
+SGBAPR28I, GB, 29-Dec-2026, 12390, 12371, 12450, 12371, 12450, 12441.84, 12423.99, 96, 11.93, 25, 72, 75
+SGBAUG27, GB, 29-Dec-2026, 12374, 12400, 12400, 12400, 12400, 12400, 12400, 1, 0.12, 1, 1, 100
+"""
+
+
+def test_sgbs_listed_from_nse_series_gb():
+    out = discover.sgbs(get=lambda url: BHAV, today=date(2026, 12, 30))
+    by = {r["symbol"]: r for r in out["rows"]}
+    assert set(by) == {"SGBAPR28I", "SGBAUG27"} and out["day"] == date(2026, 12, 29)
+    assert by["SGBAPR28I"]["price"] == 12441.84 and by["SGBAPR28I"]["matures"] == "Apr 2028" and not by["SGBAPR28I"]["thin"]
+    assert by["SGBAUG27"]["thin"]                                                     # ₹12,000 traded: under ₹1 lakh
