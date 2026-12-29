@@ -46,7 +46,7 @@ def test_bond_tab_lists_every_a_to_aaa_bond_and_counts_the_rest(monkeypatch):
     assert len(df) == 3 and {"Borrower", "Rating", "Yield", "After your tax", "Traded today (₹ lakh)", "Call"} <= set(df.columns)
     assert df["Yield"].dtype.kind == "f"
     t = _captions(at)
-    assert "3 rated A to AAA shown (1 thinly traded)" in t and "4 rated below A" in t and "3 maturing within 3 months" in t
+    assert "3 rated A to AAA shown: 2 traded well today, 1 thinly, 0 not at all" in t and "4 rated below A" in t and "3 maturing within 3 months" in t
 
 
 def test_schemes_tab_shows_lock_and_the_sgbs(monkeypatch):

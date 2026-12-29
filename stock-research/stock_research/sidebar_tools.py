@@ -679,12 +679,14 @@ def _bonds_tab(slab: float, gsec: float | None) -> None:
         st.warning(f"NSE's bond list could not be read: {type(exc).__name__}. Try again in a few minutes.")
         return
     rows, left = res["rows"], res["left_out"]
-    thin = sum(b["thin"] for b in rows)
-    st.caption(f"{len(rows)} rated A to AAA shown ({thin} thinly traded). Left out: {left['below_a']} rated below A, "
-               f"{left['unrated']} unrated, {left['high_yield']} with no price or a yield above 20%, {left['maturing']} maturing within "
-               f"3 months. Read at {at}.")
+    none = sum(b.get("no_trade", False) for b in rows)
+    thin = sum(b["thin"] for b in rows) - none
+    st.caption(f"{len(rows)} rated A to AAA shown: {len(rows) - none - thin} traded well today, {thin} thinly, {none} not at all "
+               f"(listed last, no price). Left out: {left['below_a']} rated below A, {left['unrated']} unrated, {left['high_yield']} "
+               f"with a yield above 20%, {left['maturing']} maturing within 3 months. Read at {at}.")
     num = st.column_config.NumberColumn
-    _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": b["matures"], "Yield": 100 * b["ytm"],
+    _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": b["matures"],
+                                     "Yield": None if b["ytm"] is None else 100 * b["ytm"],
                                      "After your tax": b["after_tax"],
                                      "Over govt bond (pts)": None if b["spread"] is None else 100 * b["spread"],
                                      "Minimum (1 bond)": b["minimum"], "Traded today (₹ lakh)": b["traded"] / 1e5, "Call": b["call"]}

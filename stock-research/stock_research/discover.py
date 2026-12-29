@@ -266,7 +266,8 @@ def _traded_bonds() -> list[dict]:
 def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: date | None = None) -> dict:
     """{'rows': every A, AA and AAA bond traded on NSE today, best after-tax yield first within each series;
     'left_out': counts of those not shown and why}. Thin ones (under ₹1 lakh traded: the price may be days old) are kept, marked,
-    and a Wait. Bonds maturing within 3 months and yields above 20% (stale price or an expected default) are left out."""
+    and a Wait; those with no trade today are listed last with no price. Bonds maturing within 3 months and yields above 20% (stale
+    price or an expected default) are left out."""
     today, names = today or date.today(), (names_fn or bond_names)()
     out, left = [], {"below_a": 0, "unrated": 0, "high_yield": 0, "maturing": 0}
     for r in (rows_fn or _traded_bonds)():
@@ -275,7 +276,8 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
         if not s:
             left["unrated" if not text or text in ("-", "NA") else "below_a"] += 1
             continue
-        price, coupon, face, traded = _num(r.get("ltP")), _num(r.get("coupr")), _num(r.get("face_value")), _num(r.get("trdValcsv")) or 0.0
+        price, face, traded = _num(r.get("ltP")), _num(r.get("face_value")), _num(r.get("trdValcsv")) or 0.0
+        coupon = _num(str(r.get("coupr") or "").rstrip("%"))           # NSE sometimes writes '10.27%'
         try:
             matures = datetime.strptime(r["maturity_date"], "%d-%b-%Y").date()
         except (KeyError, TypeError, ValueError):
@@ -285,8 +287,12 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
         if years < 0.25:
             left["maturing"] += 1
             continue
-        if not price or not face or coupon is None:
-            left["high_yield"] += 1
+        if not price or not face or coupon is None:     # no trade today: listed without a price, so no yield to work out
+            series, rating = s
+            out.append({"symbol": r["symbol"], "name": names.get(r["symbol"], r["symbol"]), "series": series, "rating": rating,
+                        "agencies": r.get("rating_agency") or "", "coupon": None if coupon is None else coupon / 100, "ytm": None,
+                        "after_tax": None, "spread": None, "matures": matures, "years": years, "price": None, "face": face,
+                        "traded": 0.0, "thin": True, "no_trade": True, "minimum": None, "call": "Wait"})
             continue
         since_last = 1 - (years % 1)                    # share of the year since the last yearly coupon
         accrued = face * coupon / 100 * since_last if years % 1 > 1e-6 else 0.0
@@ -303,7 +309,7 @@ def bonds(slab: float, gsec: float | None, rows_fn=None, names_fn=None, today: d
         out.append({"symbol": r["symbol"], "name": names.get(r["symbol"], r["symbol"]), "series": series, "rating": rating,
                     "agencies": r.get("rating_agency") or "", "coupon": coupon / 100, "ytm": y, "after_tax": after_tax(y * 100, slab),
                     "spread": spread, "matures": matures, "years": years, "price": price, "face": face, "traded": traded,
-                    "thin": thin, "minimum": price + accrued,          # the smallest buy on the exchange: one bond, with built-up interest
+                    "thin": thin, "no_trade": False, "minimum": price + accrued,          # the smallest buy on the exchange: one bond, with built-up interest
                     "call": call})
     order = {k: i for i, k in enumerate(SERIES)}
-    return {"rows": sorted(out, key=lambda b: (order[b["series"]], -b["after_tax"])), "left_out": left}
+    return {"rows": sorted(out, key=lambda b: (b["no_trade"], order[b["series"]], -(b["after_tax"] or 0))), "left_out": left}

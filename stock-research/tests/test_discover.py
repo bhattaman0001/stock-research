@@ -128,3 +128,15 @@ def test_sgbs_listed_from_nse_series_gb():
     assert set(by) == {"SGBAPR28I", "SGBAUG27"} and out["day"] == date(2026, 12, 29)
     assert by["SGBAPR28I"]["price"] == 12441.84 and by["SGBAPR28I"]["matures"] == "Apr 2028" and not by["SGBAPR28I"]["thin"]
     assert by["SGBAUG27"]["thin"]                                                     # ₹12,000 traded: under ₹1 lakh
+
+
+def test_bonds_with_no_trade_today_are_listed_not_dropped():
+    rows = [{"symbol": "NOTRADE", "ltP": "0", "coupr": "7.27", "face_value": "100000", "maturity_date": "23-Feb-2029",
+             "credit_rating": "AAA/Stable", "trdValcsv": None},
+            {"symbol": "PCT", "ltP": "1065", "coupr": "10.27%", "face_value": "1000", "maturity_date": "06-May-2029",
+             "credit_rating": "AA/Stable", "trdValcsv": 500000}]
+    res = discover.bonds(slab=30.0, gsec=0.07, rows_fn=lambda: rows, names_fn=lambda: {}, today=date(2026, 12, 25))
+    by = {r["symbol"]: r for r in res["rows"]}
+    assert by["NOTRADE"]["ytm"] is None and by["NOTRADE"]["call"] == "Wait" and by["NOTRADE"]["no_trade"]
+    assert abs(by["PCT"]["coupon"] - 0.1027) < 1e-9                                     # '10.27%' read as 10.27
+    assert res["rows"][-1]["symbol"] == "NOTRADE"                                       # unpriced ones go last
