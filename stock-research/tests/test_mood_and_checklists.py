@@ -144,7 +144,7 @@ def test_coffee_can_skips_sales_growth_across_gst():
     h = _hist(11, start=2014)
     h.loc[pd.Timestamp("2017-03-31"), "sales"] *= 1.5                                # excise counted in FY2017's sales
     c = checklists.coffee_can(h, lender=False)
-    assert c["pass"] is True and {r["year"] for r in c["rows"] if r["sales_growth_skipped"]} == {2017, 2018}
+    assert c["pass"] is True and {r["year"] for r in c["rows"] if r["sales_growth_skipped"]} == {2017, 2018, 2021}
 
 
 def test_coffee_can_lender_uses_return_on_equity_only():
@@ -182,3 +182,16 @@ def test_coffee_can_counts_only_years_with_return_on_equity():
     h.loc[pd.Timestamp("2017-03-31"):pd.Timestamp("2024-03-31"), "equity"] = float("nan")
     c = checklists.coffee_can(h, lender=False)
     assert c["years"] == 2 and c["pass"] is None and c["label"] == "too new"
+
+
+def test_coffee_can_skips_sales_growth_in_the_covid_year():
+    h = _hist(11, start=2016)
+    h.loc[pd.Timestamp("2021-03-31"):, "sales"] *= 0.9                               # FY2021 sales fell 10%, then grew again
+    c = checklists.coffee_can(h, lender=False)
+    assert c["pass"] is True and 2021 in {r["year"] for r in c["rows"] if r["sales_growth_skipped"]}
+
+
+def test_return_on_equity_still_checked_in_the_covid_year():
+    h = _hist(11, start=2016)
+    h.loc[pd.Timestamp("2021-03-31"), "net_profit"] = 50.0                          # 10% return on equity in FY2021
+    assert checklists.coffee_can(h, lender=False)["pass"] is False

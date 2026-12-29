@@ -541,7 +541,7 @@ def _checklist_block(card: dict) -> None:
             if c["pass"] is None and c.get("label") == "too new":
                 st.caption("Under 5 years of yearly results: too new to judge consistency, so it does not move the call.")
             st.caption("Uses return on equity in place of return on capital (NSE's filings before 2018 give no borrowings). Sales "
-                       "growth is not compared for FY2017 and FY2018: excise was counted in sales, then GST replaced it.")
+                       "growth is not compared for FY2017 and FY2018 (excise, then GST) or FY2021 (Covid).")
     st.caption("✓ passes · ✗ fails · – missing, or the rule does not fit banks and lenders. When both pass the long-run call goes "
                "up one step; when both fail it goes down one step; otherwise it is unchanged. " + investor_backtest.summary(investor_backtest.load()))
 

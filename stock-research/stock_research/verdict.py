@@ -39,6 +39,7 @@ STRONG, AVERAGE = 65, 45
 CHEAP, TOO_GOOD = 0.20, 1.0
 LONG_GROWTH, LONG_ROE = 0.15, 0.15
 INVESTOR_ADJUST = True          # Buffett and Coffee Can move the long-run call one step when they agree (investor_backtest checks it)
+OWNER_KEEPS_ON = True           # your choice (29 Dec 2026): keep the adjustment on even though the past test found no edge (3 of 6)
 CYCLICAL = re.compile(r"metal|mining|steel|alumin|copper|zinc|oil|gas|petro|energy|power|cement|chemical|commodit|basic materials", re.I)
 COLOUR = {"Invest": "green", "Invest small": "green", "Wait": "gray", "Don't invest": "red", "Not enough data": "gray"}
 
@@ -156,7 +157,7 @@ def _investor_step(call: str, hold: str, price: str | None, capped: bool, ck: di
         past = investor_backtest.load()
     except Exception:
         past = None
-    if past and past.get("kept") is False:            # the past test found no edge: the checks stay on the card only
+    if past and past.get("kept") is False and not OWNER_KEEPS_ON:     # no edge in the past test: the checks stay on the card only
         return call, hold, None
     named = f"Buffett ({b.get('score')}/100) and Coffee Can ({c.get('label')})"
     if b["pass"]:

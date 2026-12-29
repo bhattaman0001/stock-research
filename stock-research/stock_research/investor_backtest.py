@@ -109,8 +109,11 @@ def summary(r: dict | None) -> str:
         return "Not tested on past data yet."
     if r.get("kept") is None:
         return f"Past test ({r['at'][:10]}): too few members had prices to judge any start year, so it decided nothing."
+    from stock_research import verdict
+    state = ("on" if r["kept"] else "on by your choice (the test alone would turn it off)" if verdict.OWNER_KEEPS_ON
+             else "off")
     return (f"Past test ({r['at'][:10]}): Coffee Can passes beat the rest in {r['wins']} of {r['judged']} start years "
-            f"(2015 onward, next 3 years, after costs), so the adjustment is {'on' if r['kept'] else 'off'}.")
+            f"(2015 onward, next 3 years, after costs), so the adjustment is {state}.")
 
 
 if __name__ == "__main__":

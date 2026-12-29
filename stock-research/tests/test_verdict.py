@@ -235,8 +235,9 @@ def test_reason_names_both_checks():
     assert any(r.startswith("Lowered to Invest small") for r in v["reasons"])
 
 
-def test_a_failed_past_test_turns_the_adjustment_off():
+def test_a_failed_past_test_turns_the_adjustment_off(monkeypatch):
     from stock_research import investor_backtest
+    monkeypatch.setattr(verdict, "OWNER_KEEPS_ON", False)
     investor_backtest.save({"years": [], "wins": 2, "judged": 9, "kept": False})
     assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest small"
     investor_backtest.save({"years": [], "wins": 7, "judged": 9, "kept": True})
@@ -249,3 +250,19 @@ def test_an_unreadable_or_unjudged_past_test_does_not_break_the_verdict(monkeypa
     assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"
     monkeypatch.setattr(investor_backtest, "load", lambda: (_ for _ in ()).throw(OSError("disk")))
     assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"
+
+
+def test_your_choice_keeps_the_adjustment_on_after_a_failed_past_test(monkeypatch):
+    from stock_research import investor_backtest
+    investor_backtest.save({"years": [], "wins": 3, "judged": 6, "kept": False})
+    monkeypatch.setattr(verdict, "OWNER_KEEPS_ON", True)
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest"
+    monkeypatch.setattr(verdict, "OWNER_KEEPS_ON", False)
+    assert verdict.decide(_with(_ck(True, True), score=55, margin=0.50))["call"] == "Invest small"
+
+
+def test_summary_says_on_by_your_choice(monkeypatch):
+    from stock_research import investor_backtest
+    monkeypatch.setattr(verdict, "OWNER_KEEPS_ON", True)
+    s = investor_backtest.summary({"at": "2026-12-29T22:00:00", "wins": 3, "judged": 6, "kept": False})
+    assert "3 of 6" in s and "on by your choice" in s

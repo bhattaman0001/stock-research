@@ -7,8 +7,9 @@
   Coffee Can (Saurabh Mukherjea, built on Indian companies): sales growth 10%+ and return on equity 15%+ in every one of the last
     10 years, from NSE's yearly filings (annual_results). Return on equity stands in for the original return on capital: NSE's
     filings before 2018 carry no borrowings. 5-9 years of data: the same test on those years, labelled; under 5: too new.
-    Lenders: return on equity only. Sales growth is not checked for FY2017 and FY2018: FY2017 filings count excise duty in
-    sales and GST replaced it from July 2017, so those two years' growth compares different things.
+    Lenders: return on equity only. Sales growth is not checked for FY2017 and FY2018 (FY2017 filings count excise duty in
+    sales and GST replaced it from July 2017) or for FY2021 (Covid: nearly every company grew under 10%; your choice after the
+    past test, so a slow Covid year does not fail an otherwise steady company). Return on equity is checked every year.
 
 Both feed the long-run verdict (verdict._investor_step).
 """
@@ -80,7 +81,7 @@ def buffett(m: dict, value: dict | None, lender: bool) -> dict:
 
 
 CAN_YEARS, CAN_MIN_YEARS, CAN_GROWTH, CAN_ROE = 10, 5, 0.10, 0.15
-GST_YEARS = (2017, 2018)                        # fiscal years ending March: sales growth not comparable (excise, then GST)
+SKIP_SALES_YEARS = {2017: "excise counted in sales", 2018: "GST replaced excise", 2021: "Covid"}   # fiscal years ending March
 
 
 def coffee_can(hist, lender: bool) -> dict:
@@ -94,7 +95,7 @@ def coffee_can(hist, lender: bool) -> dict:
     for when, r in window.iterrows():
         pos = h.index.get_loc(when)
         prev = h.iloc[pos - 1] if pos > 0 and (when - h.index[pos - 1]).days <= 400 else None
-        skipped = when.year in GST_YEARS
+        skipped = when.year in SKIP_SALES_YEARS
         growth = None
         if prev is not None and pd.notna(r.get("sales")) and pd.notna(prev.get("sales")) and prev["sales"] > 0:
             growth = r["sales"] / prev["sales"] - 1
