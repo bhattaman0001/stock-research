@@ -1,14 +1,14 @@
 # Daily practice plan: one intraday share and one swing share, every strategy, judged after the close — design
 
 **Why:** You want hands-on practice before using real money, without trading by hand. Each morning (about 9:00) you click
-**Plan a trade**: the app picks one share for intraday and one for swing (same or different) and gives a full plan (entry, stop,
+**Plan a trade**: the app picks 3 shares for intraday and 3 for swing (same or different, from different sectors where possible) and gives a full plan (entry, stop,
 target, quantity, exit) for every strategy of each type. The app then paper-trades every plan by itself: while it is open during
 market hours it checks about every 10 seconds; if it was closed, it catches up from the day's price history whenever it is next
 opened. It scores every plan fairly and builds a scoreboard of which strategies work, with sensible risk, for intraday and for
 swing over the same period. Research and practice only; the app never places real orders.
 
 ## How the day runs (your steps: open the app, click Plan a trade, look at the results)
-1. **9:00, Plan a trade:** the two shares and every strategy's plan are saved and locked (never changed after the open).
+1. **9:00, Plan a trade:** the 3 + 3 shares and every strategy's plan for each are saved and locked (never changed after the open).
 2. **During market hours, app open:** a background check every ~10 seconds reads the day's **1-minute bars** (Yahoo, a few
    minutes delayed) and moves each plan: waiting -> bought when its entry is reached -> sold at stop or target; intraday plans
    are sold at 3:15 pm if still open. The live NSE price (every ~10 s) is shown on the page for watching only.
@@ -24,13 +24,14 @@ swing over the same period. Research and practice only; the app never places rea
   "good"); suggesting thin, illiquid shares.
 
 ## The morning plan (made before 9:15, from yesterday's close)
-**Intraday share:** the Nifty 100 share best suited to a same-day trade: highly traded (most rupees traded on average), moving
-enough in a day to reach a target (average daily range 1.5–4% of price), and with a setup forming (for example a quiet NR7 day,
-a close near its high). One share; the next two are shown as alternatives.
+**Intraday shares (3):** the Nifty 100 shares best suited to a same-day trade: highly traded (most rupees traded on average),
+moving enough in a day to reach a target (average daily range 1.5–4% of price), and with a setup forming (for example a quiet NR7
+day, a close near its high); at most one per sector where possible, so one sector's news does not decide the month.
 
-**Swing share:** the top pick from Swing Setups (a Nifty 500 leader with a setup on the last close), ranked by strength.
+**Swing shares (3):** the top 3 picks from Swing Setups (Nifty 500 leaders with a setup on the last close), ranked by strength,
+from different sectors where possible.
 
-**Intraday strategies** (one plan each; levels from yesterday's prices and today's first 15 minutes):
+**Intraday strategies** (one plan each, for each of the 3 shares; levels from yesterday's prices and today's first 15 minutes):
 1. Opening range breakout: buy above the high of 9:15–9:30, stop below its low.
 2. Previous-day high breakout: buy above yesterday's high, stop 1 ATR(5-min) below.
 3. VWAP pullback: after 10:00, buy when a rising price dips to the day's VWAP and turns up; stop below the dip.
@@ -41,7 +42,7 @@ All: target = 2 × risk; quantity so that the stop loses at most 0.5% of the pra
 3:15 pm; no trade if the trigger never comes. A plan whose trigger depends on the day (2–6) is stated as "buy if price goes
 above ₹X" etc., so it is fixed before the open.
 
-**Swing strategies:** the six existing ones (52-week high, VCP, pocket pivot, 20-day pullback, NR7, delivery surge) for the swing
+**Swing strategies:** the six existing ones (52-week high, VCP, pocket pivot, 20-day pullback, NR7, delivery surge) for each swing
 share, with their entry, stop, target (2:1), quantity (1% risk) and 10-day limit.
 
 ## After the close: replay and score
@@ -67,17 +68,18 @@ share, with their entry, stop, target (2:1), quantity (1% risk) and 10-day limit
   - **Did not work:** negative average R, or losses bigger than planned.
 - The review ends with plain notes on what to try with a little real money: which strategy, how much to risk per trade (no more
   than the practice risk), and a reminder that one month is a small sample and real fills can be worse.
-- One intraday share a day gives each intraday strategy at most about 20–30 chances a month (fewer when its entry is not
-  reached), so the review says how many real trades each verdict rests on.
+- Three intraday shares a day give each intraday strategy about 60–90 chances a month (fewer when its entry is not reached), so a
+  verdict usually rests on 30–60 real trades; the review says how many each verdict rests on.
 
 ## Before trusting a strategy: a 60-day test
 Each intraday strategy is also replayed on the last 60 days of 5-minute data (Yahoo's limit for 5-minute bars) for the chosen share and the Nifty 100's most
 traded shares, so the scoreboard starts with a record, not from zero.
 
 ## Approaches considered
-- (a) One intraday share + one swing share daily, every strategy of each type, scored after the close (chosen, as you asked).
+- (a) Three intraday + three swing shares daily, every strategy of each type, scored after the close (chosen: about 3 times the
+  trades of one share, and results that hold across shares, not one share's luck).
 - (b) Swing only: misses your intraday practice.
-- (c) Many shares per day: more data but too much to paper-trade by hand.
+- (c) One share of each, or many (10+): one is too few trades and one share's news can decide everything; many adds weaker picks.
 
 ## Known limits (on the page)
 Yahoo's 5-minute data is delayed and can differ slightly from NSE's; inside one 5-minute bar the order of high and low is unknown
