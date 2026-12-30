@@ -57,34 +57,45 @@ def _table(ps: list[dict], key: str) -> None:
                              "Result ₹": st.column_config.NumberColumn(format="₹%.0f"), "R": st.column_config.NumberColumn(format="%.2f")})
 
 
+def _settle(now: datetime) -> dict:
+    return practice.settle(now)
+
+
+def _plans_tables(ps: list[dict], where: str) -> None:
+    for kind, title in (("intraday", "Intraday: bought and sold the same day"), ("swing", "Swing: held up to 10 days")):
+        st.markdown(f"#### {title}")
+        _table([p for p in ps if p["kind"] == kind], f"practice_{where}_{kind}")
+
+
 @st.fragment(run_every=10)
 def _today() -> None:
+    """The next session's plans (or the Plan a trade button for it), then the results of the last planned day before it."""
     now = _now()
     day = practice.next_session(now)
     ps = practice.plans(day)
-    if not ps:
-        recent = practice.days()
-        if recent and recent[-1]["day"] >= now.date().isoformat():
-            day = datetime.fromisoformat(recent[-1]["day"]).date()
-            ps = practice.plans(day)
-    if not ps:
-        st.markdown(f"**Plan for {day:%a %d %b}.** One click picks 3 shares for intraday and 3 for swing and locks every "
-                    "strategy's plan before 9:15. The app then paper-trades them by itself.")
+    if ps:
+        st.markdown(f"**Plans for {day:%a %d %b}** · checked every 10 seconds while the app is open in market hours; "
+                    "if it was closed, the day's prices are replayed when you open it.")
+        _plans_tables(ps, "next")
+    else:
+        st.markdown(f"**Plan for {day:%a %d %b}.** One click records the last day's results in the scoreboard, then picks 3 "
+                    "shares for intraday and 3 for swing and locks every strategy's plan. The app paper-trades them by itself.")
         if now.date() == day and now.time() >= practice.OPEN:
             st.warning("The market has opened: plans made now are marked late, and the morning's moves still count.")
         if st.button("Plan a trade", icon=":material/event_available:", key="plan_trade", type="primary"):
-            with st.spinner("Updating Nifty 100 prices and picking the shares (about half a minute)..."):
+            with st.spinner("Recording the last day, updating Nifty 100 prices and picking the shares (about half a minute)..."):
                 try:
+                    _settle(now)
                     _plan_today(now)
                 except ValueError as e:
                     st.warning(str(e))
             st.rerun(scope="fragment")                     # the whole app would close this window
-        return
-    st.markdown(f"**Plans for {day:%a %d %b}** · checked every 10 seconds while the app is open in market hours; "
-                "if it was closed, the day's prices are replayed when you open it.")
-    for kind, title in (("intraday", "Intraday: bought and sold the same day"), ("swing", "Swing: held up to 10 days")):
-        st.markdown(f"#### {title}")
-        _table([p for p in ps if p["kind"] == kind], f"practice_{kind}")
+    before = [d["day"] for d in practice.days() if d["day"] < day.isoformat()]
+    if before:
+        last = datetime.fromisoformat(before[-1]).date()
+        st.divider()
+        st.markdown(f"### Results for {last:%a %d %b}")
+        _plans_tables(practice.plans(last), "last")
 
 
 def _scoreboard() -> None:

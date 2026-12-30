@@ -68,3 +68,19 @@ def test_empty_numbers_are_blank_not_none():
     df = practice_view._rows(practice.plans(DAY))
     for col in ("Stop", "Target", "Entry", "Exit", "Result ₹", "R"):
         assert df[col].dtype.kind == "f", col                                          # numbers, so empty shows as a blank, not "None"
+
+
+def test_evening_click_records_the_day_and_plans_the_next(monkeypatch):
+    from stock_research import practice_view
+    _, daily = _book()                                                                  # Thu 31 Dec was planned that morning
+    monkeypatch.setattr(practice_view, "_now", lambda: datetime(2026, 12, 31, 18, 0))
+    settled = []
+    monkeypatch.setattr(practice_view, "_settle", lambda now: settled.append(now) or practice.settle(
+        now=now, bars_fn=_bars_fn, daily_fn=lambda s: daily[s]))
+    monkeypatch.setattr(practice_view, "_plan_today", lambda now: None)
+    at = _app().run()
+    assert any(b.key == "plan_trade" for b in at.button)                               # the evening button plans Fri 1 Jan
+    t = _text(at)
+    assert "Fri 01 Jan" in t and "Results for Thu 31 Dec" in t
+    at.button(key="plan_trade").click().run()
+    assert settled and all(p["status"] != "waiting" for p in practice.plans(DAY) if p["kind"] == "intraday")
