@@ -55,6 +55,21 @@ share, with their entry, stop, target (2:1), quantity (1% risk) and 10-day limit
 - **Scoreboard** (per strategy, intraday vs swing, same dates): trades, triggered %, win %, average R (expectancy), worst
   loss in R, total after costs, and "too few to judge" under 20 trades. Plus a running practice-account line vs Nifty.
 
+## The month: 20–30 trading days, then a month review
+- **Every plan is a row on the scoreboard**, intraday and swing alike, one per strategy per day, including "not triggered" and
+  "broke its plan". Nothing is skipped or edited, so the month is an honest sample.
+- The practice runs for **20–30 trading days** from the first Plan a trade; the page shows "day 7 of 30".
+- **Month review** (a tab, and shown automatically after day 30, or any time on demand): each strategy ranked by its average
+  result in R after costs, with its win rate, worst loss, how often it triggered, how often it kept to its plan, and its 60-day
+  replay beside it. Verdicts:
+  - **Worked sensibly:** positive average R over at least 15 real trades, no loss beyond its plan, and its 60-day replay agrees.
+  - **Promising, keep testing:** positive, but under 15 trades or the replay disagrees.
+  - **Did not work:** negative average R, or losses bigger than planned.
+- The review ends with plain notes on what to try with a little real money: which strategy, how much to risk per trade (no more
+  than the practice risk), and a reminder that one month is a small sample and real fills can be worse.
+- One intraday share a day gives each intraday strategy at most about 20–30 chances a month (fewer when its entry is not
+  reached), so the review says how many real trades each verdict rests on.
+
 ## Before trusting a strategy: a 60-day test
 Each intraday strategy is also replayed on the last 60 days of 5-minute data (Yahoo's limit for 5-minute bars) for the chosen share and the Nifty 100's most
 traded shares, so the scoreboard starts with a record, not from zero.
