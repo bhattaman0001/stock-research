@@ -19,3 +19,11 @@ def test_a_wrong_side_is_refused():
     with pytest.raises(ValueError):
         technicals.side_costs("hold")
 
+
+
+def test_round_trip_charges_in_rupees_without_slippage():
+    buy, sell = 100_000.0, 110_000.0
+    got = technicals.charges_rupees(buy, sell)
+    want = (technicals.side_costs("buy", buy) - technicals.SLIPPAGE) * buy + (technicals.side_costs("sell", sell) - technicals.SLIPPAGE) * sell
+    assert got == pytest.approx(want)
+    assert technicals.charges_rupees(buy, 0) == pytest.approx((technicals.side_costs("buy", buy) - technicals.SLIPPAGE) * buy)
