@@ -16,3 +16,161 @@ def swing_pick(picks: list[dict], sectors: dict[str, str], n: int = 3) -> list[s
         if len(out) == n:
             break
     return out
+
+
+import json
+from contextlib import closing
+from datetime import date, datetime, time
+
+import pandas as pd
+
+from stock_research import intraday, storage
+
+OPEN, CLOSE = time(9, 15), time(15, 30)
+MONTH_DAYS, MIN_JUDGE, SENSIBLE_TRADES = 30, 20, 15
+FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup")
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS practice_days (day TEXT PRIMARY KEY, made_at TEXT, shares TEXT);
+CREATE TABLE IF NOT EXISTS practice_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT, kind TEXT, symbol TEXT, strategy TEXT,
+    plan TEXT, status TEXT, result TEXT, UNIQUE (day, kind, symbol, strategy));
+"""
+
+
+def _connect():
+    return storage.connect(_SCHEMA)
+
+
+def _before(df: pd.DataFrame, day: date) -> pd.DataFrame:
+    return df[df.index.date < day]
+
+
+def plan_day(day: date, intraday_syms: list[str], swing_syms: list[str], daily_fn, capital: float, now: datetime,
+             late_ok: bool = False) -> dict:
+    """Save and lock the day's plans: every intraday strategy for each intraday share and every swing strategy for each swing
+    share, from daily prices up to the previous close. Refused if the day is already planned, or after 9:15 without late_ok."""
+    from stock_research import swing_setups as ss
+    if now.date() == day and now.time() >= OPEN and not late_ok:
+        raise ValueError("The market has opened: plans are made before 9:15.")
+    rows = []
+    for sym in intraday_syms:
+        for p in intraday.plans(sym, _before(daily_fn(sym), day), capital):
+            rows.append(("intraday", sym, p["strategy"], p))
+    for sym in swing_syms:
+        ind = ss.prepare(_before(daily_fn(sym), day))
+        last = ind.iloc[-1]
+        for key, rule in ss.STRATEGIES.items():
+            fired = bool(rule(ind).fillna(False).iloc[-1])
+            rows.append(("swing", sym, key, ss.plan(last, key, capital) | {"no_setup": not fired, "prev_close": float(last["close"]),
+                                                                          "capital": capital}))
+    with closing(_connect()) as conn, conn:
+        if conn.execute("SELECT 1 FROM practice_days WHERE day = ?", (day.isoformat(),)).fetchone():
+            raise ValueError("This day is already planned: plans are locked.")
+        conn.execute("INSERT INTO practice_days VALUES (?, ?, ?)", (day.isoformat(), now.isoformat(timespec="seconds"),
+                                                                     json.dumps({"intraday": intraday_syms, "swing": swing_syms})))
+        conn.executemany("INSERT INTO practice_plans (day, kind, symbol, strategy, plan, status) VALUES (?, ?, ?, ?, ?, ?)",
+                         [(day.isoformat(), k, s, st, json.dumps(p, default=float), "no_setup" if p.get("no_setup") else "waiting")
+                          for k, s, st, p in rows])
+    return {"day": day.isoformat(), "plans": len(rows)}
+
+
+def plans(day: date | None = None) -> list[dict]:
+    q = "SELECT id, day, kind, symbol, strategy, plan, status, result FROM practice_plans"
+    args = ()
+    if day:
+        q, args = q + " WHERE day = ?", (day.isoformat(),)
+    with closing(_connect()) as conn:
+        rows = conn.execute(q + " ORDER BY id", args).fetchall()
+    return [{"id": i, "day": d, "kind": k, "symbol": s, "strategy": st, "plan": json.loads(p), "status": status,
+             "result": json.loads(r) if r else None} for i, d, k, s, st, p, status, r in rows]
+
+
+def days() -> list[dict]:
+    with closing(_connect()) as conn:
+        return [{"day": d, "made_at": m, "shares": json.loads(s)} for d, m, s in conn.execute("SELECT * FROM practice_days ORDER BY day")]
+
+
+def _swing(plan: dict, day: date, daily: pd.DataFrame, now: datetime) -> dict:
+    """A swing plan with the paper-trading rules on daily bars from its day: fill at that day's open (0.05% worse), GAP_SKIP if
+    the open is past a level, then stop first, target, or the close of the 10th day; delivery charges."""
+    from stock_research import paper, technicals
+    d = daily[(daily.index.date >= day) & ((daily.index.date < now.date()) | (now.time() >= CLOSE))]
+    if d.empty:
+        return {"status": "waiting"}
+    first = d.iloc[0]
+    if first["open"] <= plan["stop"] or first["open"] >= plan["target"]:
+        return {"status": "gap_skip", "entry": None, "pnl": 0.0, "costs": 0.0, "r": None}
+    fill = float(first["open"]) * (1 + paper.SLIPPAGE)
+    ex = paper._walk(plan, d)
+    base = {"entry": fill, "entry_day": d.index[0].date().isoformat(), "qty": plan["quantity"]}
+    if not ex:
+        return base | {"status": "open"}
+    q = plan["quantity"]
+    c = technicals.charges_rupees(q * fill, q * ex["exit_price"])
+    pnl = q * (ex["exit_price"] - fill) - c
+    r = pnl / (q * (fill - plan["stop"])) if fill > plan["stop"] and q else None
+    return base | {"status": ex["reason"].lower(), "exit": ex["exit_price"], "exit_day": ex["exit_day"], "costs": c, "pnl": pnl, "r": r,
+                   "kept_plan": r is not None and r >= -1.2}
+
+
+def settle(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict:
+    """Move every unfinished plan with the prices known now: intraday plans replay their day's 1-minute bars, swing plans run
+    on daily bars. Running it again, or long after the day, gives the same results. {'checked', 'finished'}."""
+    from stock_research import market_data
+    now = now or datetime.now()
+    bars_fn = bars_fn or intraday.bars
+    daily_fn = daily_fn or market_data.load_prices
+    done = {"checked": 0, "finished": 0}
+    for p in plans():
+        if p["status"] in FINAL:
+            continue
+        day = date.fromisoformat(p["day"])
+        if day > now.date() or (day == now.date() and now.time() < OPEN):
+            continue
+        if p["kind"] == "intraday":
+            res = intraday.replay(p["plan"], bars_fn(p["symbol"], day), p["plan"]["prev_close"])
+        else:
+            df = daily_fn(p["symbol"])
+            df.index = pd.to_datetime(df.index)
+            res = _swing(p["plan"], day, df, now)
+        done["checked"] += 1
+        done["finished"] += res["status"] in FINAL
+        with closing(_connect()) as conn, conn:
+            conn.execute("UPDATE practice_plans SET status = ?, result = ? WHERE id = ?", (res["status"], json.dumps(res, default=float), p["id"]))
+    return done
+
+
+def scoreboard() -> list[dict]:
+    """Per kind and strategy: plans, triggered, closed trades, win %, average and worst R, kept-to-plan %, total profit."""
+    from stock_research import swing_setups as ss
+    out = []
+    for kind, keys in (("intraday", intraday.STRATEGIES), ("swing", tuple(ss.STRATEGIES))):
+        for key in keys:
+            ps = [p for p in plans() if p["kind"] == kind and p["strategy"] == key]
+            closed = [p["result"] for p in ps if p["status"] in ("target", "stop", "time")]
+            rs = [r["r"] for r in closed if r.get("r") is not None]
+            out.append({"kind": kind, "strategy": key, "plans": len(ps),
+                        "triggered": sum(1 for p in ps if (p["result"] or {}).get("entry") is not None),
+                        "trades": len(closed), "win_pct": sum(r["pnl"] > 0 for r in closed) / len(closed) if closed else None,
+                        "avg_r": sum(rs) / len(rs) if rs else None, "worst_r": min(rs) if rs else None,
+                        "kept_pct": sum(bool(r.get("kept_plan")) for r in closed) / len(closed) if closed else None,
+                        "pnl": sum(r["pnl"] for r in closed),
+                        "judge": "too few trades to judge" if len(closed) < MIN_JUDGE else "enough to judge"})
+    return out
+
+
+def verdict(row: dict, replay_avg_r: float | None) -> str:
+    """Worked sensibly: 15+ trades, positive average R, no loss beyond 1.2 R, and its 60-day replay positive. Did not work:
+    average R at or below zero, or a loss beyond plan. Otherwise promising, keep testing."""
+    if row["avg_r"] is None:
+        return "Promising, keep testing"
+    if row["avg_r"] <= 0 or (row["worst_r"] is not None and row["worst_r"] < -1.2):
+        return "Did not work"
+    if row["trades"] >= SENSIBLE_TRADES and replay_avg_r is not None and replay_avg_r > 0:
+        return "Worked sensibly"
+    return "Promising, keep testing"
+
+
+def month() -> dict:
+    """{'planned_days', 'of': 30, 'first', 'last'}."""
+    ds = days()
+    return {"planned_days": len(ds), "of": MONTH_DAYS, "first": ds[0]["day"] if ds else None, "last": ds[-1]["day"] if ds else None}

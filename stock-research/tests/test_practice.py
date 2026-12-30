@@ -41,3 +41,90 @@ def test_swing_picks_top_three_by_strength_one_per_sector():
 def test_picks_use_the_last_finished_session():
     frames = {"OLD": _daily(1, turnover=9, end="2026-12-24"), "NEW": _daily(2, turnover=5)}
     assert "OLD" not in it.pick(frames, {"OLD": "x", "NEW": "y"}, n=3, now=datetime(2026, 12, 31, 9, 0))
+
+
+# ---- Task 3: the practice book
+
+from datetime import date
+from tests.test_intraday import _bars, _flat_open
+from tests.test_swing_setups import _frame
+
+DAY = date(2026, 12, 31)
+
+
+def _book(capital=1_000_000):
+    daily = {s: _frame(seed=i) for i, s in enumerate(["I1", "I2", "I3", "S1", "S2", "S3"])}
+    for d in daily.values():
+        d.index = pd.bdate_range(end="2026-12-30", periods=len(d))
+    return practice.plan_day(DAY, ["I1", "I2", "I3"], ["S1", "S2", "S3"], daily_fn=lambda s: daily[s], capital=capital,
+                             now=datetime(2026, 12, 31, 9, 0)), daily
+
+
+def test_plan_a_trade_saves_3_plus_3_shares_with_every_strategy():
+    from stock_research import swing_setups as ss
+    _book()
+    plans = practice.plans(DAY)
+    intra = {(p["symbol"], p["strategy"]) for p in plans if p["kind"] == "intraday"}
+    swing = {(p["symbol"], p["strategy"]) for p in plans if p["kind"] == "swing"}
+    assert intra == {(s, k) for s in ("I1", "I2", "I3") for k in it.STRATEGIES}
+    assert swing == {(s, k) for s in ("S1", "S2", "S3") for k in ss.STRATEGIES}
+
+
+def test_plans_are_locked():
+    _book()
+    with pytest.raises(ValueError):
+        _book()
+
+
+def test_planning_after_the_open_needs_a_yes():
+    with pytest.raises(ValueError):
+        practice.plan_day(DAY, ["I1"], [], daily_fn=lambda s: _frame(), capital=1e6, now=datetime(2026, 12, 31, 10, 0))
+
+
+def _bars_fn(symbol, day):
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 103, 100.7, 102.9)])
+    return b
+
+
+def test_settle_twice_is_identical():
+    _, daily = _book()
+    kw = dict(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    practice.settle(**kw)
+    first = practice.plans(DAY)
+    practice.settle(**kw)
+    assert practice.plans(DAY) == first
+
+
+def test_a_day_settled_late_matches_one_settled_live():
+    _, daily = _book()
+    kw = dict(bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    for minute in ("10:00", "12:00", "15:40"):                                          # checked through the day
+        practice.settle(now=datetime.fromisoformat(f"2026-12-31 {minute}"), **kw)
+    live = {(p["symbol"], p["strategy"]): (p["status"], (p["result"] or {}).get("pnl")) for p in practice.plans(DAY) if p["kind"] == "intraday"}
+    import sqlite3
+    from contextlib import closing
+    with closing(practice._connect()) as conn, conn:
+        conn.execute("UPDATE practice_plans SET status = 'waiting', result = NULL WHERE kind = 'intraday' AND status != 'no_setup'")
+    practice.settle(now=datetime(2027, 1, 2, 9, 0), **kw)                               # app closed all day, opened later
+    late = {(p["symbol"], p["strategy"]): (p["status"], (p["result"] or {}).get("pnl")) for p in practice.plans(DAY) if p["kind"] == "intraday"}
+    assert live == late
+
+
+def test_scoreboard_counts_every_plan_including_not_triggered():
+    _, daily = _book()
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    rows = {(r["kind"], r["strategy"]): r for r in practice.scoreboard()}
+    orb = rows[("intraday", "orb")]
+    assert orb["plans"] == 3 and orb["trades"] == 3 and orb["avg_r"] is not None
+    assert sum(r["plans"] for r in rows.values() if r["kind"] == "intraday") == 18
+    assert all(r["judge"] == "too few trades to judge" for r in rows.values())
+
+
+def test_month_verdicts():
+    rows = [{"kind": "intraday", "strategy": "orb", "trades": 20, "avg_r": 0.3, "worst_r": -1.05, "kept_pct": 1.0},
+            {"kind": "intraday", "strategy": "pdh", "trades": 8, "avg_r": 0.5, "worst_r": -1.0, "kept_pct": 1.0},
+            {"kind": "intraday", "strategy": "vwap", "trades": 25, "avg_r": -0.2, "worst_r": -1.0, "kept_pct": 1.0},
+            {"kind": "swing", "strategy": "nr7", "trades": 30, "avg_r": 0.4, "worst_r": -2.5, "kept_pct": 0.9}]
+    v = {r["strategy"]: practice.verdict(r, replay_avg_r=0.1) for r in rows}
+    assert v == {"orb": "Worked sensibly", "pdh": "Promising, keep testing", "vwap": "Did not work", "nr7": "Did not work"}
+    assert practice.verdict(rows[0], replay_avg_r=-0.1) == "Promising, keep testing"
