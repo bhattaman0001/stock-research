@@ -84,3 +84,13 @@ def test_evening_click_records_the_day_and_plans_the_next(monkeypatch):
     assert "Fri 01 Jan" in t and "Results for Thu 31 Dec" in t
     at.button(key="plan_trade").click().run()
     assert settled and all(p["status"] != "waiting" for p in practice.plans(DAY) if p["kind"] == "intraday")
+
+
+def test_planned_buy_price_shows_before_the_open():
+    from stock_research import practice_view
+    _book()
+    df = practice_view._rows(practice.plans(DAY))
+    pdh = df[df["Strategy"] == "Yesterday's high breakout"]
+    assert pdh["Entry"].notna().all() and pdh["Quantity"].notna().all()
+    swing = df.iloc[18:]
+    assert swing["Entry"].notna().all() and swing["Quantity"].notna().all()

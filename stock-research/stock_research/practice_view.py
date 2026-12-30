@@ -37,7 +37,8 @@ def _rows(ps: list[dict]) -> pd.DataFrame:
                     "Stop": res.get("stop") or pl.get("stop"), "Target": res.get("target") or pl.get("target"),
                     "Quantity": res.get("qty") or pl.get("qty") or pl.get("quantity"),
                     "Status": STATUS.get(p["status"], p["status"]),
-                    "Entry": res.get("entry"), "Exit": res.get("exit"),
+                    "Exit": res.get("exit"),
+                    "Entry": res.get("entry") or pl.get("level") or pl.get("entry_ref"),     # the planned buy price until bought
                     "Result ₹": res.get("pnl") if p["status"] in ("target", "stop", "time") else None,
                     "R": res.get("r"),
                     "Latest": f"{res['last']:,.2f} at {res['last_time']}" if res.get("last") else "–"})
@@ -77,6 +78,9 @@ def _today() -> None:
         st.markdown(f"**Plans for {day:%a %d %b}** · checked every 10 seconds while the app is open in market hours; "
                     "if it was closed, the day's prices are replayed when you open it.")
         _plans_tables(ps, "next")
+        st.caption("Entry is the planned buy price until the plan buys, then the real price paid. Swing plans buy at the next "
+                   "open, so their Entry is yesterday's close as a guide. Opening range, VWAP and gap-and-go get their numbers "
+                   "from the day's own prices, after 9:30 or 10:00.")
     else:
         st.markdown(f"**Plan for {day:%a %d %b}.** One click records the last day's results in the scoreboard, then picks 3 "
                     "shares for intraday and 3 for swing and locks every strategy's plan. The app paper-trades them by itself.")
