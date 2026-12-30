@@ -6,6 +6,8 @@ Rules (the same ones the strategy records use; ideas from vectorbt, backtrader, 
   fill  : the next trading day's open, 0.05% worse; an open already at or past the stop or the target is GAP_SKIP (no trade)
   exits : low at or below the stop -> STOP at the stop (or the open, if it opened below it), 0.05% worse; high at or above the
           target -> TARGET at the target; both on one day -> STOP; the close of the last day of the time limit -> TIME
+  money : every pick is its own trade (1% risk, at most 20% of the account), with no shared cash limit, so none is skipped for
+          money and the record tests every strategy, not the first few picks of the day
   costs : the app's delivery charges (technicals.charges_rupees: STT, stamp duty, exchange, SEBI, GST, brokerage, DP charge)
   splits: if the signal day's close in today's (adjusted) prices differs from the saved one by over 2%, the trade's levels and
           quantity are scaled by that ratio, so a split or bonus is not read as a stop-out
@@ -64,13 +66,6 @@ def record(picks: list[dict], source: str = "auto") -> int:
     return added
 
 
-def _cash(conn) -> float:
-    start_cash = (conn.execute("SELECT start_cash FROM paper_account WHERE id = 1").fetchone() or (100_000.0,))[0]
-    realised = conn.execute("SELECT COALESCE(SUM(pnl), 0) FROM paper_trades WHERE status = 'closed'").fetchone()[0]
-    tied = conn.execute("SELECT COALESCE(SUM(qty * fill_price), 0) FROM paper_trades WHERE status = 'open'").fetchone()[0]
-    return start_cash + realised - tied
-
-
 def _walk(t: dict, days: pd.DataFrame) -> dict:
     """From the fill day on: the first stop, target or time exit, or still open."""
     for n, (day, r) in enumerate(days.iterrows(), 1):
@@ -116,10 +111,6 @@ def settle(prices_fn=None, now: datetime | None = None) -> dict:
                     done["skipped"] += 1
                     continue
                 fill = float(first["open"]) * (1 + SLIPPAGE)
-                if t["qty"] * fill > _cash(conn):
-                    _update(conn, t["id"], change | {"status": "skipped", "reason": "NO_CASH", "costs": 0.0, "pnl": 0.0})
-                    done["skipped"] += 1
-                    continue
                 change |= {"status": "open", "fill_day": after.index[0].date().isoformat(), "fill_price": fill}
                 t |= change
                 done["filled"] += 1
@@ -138,13 +129,15 @@ def _update(conn, trade_id: int, change: dict) -> None:
 
 
 def account() -> dict:
-    """{'start', 'cash', 'open_value', 'total', 'realised', 'costs', 'closed', 'open'}: money in the paper account now."""
+    """{'start', 'realised', 'open_gain', 'total', 'in_trades', 'costs', 'closed', 'open'}. Every pick is its own trade sized for 1%
+    risk, with no shared cash limit (so none is skipped for money and every strategy is tested fairly): the account is the
+    starting money plus the profit of every closed trade and the unrealised gain of the open ones."""
     with closing(_connect()) as conn:
         start_cash = (conn.execute("SELECT start_cash FROM paper_account WHERE id = 1").fetchone() or (100_000.0,))[0]
-        cash = _cash(conn)
-        open_value = conn.execute("SELECT COALESCE(SUM(qty * COALESCE(last_close, fill_price)), 0) FROM paper_trades WHERE status = 'open'").fetchone()[0]
         realised, costs, closed = conn.execute("SELECT COALESCE(SUM(pnl), 0), COALESCE(SUM(costs), 0), COUNT(*) FROM paper_trades "
                                                "WHERE status = 'closed'").fetchone()
-        n_open = conn.execute("SELECT COUNT(*) FROM paper_trades WHERE status = 'open'").fetchone()[0]
-    return {"start": start_cash, "cash": cash, "open_value": open_value, "total": cash + open_value, "realised": realised, "costs": costs,
-            "closed": closed, "open": n_open}
+        in_trades, open_gain, n_open = conn.execute(
+            "SELECT COALESCE(SUM(qty * fill_price), 0), COALESCE(SUM(qty * (COALESCE(last_close, fill_price) - fill_price)), 0), COUNT(*) "
+            "FROM paper_trades WHERE status = 'open'").fetchone()
+    return {"start": start_cash, "realised": realised, "open_gain": open_gain, "total": start_cash + realised + open_gain,
+            "in_trades": in_trades, "costs": costs, "closed": closed, "open": n_open}

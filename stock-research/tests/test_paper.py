@@ -111,11 +111,11 @@ def test_todays_bar_is_used_only_after_the_close():
     assert _trade()["status"] == "open"
 
 
-def test_no_cash_is_skipped():
+def test_every_pick_fills_whatever_the_account_holds():
     paper.start(5_000.0)
-    paper.record([_pick(qty=100)])                                                    # ₹10,000 needed
-    _settle({"AAA": _px([(99, 101, 99, 100), (100, 102, 99, 101)])})
-    assert _trade()["status"] == "skipped" and _trade()["reason"] == "NO_CASH"
+    paper.record([_pick(qty=100), _pick(symbol="BBB", qty=100)])                     # ₹10,000 each, more than the account
+    _settle({"AAA": _px([(99, 101, 99, 100), (100, 102, 99, 101)]), "BBB": _px([(99, 101, 99, 100), (100, 102, 99, 101)])})
+    assert {t["status"] for t in paper.trades()} == {"open"}
 
 
 def test_a_split_does_not_trigger_the_stop():
@@ -126,8 +126,11 @@ def test_a_split_does_not_trigger_the_stop():
     assert t["status"] == "open" and t["qty"] == 200 and t["stop"] == pytest.approx(47.5)
 
 
-def test_account_value_and_cash():
-    paper.record([_pick()])
-    _settle({"AAA": _px([(99, 101, 99, 100), (100, 111, 99, 110)])})
+def test_account_value_adds_every_trades_profit():
+    paper.record([_pick(), _pick(symbol="BBB")])
+    _settle({"AAA": _px([(99, 101, 99, 100), (100, 111, 99, 110)]), "BBB": _px([(99, 101, 99, 100), (100, 102, 99, 101)])})
     a = paper.account()
-    assert a["start"] == 100_000 and a["cash"] == pytest.approx(100_000 + _trade()["pnl"]) and a["open_value"] == 0
+    won = _trade("AAA")["pnl"]
+    open_gain = 100 * (101 - 100 * 1.0005)                                             # BBB: bought at 100.05, last close 101
+    assert a["start"] == 100_000 and a["realised"] == pytest.approx(won) and a["open_gain"] == pytest.approx(open_gain)
+    assert a["total"] == pytest.approx(100_000 + won + open_gain) and a["in_trades"] == pytest.approx(100 * 100 * 1.0005)

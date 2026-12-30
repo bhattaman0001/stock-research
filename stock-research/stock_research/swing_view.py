@@ -89,7 +89,8 @@ def _paper_tab() -> None:
     a = paper.account()
     c = st.columns(4)
     c[0].metric("Account value", f"₹{a['total']:,.0f}", f"{a['total'] / a['start'] - 1:+.2%}")
-    c[1].metric("Cash", f"₹{a['cash']:,.0f}")
+    c[1].metric("In open trades", f"₹{a['in_trades']:,.0f}", help="Each pick is its own trade sized for 1% risk, with no shared "
+                "cash limit, so every pick is tested")
     c[2].metric("Open trades", a["open"])
     c[3].metric("Costs paid", f"₹{a['costs']:,.0f}")
     with st.container(horizontal=True, vertical_alignment="bottom"):
