@@ -161,3 +161,17 @@ def test_the_strategies_tab_lists_all_six():
     at = _app().run()
     pills = at.get("button_group")
     assert any(set(ss.NAMES[k] for k in ss.STRATEGIES) <= set(getattr(p, "options", [])) for p in pills)
+
+
+def test_the_same_strategy_open_in_both_places_does_not_clash(monkeypatch):
+    from stock_research import market_data
+    from tests.test_swing_setups import _frame
+    df = _frame()
+    df.index = __import__("pandas").bdate_range(end="2026-12-30", periods=len(df))
+    monkeypatch.setattr(market_data, "load_prices", lambda s: df)
+    _stats(); _picks(PICK); _example()
+    at = _app()
+    at.session_state["swing_learn"] = "nr7"                                           # open under the Setups table
+    at.session_state["swing_learn_pick"] = ss.NAMES["nr7"]                             # and in the Strategies tab
+    at.run()
+    assert not at.exception

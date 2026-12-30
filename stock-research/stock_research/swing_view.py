@@ -130,7 +130,7 @@ def _on_learn(state_key: str, keys: list[str]) -> None:
         st.session_state["swing_learn"] = keys[click["row"]]
 
 
-def _learn(key: str, records: dict, picks: list[dict]) -> None:
+def _learn(key: str, records: dict, picks: list[dict], where: str = "setups") -> None:
     """One strategy explained: plain words, why, the exact rule, the trade plan, a real chart example, its record and its traps."""
     from stock_research import market_data, swing_learn
     e = swing_learn.EXPLAIN[key]
@@ -144,7 +144,7 @@ def _learn(key: str, records: dict, picks: list[dict]) -> None:
             outcome = {"target": "hit the target", "stop": "hit the stop", "time": "ran out of time and was sold at the close"}.get(ex["reason"], ex["reason"])
             st.markdown(f"**A real example: {ex['symbol']} on {ex['day']}.** Bought at ₹{ex['entry']:,.2f}, stop ₹{ex['stop']:,.2f}, "
                         f"target ₹{ex['target']:,.2f}. It {outcome} on {ex['exit_day']} at ₹{ex['exit']:,.2f}: {ex['ret']:+.1%} after costs.")
-            st.echarts_chart(swing_learn.chart(df, ex), height=360, key=f"learn_chart_{key}",
+            st.echarts_chart(swing_learn.chart(df, ex), height=360, key=f"learn_chart_{where}_{key}",            # the same strategy can be open in two places
                              alt=f"{ex['symbol']} price around its {ss.NAMES[key]} setup on {ex['day']}, with entry, stop and target lines")
     today = [p["symbol"] for p in picks if p["strategy"] == key]
     if today:
@@ -161,7 +161,7 @@ def _learn(key: str, records: dict, picks: list[dict]) -> None:
 
 def _strategies_tab(records: dict, picks: list[dict]) -> None:
     name = st.pills("Strategy", [ss.NAMES[k] for k in ss.STRATEGIES], default=ss.NAMES["high52"], required=True, key="swing_learn_pick")
-    _learn(next(k for k in ss.STRATEGIES if ss.NAMES[k] == name), records, picks)
+    _learn(next(k for k in ss.STRATEGIES if ss.NAMES[k] == name), records, picks, where="tab")
 
 
 def _paper_tab() -> None:
