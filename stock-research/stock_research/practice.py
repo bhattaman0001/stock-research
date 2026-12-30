@@ -109,7 +109,7 @@ def _swing(plan: dict, day: date, daily: pd.DataFrame, now: datetime) -> dict:
     pnl = q * (ex["exit_price"] - fill) - c
     r = pnl / (q * (fill - plan["stop"])) if fill > plan["stop"] and q else None
     return base | {"status": ex["reason"].lower(), "exit": ex["exit_price"], "exit_day": ex["exit_day"], "costs": c, "pnl": pnl, "r": r,
-                   "kept_plan": r is not None and r >= -1.2}
+                   "kept_plan": ex["reason"] != "STOP" or ex["exit_price"] >= plan["stop"] * (1 - paper.SLIPPAGE) - 1e-9}
 
 
 def settle(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict:
@@ -159,11 +159,11 @@ def scoreboard() -> list[dict]:
 
 
 def verdict(row: dict, replay_avg_r: float | None) -> str:
-    """Worked sensibly: 15+ trades, positive average R, no loss beyond 1.2 R, and its 60-day replay positive. Did not work:
-    average R at or below zero, or a loss beyond plan. Otherwise promising, keep testing."""
+    """Worked sensibly: 15+ trades, positive average R, no loss beyond 1.5 R (a stop plus charges and slippage stays inside it),
+    and its 60-day replay positive. Did not work: average R at or below zero, or a loss beyond that. Otherwise promising."""
     if row["avg_r"] is None:
         return "Promising, keep testing"
-    if row["avg_r"] <= 0 or (row["worst_r"] is not None and row["worst_r"] < -1.2):
+    if row["avg_r"] <= 0 or (row["worst_r"] is not None and row["worst_r"] < -1.5):
         return "Did not work"
     if row["trades"] >= SENSIBLE_TRADES and replay_avg_r is not None and replay_avg_r > 0:
         return "Worked sensibly"

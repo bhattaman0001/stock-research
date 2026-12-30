@@ -10,7 +10,7 @@ Rules (target 2 x risk, risk 0.5% of the practice account, at most 20% of it in 
   nr7   : only after a narrow day (narrowest of 7, or inside the day before): buy above yesterday's high; stop the higher of
           yesterday's low and entry - 1%
   pivot : a minute that dips to support S1 (within 0.2%) and closes above it: buy at that close; stop S1 - a quarter daily ATR
-A minute touching both the stop and the target counts as the stop; exits are checked from the minute after the entry.
+Every stop is at least 0.5% below the entry. A minute touching both the stop and the target counts as the stop; exits are checked from the minute after the entry.
 """
 
 import json
@@ -24,6 +24,7 @@ import pandas as pd
 from stock_research import storage, technicals
 
 SLIPPAGE, RISK, MAX_SHARE, RR = 0.0005, 0.005, 0.20, 2.0
+MIN_STOP = 0.005                 # stop at least 0.5% below the entry: tighter, and charges plus slippage eat over half the risk
 EXIT, ORB_END, VWAP_FROM = "15:15", "09:30", "10:00"
 STRATEGIES = ("orb", "pdh", "vwap", "gap", "nr7", "pivot")
 NAMES = {"orb": "Opening range breakout", "pdh": "Yesterday's high breakout", "vwap": "VWAP pullback", "gap": "Gap-and-go",
@@ -148,6 +149,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
     if found is None:
         return blank | {"status": "not_triggered" if t[-1] >= EXIT else "open"}
     i, raw, stop = found
+    stop = min(stop, raw * (1 - MIN_STOP))
     entry = raw * (1 + SLIPPAGE)
     risk = entry - stop
     qty = _qty(entry, risk, plan["capital"])
@@ -167,7 +169,8 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
         c = costs(qty * entry, qty * ex)
         pnl = qty * (ex - entry) - c
         r = pnl / (qty * risk)
-        return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": r, "kept_plan": bool(r >= -1.2)}
+        return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": r,
+                    "kept_plan": why != "stop" or ex >= stop * (1 - SLIPPAGE) - 1e-9}   # sold at its stop or better
     return res
 
 

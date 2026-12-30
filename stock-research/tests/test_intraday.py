@@ -135,3 +135,18 @@ def test_bars_are_saved_and_fall_back_to_5_minute():
 def test_intraday_costs_are_lighter_than_delivery():
     from stock_research import technicals
     assert 0 < it.costs(100_000, 101_000) < technicals.charges_rupees(100_000, 101_000)
+
+
+def test_stop_is_at_least_half_a_percent_below_entry():
+    up = [(100 + i * 0.05, 100.2 + i * 0.05, 99.9 + i * 0.05, 100.1 + i * 0.05) for i in range(45)]
+    vw = it.vwap(_bars(up)).iloc[44]
+    r = it.replay(_plan("vwap"), _bars(up + [(vw + 0.2, vw + 0.3, vw - 0.05, vw + 0.1)]), prev_close=100.0)
+    assert r["stop"] <= r["entry"] / (1 + it.SLIPPAGE) * (1 - it.MIN_STOP) + 1e-9
+
+
+def test_kept_plan_is_judged_on_price_not_charges():
+    p = _plan("pdh", _daily(last={"high": 100.6}))
+    clean = it.replay(p, _bars(_flat_open() + [(100.5, 100.7, 100.5, 100.65), (100.6, 100.6, 90, 95)]), prev_close=100.0)
+    assert clean["kept_plan"] is True                                               # sold at its stop: costs are not a broken plan
+    gap = it.replay(p, _bars(_flat_open() + [(100.5, 100.7, 100.5, 100.65), (90, 91, 89, 90)]), prev_close=100.0)
+    assert gap["status"] == "stop" and gap["kept_plan"] is False                    # opened far below the stop
