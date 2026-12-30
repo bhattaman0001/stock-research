@@ -1,0 +1,206 @@
+"""Intraday strategies for the daily practice plan: each plan is fixed before the open (from the previous day's prices; some
+name a rule on the first 15 minutes or the day's VWAP instead of a number), then replayed on the day's 1-minute bars to see
+whether it bought, and whether the stop, the target or the 3:15 pm exit came first. Practice only; never places orders.
+
+Rules (target 2 x risk, risk 0.5% of the practice account, at most 20% of it in one trade, 0.05% slippage each way):
+  orb   : after 9:30, buy when the price goes above the 9:15-9:30 high; stop the 9:15-9:30 low
+  pdh   : buy when the price goes above yesterday's high; stop the higher of yesterday's low and entry - half a daily ATR
+  vwap  : after 10:00, on a rising VWAP, a minute that dips to VWAP and closes above it: buy at that close; stop that minute's low
+  gap   : opens 0.5%+ above yesterday's close and holds above it until 9:30: buy above the 9:15-9:30 high; stop its low
+  nr7   : only after a narrow day (narrowest of 7, or inside the day before): buy above yesterday's high; stop the higher of
+          yesterday's low and entry - 1%
+  pivot : a minute that dips to support S1 (within 0.2%) and closes above it: buy at that close; stop S1 - a quarter daily ATR
+A minute touching both the stop and the target counts as the stop; exits are checked from the minute after the entry.
+"""
+
+import json
+import math
+from contextlib import closing
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from stock_research import storage, technicals
+
+SLIPPAGE, RISK, MAX_SHARE, RR = 0.0005, 0.005, 0.20, 2.0
+EXIT, ORB_END, VWAP_FROM = "15:15", "09:30", "10:00"
+STRATEGIES = ("orb", "pdh", "vwap", "gap", "nr7", "pivot")
+NAMES = {"orb": "Opening range breakout", "pdh": "Yesterday's high breakout", "vwap": "VWAP pullback", "gap": "Gap-and-go",
+         "nr7": "NR7 breakout", "pivot": "Pivot bounce (S1)"}
+RULES = {
+    "orb": "After 9:30, buy when the price goes above the 9:15-9:30 high. Stop at the 9:15-9:30 low.",
+    "pdh": "Buy when the price goes above yesterday's high. Stop at yesterday's low or half a day's usual move below, whichever is closer.",
+    "vwap": "After 10:00, while VWAP (the day's average traded price) is rising, buy a dip to VWAP that closes back above it. Stop at that dip's low.",
+    "gap": "If it opens 0.5% or more above yesterday's close and stays above it till 9:30, buy above the 9:15-9:30 high. Stop at its low.",
+    "nr7": "Only after a very quiet day: buy when the price goes above yesterday's high. Stop at yesterday's low, at most 1% below.",
+    "pivot": "Buy a dip to support S1 (from yesterday's high, low and close) that closes back above it. Stop a quarter of a day's usual move below S1.",
+}
+_SCHEMA = "CREATE TABLE IF NOT EXISTS intraday_bars (symbol TEXT, day TEXT, interval TEXT, data TEXT, PRIMARY KEY (symbol, day))"
+
+
+def _atr(daily: pd.DataFrame, n: int = 14) -> float:
+    prev = daily["close"].shift(1)
+    tr = pd.concat([daily["high"] - daily["low"], (daily["high"] - prev).abs(), (daily["low"] - prev).abs()], axis=1).max(axis=1)
+    return float(tr.tail(n).mean())
+
+
+def plans(symbol: str, daily: pd.DataFrame, capital: float) -> list[dict]:
+    """One plan per strategy for the next session, from daily bars up to the last close."""
+    last, atr = daily.iloc[-1], _atr(daily)
+    h, lo, c = float(last["high"]), float(last["low"]), float(last["close"])
+    rng = daily["high"] - daily["low"]
+    narrow = bool(rng.iloc[-1] < rng.iloc[-7:-1].min()) or bool(h < daily["high"].iloc[-2] and lo > daily["low"].iloc[-2])
+    pp = (h + lo + c) / 3
+    s1 = 2 * pp - h
+    base = {"symbol": symbol, "capital": capital, "risk": RISK, "atr": atr, "prev_close": c}
+    out = [base | {"strategy": "orb", "kind": "orb", "not_before": ORB_END},
+           base | {"strategy": "pdh", "kind": "above", "level": h, "stop": round(max(lo, h - 0.5 * atr), 2), "not_before": "09:15"},
+           base | {"strategy": "vwap", "kind": "vwap", "not_before": VWAP_FROM},
+           base | {"strategy": "gap", "kind": "gap", "not_before": ORB_END},
+           base | {"strategy": "nr7", "kind": "above", "level": h, "stop": round(max(lo, h * 0.99), 2), "not_before": "09:15",
+                   "no_setup": not narrow},
+           base | {"strategy": "pivot", "kind": "touch", "level": round(s1, 2), "stop": round(s1 - 0.25 * atr, 2), "not_before": "09:15"}]
+    for p in out:
+        p.setdefault("no_setup", False)
+        if p.get("level") is not None:                  # a fixed entry: show its numbers before the open
+            risk = p["level"] - p["stop"]
+            p["target"] = round(p["level"] + RR * risk, 2) if risk > 0 else None
+            p["qty"] = _qty(p["level"], risk, capital)
+    return out
+
+
+def _qty(entry: float, risk: float, capital: float) -> int:
+    if risk <= 0:
+        return 0
+    return min(math.floor(RISK * capital / risk), math.floor(MAX_SHARE * capital / entry))
+
+
+def vwap(bars: pd.DataFrame) -> pd.Series:
+    typical = (bars["high"] + bars["low"] + bars["close"]) / 3
+    vol = bars["volume"].replace(0, np.nan).fillna(1.0)
+    return (typical * vol).cumsum() / vol.cumsum()
+
+
+def costs(buy_value: float, sell_value: float) -> float:
+    """Rupees of intraday charges: brokerage (0.1%, ₹5-20 an order), STT 0.025% on the sale, stamp duty 0.003% on the buy,
+    exchange, SEBI and IPFT charges on both sides, and 18% GST on brokerage and exchange charges."""
+    out = 0.0
+    for v, sell in ((buy_value, False), (sell_value, True)):
+        if v <= 0:
+            continue
+        brok = min(max(v * technicals.BROKERAGE_PCT, technicals.BROKERAGE_MIN), technicals.BROKERAGE_MAX)
+        exch = v * (technicals.EXCHANGE_TXN + technicals.SEBI_FEE + technicals.IPFT)
+        out += brok + exch + technicals.GST * (brok + exch) + (v * technicals.STT_INTRADAY_SELL if sell else v * technicals.STAMP_DUTY_INTRADAY)
+    return out
+
+
+def _entry(plan: dict, b: pd.DataFrame, prev_close: float) -> tuple | None:
+    """(bar position, entry price before slippage, stop) of the first entry, or None."""
+    t = b.index.strftime("%H:%M")
+    k = plan["kind"]
+    if k in ("orb", "gap"):
+        first = b[(t >= "09:15") & (t < ORB_END)]
+        if first.empty:
+            return None
+        hi, lo = float(first["high"].max()), float(first["low"].min())
+        if k == "gap" and not (first["open"].iloc[0] >= prev_close * 1.005 and lo >= prev_close):
+            return None
+        for i in np.flatnonzero(t >= ORB_END):
+            if b["high"].iat[i] >= hi:
+                return i, max(float(b["open"].iat[i]), hi), lo
+        return None
+    if k == "above":
+        if plan.get("no_setup"):
+            return None
+        for i in np.flatnonzero(t >= plan["not_before"]):
+            if b["high"].iat[i] >= plan["level"]:
+                return i, max(float(b["open"].iat[i]), plan["level"]), plan["stop"]
+        return None
+    if k == "touch":
+        lv = plan["level"]
+        for i in np.flatnonzero(t >= plan["not_before"]):
+            if b["low"].iat[i] <= lv * 1.002 and b["close"].iat[i] > lv:
+                return i, float(b["close"].iat[i]), plan["stop"]
+        return None
+    if k == "vwap":
+        vw = vwap(b)
+        for i in np.flatnonzero(t >= VWAP_FROM):
+            back = max(0, i - 15)
+            c = float(b["close"].iat[i])
+            if vw.iat[i] > vw.iat[back] and b["low"].iat[i] <= vw.iat[i] < c:
+                return i, c, min(float(b["low"].iat[i]), c * 0.998)
+        return None
+    return None
+
+
+def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
+    """What the plan did on the day: status no_data / not_triggered / open (the day is not over in the bars) / target / stop /
+    time, with entry and exit times and prices, quantity, costs, profit, R (profit / planned risk) and kept_plan."""
+    blank = {"status": "no_data", "entry_time": None, "entry": None, "stop": plan.get("stop"), "target": plan.get("target"),
+             "qty": 0, "exit_time": None, "exit": None, "costs": 0.0, "pnl": 0.0, "r": None, "kept_plan": None,
+             "interval": getattr(bars, "attrs", {}).get("interval")}
+    if bars is None or bars.empty:
+        return blank
+    b = bars.sort_index()
+    found = _entry(plan, b, prev_close)
+    t = b.index.strftime("%H:%M")
+    if found is None:
+        return blank | {"status": "not_triggered" if t[-1] >= EXIT else "open"}
+    i, raw, stop = found
+    entry = raw * (1 + SLIPPAGE)
+    risk = entry - stop
+    qty = _qty(entry, risk, plan["capital"])
+    if risk <= 0 or qty <= 0:
+        return blank | {"status": "not_triggered"}
+    target = entry + RR * risk
+    res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
+    for j in range(i + 1, len(b)):
+        if t[j] >= EXIT:
+            ex, why = float(b["open"].iat[j]) * (1 - SLIPPAGE), "time"
+        elif b["low"].iat[j] <= stop:
+            ex, why = min(stop, float(b["open"].iat[j])) * (1 - SLIPPAGE), "stop"
+        elif b["high"].iat[j] >= target:
+            ex, why = max(target, float(b["open"].iat[j])), "target"
+        else:
+            continue
+        c = costs(qty * entry, qty * ex)
+        pnl = qty * (ex - entry) - c
+        r = pnl / (qty * risk)
+        return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": r, "kept_plan": bool(r >= -1.2)}
+    return res
+
+
+def _yahoo(symbol: str, day: date, interval: str) -> pd.DataFrame:
+    import yfinance as yf
+    d = yf.Ticker(f"{symbol}.NS").history(interval=interval, start=day.isoformat(), end=(pd.Timestamp(day) + pd.Timedelta(days=1)).date().isoformat())
+    if d.empty:
+        return d
+    d.index = d.index.tz_convert("Asia/Kolkata").tz_localize(None)
+    return d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]
+
+
+def bars(symbol: str, day: date, get=None) -> pd.DataFrame:
+    """The day's 1-minute bars (5-minute when Yahoo no longer has 1-minute ones), saved once the day is complete so a replay
+    is always the same. attrs['interval'] says which."""
+    with closing(storage.connect(_SCHEMA)) as conn:
+        row = conn.execute("SELECT interval, data FROM intraday_bars WHERE symbol = ? AND day = ?", (symbol, day.isoformat())).fetchone()
+    if row:
+        from io import StringIO
+        df = pd.read_json(StringIO(row[1]), orient="split")
+        df.attrs["interval"] = row[0]
+        return df
+    get = get or _yahoo
+    for interval in ("1m", "5m"):
+        try:
+            df = get(symbol, day, interval)
+        except Exception:
+            df = pd.DataFrame()
+        if df is not None and not df.empty:
+            df.attrs["interval"] = interval
+            if df.index.max().strftime("%H:%M") >= "15:25":      # the whole day: keep it, Yahoo drops 1-minute bars after a week
+                with closing(storage.connect(_SCHEMA)) as conn, conn:
+                    conn.execute("INSERT OR REPLACE INTO intraday_bars VALUES (?, ?, ?, ?)",
+                                 (symbol, day.isoformat(), interval, df.to_json(orient="split", date_format="iso")))
+            return df
+    return pd.DataFrame()

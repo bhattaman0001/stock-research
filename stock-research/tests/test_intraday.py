@@ -1,0 +1,137 @@
+"""Intraday strategies: plans fixed before the open, replayed on the day's 1-minute bars."""
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from stock_research import intraday as it
+
+DAY = date(2026, 12, 31)
+
+
+def _daily(n=30, close=100.0, high=101.0, low=99.0, last=None):
+    idx = pd.bdate_range(end="2026-12-30", periods=n)
+    df = pd.DataFrame({"open": close, "high": close + 2, "low": close - 2, "close": close, "volume": 1e6}, index=idx)
+    if last:
+        for k, v in last.items():
+            df.iloc[-1, df.columns.get_loc(k)] = v
+    return df
+
+
+def _bars(path):
+    """1-minute bars from 9:15 from a list of (open, high, low, close); the rest of the day flat at the last close."""
+    idx = pd.date_range(f"{DAY} 09:15", f"{DAY} 15:29", freq="1min")
+    rows = list(path) + [(path[-1][3],) * 4] * (len(idx) - len(path))
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx).assign(volume=1000.0)
+
+
+def _flat_open(n=15, price=100.0):
+    return [(price, price + 0.5, price - 0.5, price)] * n                              # 9:15-9:29 range 99.5-100.5
+
+
+def _plan(key, daily=None, capital=1_000_000):
+    return next(p for p in it.plans("ABC", daily if daily is not None else _daily(), capital) if p["strategy"] == key)
+
+
+def test_every_strategy_gets_a_plan():
+    assert {p["strategy"] for p in it.plans("ABC", _daily(), 1_000_000)} == set(it.STRATEGIES)
+
+
+def test_orb_enters_above_the_first_15_minutes_and_never_before_930():
+    path = _flat_open() + [(100.4, 100.9, 100.3, 100.8)]                               # 9:30 breaks 100.5
+    r = it.replay(_plan("orb"), _bars(path), prev_close=100.0)
+    assert r["entry_time"] == "09:30" and r["entry"] == pytest.approx(100.5 * (1 + it.SLIPPAGE))
+    early = [(100, 101, 99.9, 100.9)] + _flat_open(14)                                 # 9:15 spikes above, inside the range window
+    assert it.replay(_plan("orb"), _bars(early), prev_close=100.0)["status"] == "not_triggered"
+
+
+def test_pdh_buys_above_yesterdays_high():
+    p = _plan("pdh", _daily(last={"high": 103.0}))
+    assert p["level"] == 103.0
+    r = it.replay(p, _bars(_flat_open() + [(102.8, 103.3, 102.7, 103.2)]), prev_close=100.0)
+    assert r["status"] != "not_triggered" and r["entry"] == pytest.approx(103.0 * (1 + it.SLIPPAGE))
+
+
+def test_gap_and_go_needs_a_gap_that_holds():
+    gap = [(101.0, 101.6, 100.8, 101.2)] * 15 + [(101.4, 101.9, 101.3, 101.8)]
+    assert it.replay(_plan("gap"), _bars(gap), prev_close=100.0)["status"] != "not_triggered"
+    small = [(100.2, 100.6, 100.1, 100.3)] * 15 + [(100.5, 101.0, 100.4, 100.9)]
+    assert it.replay(_plan("gap"), _bars(small), prev_close=100.0)["status"] == "not_triggered"
+
+
+def test_vwap_pullback_only_after_10():
+    up = [(100 + i * 0.05, 100.2 + i * 0.05, 99.9 + i * 0.05, 100.1 + i * 0.05) for i in range(45)]   # rising to 10:00
+    vw = it.vwap(_bars(up)).iloc[44]
+    dip = up + [(vw + 0.2, vw + 0.3, vw - 0.05, vw + 0.1)]                             # 10:00 dips to VWAP, closes above
+    r = it.replay(_plan("vwap"), _bars(dip), prev_close=100.0)
+    assert r["entry_time"] == "10:00"
+
+
+def test_nr7_only_after_a_narrow_day():
+    wide = _daily()
+    assert _plan("nr7", wide)["no_setup"]
+    narrow = _daily(last={"high": 100.5, "low": 99.8})
+    p = _plan("nr7", narrow)
+    assert not p.get("no_setup") and p["level"] == 100.5
+
+
+def test_pivot_bounce_at_s1():
+    p = _plan("pivot")
+    s1 = p["level"]
+    path = _flat_open() + [(s1 + 0.3, s1 + 0.4, s1 - 0.02, s1 + 0.2)]
+    r = it.replay(p, _bars(path), prev_close=100.0)
+    assert r["status"] != "not_triggered" and r["entry"] == pytest.approx((s1 + 0.2) * (1 + it.SLIPPAGE))
+
+
+def test_stop_and_target_in_one_bar_is_stop():
+    p = _plan("pdh", _daily(last={"high": 100.6}))
+    path = _flat_open() + [(100.5, 100.7, 100.5, 100.65), (100.6, 200, 1, 100)]       # next minute touches both
+    assert it.replay(p, _bars(path), prev_close=100.0)["status"] == "stop"
+
+
+def test_exit_at_1515():
+    p = _plan("pdh", _daily(last={"high": 100.6}))
+    path = _flat_open() + [(100.5, 100.7, 100.5, 100.65)]
+    r = it.replay(p, _bars(path), prev_close=100.0)
+    assert r["status"] == "time" and r["exit_time"] == "15:15"
+
+
+def test_not_triggered_has_no_cost():
+    r = it.replay(_plan("pdh", _daily(last={"high": 150.0})), _bars(_flat_open()), prev_close=100.0)
+    assert r["status"] == "not_triggered" and r["costs"] == 0 and r["pnl"] == 0
+
+
+def test_r_and_kept_plan():
+    p = _plan("pdh", _daily(last={"high": 100.6}))
+    path = _flat_open() + [(100.5, 100.7, 100.5, 100.65), (100.6, 100.6, 90, 95)]   # falls through the stop in one bar
+    r = it.replay(p, _bars(path), prev_close=100.0)
+    assert r["status"] == "stop" and r["r"] < -0.9 and r["kept_plan"] is True
+
+
+def test_replay_twice_is_identical():
+    p = _plan("orb")
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 103, 100.7, 102.9)])
+    assert it.replay(p, b, prev_close=100.0) == it.replay(p, b, prev_close=100.0)
+
+
+def test_missing_bars_wait():
+    assert it.replay(_plan("orb"), pd.DataFrame(), prev_close=100.0)["status"] == "no_data"
+
+
+def test_bars_are_saved_and_fall_back_to_5_minute():
+    asked = []
+    def get(symbol, day, interval):
+        asked.append(interval)
+        return pd.DataFrame() if interval == "1m" else _bars(_flat_open()).resample("5min").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+    b = it.bars("ABC", DAY, get=get)
+    assert asked == ["1m", "5m"] and b.attrs["interval"] == "5m"
+    again = it.bars("ABC", DAY, get=lambda *a: pytest.fail("should come from the saved copy"))
+    assert len(again) == len(b) and again.attrs["interval"] == "5m"
+
+
+def test_intraday_costs_are_lighter_than_delivery():
+    from stock_research import technicals
+    assert 0 < it.costs(100_000, 101_000) < technicals.charges_rupees(100_000, 101_000)
