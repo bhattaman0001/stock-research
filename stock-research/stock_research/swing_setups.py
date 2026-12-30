@@ -1,0 +1,119 @@
+"""Swing Setups: leaders first, then famous swing setups, then a trade plan with quantity. Fixed rules on daily prices.
+
+Ideas from open-source Indian screeners (no code copied): Screeni-py (MIT, pranjal-joshi) for leaders before setups and
+quantity from risk per trade; india-swing-trader (MIT, niftytrader36) for testing each rule after costs.
+
+  leaders  : Minervini's trend template (close > 50-day > 150-day > 200-day average, the 200-day rising for a month, within 25%
+             of the 52-week high, at least 30% above the 52-week low) and relative strength (12-month return) in the top 30%.
+  plan     : entry = next open (shown as the last close); stop = the setup's low, kept between 1 and 1.5 ATR below the entry;
+             target = 2 x risk; quantity = 1% of capital / risk, at most 20% of capital in one trade.
+"""
+
+import math
+
+import numpy as np
+import pandas as pd
+
+from stock_research import swing
+
+RS_TOP, RISK, MAX_SHARE, RR, HOLD = 0.70, 0.01, 0.20, 2.0, 10
+
+
+def prepare(df: pd.DataFrame) -> pd.DataFrame:
+    """swing.indicators plus what the setups need; every value on a day uses that day's close and earlier only."""
+    out = swing.indicators(df)
+    for n in (10, 150):
+        out[f"sma{n}"] = out["close"].rolling(n, min_periods=n).mean()
+    out["low252"] = out["close"].rolling(swing.YEAR, min_periods=swing.YEAR).min()
+    out["ret252"] = out["close"] / out["close"].shift(swing.YEAR) - 1
+    out["vol_avg50"] = out["volume"].shift(1).rolling(50, min_periods=40).mean()
+    out["range"] = out["high"] - out["low"]
+    out["low10"] = out["low"].rolling(10, min_periods=10).min()
+    return out
+
+
+def rs_ranks(prepared: dict[str, pd.DataFrame]) -> dict[str, pd.Series]:
+    """Each share's 12-month return as a percentile among all shares that day (1.0 = strongest)."""
+    rets = pd.DataFrame({s: d["ret252"] for s, d in prepared.items()})
+    ranks = rets.rank(axis=1, pct=True)
+    return {s: ranks[s].reindex(d.index) for s, d in prepared.items()}
+
+
+def leaders(ind: pd.DataFrame, rs_rank: pd.Series) -> pd.Series:
+    c = ind["close"]
+    template = ((c > ind["sma50"]) & (ind["sma50"] > ind["sma150"]) & (ind["sma150"] > ind["sma200"])
+                & (ind["sma200"] > ind["sma200"].shift(21)) & (c >= 0.75 * ind["high252"]) & (c >= 1.30 * ind["low252"]))
+    return (template & (rs_rank >= RS_TOP)).fillna(False).astype(bool)
+
+
+def _high52(d):
+    return (d["close"] >= d["high252"]) & (d["volume"] >= 1.5 * d["vol_avg50"])
+
+
+def _vcp(d):
+    box = lambda end: d["high"].shift(end).rolling(10).max() - d["low"].shift(end).rolling(10).min()
+    oldest, middle, latest = box(21), box(11), box(1)                  # the 30 days before today, as three 10-day blocks
+    base_high = d["high"].shift(1).rolling(30).max()
+    return (latest < middle) & (middle < oldest) & (d["close"] > base_high)
+
+
+def _pocket_pivot(d):
+    down_vol = d["volume"].where(d["close"] < d["close"].shift(1))
+    biggest = down_vol.shift(1).rolling(10, min_periods=1).max()
+    return (d["volume"] > biggest) & (d["close"] > d["sma10"]) & (d["close"] > d["close"].shift(1))
+
+
+def _pullback20(d):
+    return (d["low"] <= d["sma20"]) & (d["close"] > d["sma20"])
+
+
+def _nr7(d):
+    narrowest = d["range"] <= d["range"].rolling(7).min()
+    inside = (d["high"] < d["high"].shift(1)) & (d["low"] > d["low"].shift(1))
+    return narrowest | inside
+
+
+def _delivery_surge(d):
+    return swing.SETUPS["delivery_surge"](d)
+
+
+STRATEGIES = {"high52": _high52, "vcp": _vcp, "pocket_pivot": _pocket_pivot, "pullback20": _pullback20, "nr7": _nr7,
+              "delivery_surge": _delivery_surge}
+NAMES = {"high52": "52-week-high breakout", "vcp": "VCP / tight base", "pocket_pivot": "Pocket pivot",
+         "pullback20": "Pullback to 20-day average", "nr7": "NR7 / inside day", "delivery_surge": "Delivery surge"}
+RULES = {"high52": "Close at a new 52-week high on volume at least 1.5x its 50-day average.",
+         "vcp": "Three 10-day ranges, each narrower than the one before, then a close above the 30-day base high.",
+         "pocket_pivot": "An up day on volume above the biggest down-day volume of the last 10 days, closing above the 10-day average.",
+         "pullback20": "The day's low touches the 20-day average and the close is back above it.",
+         "nr7": "The narrowest day of the last 7, or a day inside the one before: a quiet day before a move.",
+         "delivery_surge": "Delivery % at least 1.5x its 20-day average on an up day."}
+SETUP_LOW = {"vcp": "low10"}                    # the base's low; other setups use the day's low
+
+
+def plan(row: pd.Series, strategy: str, capital: float, hold: int = HOLD) -> dict:
+    """Entry (the last close: the order fills at the next open), stop, target, reward-to-risk, quantity and money at risk."""
+    e, atr = float(row["close"]), float(row["atr"])
+    setup_low = float(row[SETUP_LOW.get(strategy, "low")])
+    stop = round(min(max(setup_low, e - 1.5 * atr), e - atr), 2)
+    risk = e - stop
+    target = round(e + RR * risk, 2)
+    qty = math.floor(RISK * capital / risk) if risk > 0 else 0
+    qty = min(qty, math.floor(MAX_SHARE * capital / e))
+    return {"entry_ref": e, "stop": stop, "target": target, "rr": round((target - e) / risk, 2) if risk > 0 else None,
+            "quantity": qty, "at_risk": round(qty * risk, 2), "hold": hold}
+
+
+def today(frames: dict[str, pd.DataFrame], capital: float, hold: int = HOLD) -> list[dict]:
+    """One row per leader and setup matching on its last day: symbol, day, strategy and the trade plan."""
+    prepared = {s: prepare(df) for s, df in frames.items() if len(df) > swing.YEAR}
+    ranks = rs_ranks(prepared)
+    out = []
+    for sym, ind in prepared.items():
+        last = ind.iloc[-1]
+        if not leaders(ind, ranks[sym]).iloc[-1] or pd.isna(last["atr"]):
+            continue
+        for key, rule in STRATEGIES.items():
+            if bool(rule(ind).fillna(False).iloc[-1]):
+                out.append({"symbol": sym, "day": ind.index[-1].date().isoformat(), "strategy": key, "rs": float(ranks[sym].iloc[-1]),
+                            **plan(last, key, capital, hold)})
+    return out
