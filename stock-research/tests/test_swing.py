@@ -265,3 +265,16 @@ def test_a_missing_delivery_day_after_delivery_starts_fails_the_volume_filter():
     market = pd.DataFrame({"mkt_trend": True, "vix_ok": True}, index=idx)
     f = swing.add_filters(swing.indicators(df), market, pd.Series(True, index=idx))
     assert bool(f["volume_ok"].iloc[-1]) is False
+
+
+def test_stats_judge_the_edge_on_the_average_trade():
+    from datetime import date
+    import pandas as pd
+    idx = pd.bdate_range("2015-01-01", "2026-12-31")
+    nifty = pd.Series(100.0, index=idx)
+    mk = lambda y, r: {"signal_date": date(y, 3, 2), "entry_date": date(y, 3, 3), "exit_date": date(y, 3, 10), "ret": r, "days": 5}
+    trades = [mk(2018, r) for r in [-0.01] * 30 + [0.03] * 30] + [mk(2024, r) for r in [-0.01] * 20 + [0.03] * 15]
+    s = swing.stats(trades, nifty)
+    recent = s["periods"]["2023–today"]
+    assert recent["median"] < 0 < recent["mean"] and recent["nifty_mean"] == 0
+    assert s["edge"] is True                                                           # wins 43% of the time but makes money on average

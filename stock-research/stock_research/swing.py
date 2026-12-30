@@ -143,8 +143,8 @@ def _nifty_move(nifty: pd.Series, start: date, end: date) -> float | None:
 
 def stats(trades: list[dict], nifty: pd.Series) -> dict:
     """{'periods': {'2016–2022': {...}, '2023–today': {...}}, 'edge', 'shown'}. Each period: n, win (share of trades that made
-    money after costs), median, p10, p90, days, and nifty_median (Nifty 50 over the same days). Shown only with MIN_TRADES in
-    both periods; an edge only if the recent median beats Nifty's."""
+    money after costs), median, mean, p10, p90, days, and nifty_median / nifty_mean (Nifty 50 over the same days). Shown only with
+    MIN_TRADES in both periods; an edge only if the recent average trade beats Nifty's average over the same days."""
     nifty = nifty.sort_index()
     periods = {}
     for name, keep in (("2016–2022", lambda t: t["entry_date"].year <= SPLIT_YEAR), ("2023–today", lambda t: t["entry_date"].year > SPLIT_YEAR)):
@@ -155,10 +155,12 @@ def stats(trades: list[dict], nifty: pd.Series) -> dict:
                          "median": float(np.median(r)) if len(r) else None,
                          "p10": float(np.percentile(r, 10)) if len(r) else None, "p90": float(np.percentile(r, 90)) if len(r) else None,
                          "days": float(np.median([t["days"] for t in ts])) if ts else None,
-                         "nifty_median": float(np.median(nm)) if nm else None}
+                         "nifty_median": float(np.median(nm)) if nm else None,
+                         "mean": float(r.mean()) if len(r) else None, "nifty_mean": float(np.mean(nm)) if nm else None}
     recent = periods["2023–today"]
     shown = all(p["n"] >= MIN_TRADES for p in periods.values())
-    edge = shown and None not in (recent["median"], recent["nifty_median"]) and recent["median"] > recent["nifty_median"]
+    # the average trade, not the median: a fixed 2:1 target can win under half the time and still make money
+    edge = shown and None not in (recent["mean"], recent["nifty_mean"]) and recent["mean"] > recent["nifty_mean"]
     return {"periods": periods, "edge": bool(edge), "shown": bool(shown)}
 
 
