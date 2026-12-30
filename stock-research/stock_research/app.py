@@ -94,7 +94,7 @@ def _mood(today: str) -> dict | None:
 
 
 from stock_research.sidebar_tools import (  # noqa: F401
-    _reading_tool, _discover_dialog, _holdings_dialog, _ipo_dialog, _swing_dialog, _my_journal, _my_money, _scanner_dialog, _track_record, health_text, horizon_label)
+    _reading_tool, _discover_dialog, _holdings_dialog, _ipo_dialog, _swing_dialog, _my_journal, _my_money, _track_record, health_text, horizon_label)
 from stock_research.product_views import _fund_view, _listed_view, _log, _scheme_view  # noqa: F401
 from stock_research.card_view import (  # noqa: F401
     DECISION_NOTE, PLAIN_METRIC, _giving_back, _note_decision, _official_block, _official_summary, _plain, _quote, _sig_box, clean_headline, dur, plain_reasons)
@@ -708,11 +708,9 @@ def _history_sidebar(rows: list[dict]) -> None:
         c = st.columns(2)
         if c[0].button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
             _holdings_dialog()
-        if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch") \
-                or st.session_state.pop("reopen_scanner", False):
-            _scanner_dialog()
-        if st.button("Find investments", icon=":material/travel_explore:", key="open_discover", width="stretch",
-                     help="Every listed ETF, A to AAA bond, mutual fund, REIT and InvIT, and government scheme"):
+        if c[1].button("Find investments", icon=":material/travel_explore:", key="open_discover", width="stretch",
+                       help="Every investment type in one window: Nifty shares, A to AAA bonds, mutual funds, ETFs, REITs and InvITs, "
+                            "and government schemes") or st.session_state.pop("reopen_discover", False):
             _discover_dialog()
         _reading_tool()
         _my_money()

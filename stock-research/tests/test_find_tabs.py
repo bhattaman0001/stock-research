@@ -123,3 +123,11 @@ def test_a_table_whose_name_differs_from_the_copied_symbol_keeps_a_copy_column(m
         sidebar_tools._bonds_tab(30.0, 0.07)
     df = AppTest.from_function(run, default_timeout=30).run().dataframe[0].value
     assert list(df.columns[:2]) == ["Copy", "Borrower"] and df["Copy"].iloc[0] == "B1"
+
+
+def test_shares_are_the_first_tab_of_find_investments_and_find_shares_is_gone():
+    import inspect
+    from stock_research import app, sidebar_tools
+    src = inspect.getsource(sidebar_tools._discover_dialog)
+    assert '"Shares"' in src and src.index('"Shares"') < src.index('"Bonds"')
+    assert not hasattr(sidebar_tools, "_scanner_dialog") and "open_scanner" not in inspect.getsource(app)

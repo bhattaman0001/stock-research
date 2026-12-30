@@ -109,7 +109,7 @@ def test_find_shares_shows_both_calls_and_old_scans_still_open(monkeypatch):
            "score": 80, "price": 100.0, "fair_value": 120.0, "return_1y": 0.2, "short_call": "Invest", "long_call": "Invest", "long_hold": "5+ years"}
     old = {k: v for k, v in new.items() if k not in ("short_call", "long_call", "long_hold")} | {"symbol": "OLD"}
     monkeypatch.setattr(scanner, "latest", lambda key: {"index": key, "as_of": "2026-12-01", "rows": [new, old], "failed": 0})
-    at = AppTest.from_string("from stock_research import app\napp._scanner_dialog.__wrapped__() if hasattr(app._scanner_dialog, '__wrapped__') else app._scanner_dialog()").run()
+    at = AppTest.from_string("from stock_research import sidebar_tools\nsidebar_tools._shares_tab()").run()
     assert not at.exception
     df = at.dataframe[0].value
     assert list(df["Action"]) == ["🟢 Buy now · 5+ years", "—"] and "Passed" not in df.columns and {"3 months", "6 months", "Long run"} <= set(df.columns)
@@ -154,7 +154,7 @@ def test_the_by_industry_view_lists_industries_and_their_safe_shares(monkeypatch
     from streamlit.testing.v1 import AppTest
     rows = [share("IT1", "IT", r1=0.30), share("IT2", "IT"), share("IT3", "IT", de=2.0), share("PW1", "Power")]
     monkeypatch.setattr(scanner, "latest", lambda key: {"index": key, "as_of": "2026-12-25", "rows": rows, "failed": 0})
-    at = AppTest.from_string("from stock_research import app\napp._scanner_dialog()")
+    at = AppTest.from_string("from stock_research import sidebar_tools\nsidebar_tools._shares_tab()")
     at.session_state["scan_view"] = "By industry"
     at.run()
     assert not at.exception

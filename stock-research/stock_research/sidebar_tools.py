@@ -1,4 +1,4 @@
-"""The sidebar tools: My holdings, Find shares, IPOs, My money, My journal and the track record. Split out of app.py."""
+"""The sidebar tools: My holdings, Find investments (every investment type), IPOs, My money, My journal and the track record. Split out of app.py."""
 
 from datetime import date, datetime, timedelta
 import pandas as pd
@@ -186,9 +186,8 @@ def _holdings_dialog() -> None:
                 st.rerun(scope="fragment")
 
 
-@st.dialog("Find shares", width="large")
-def _scanner_dialog() -> None:
-    """Every share in a Nifty index checked for a strong business, a fair price and a rising trend; open any of them as a full card.
+def _shares_tab() -> None:
+    """Shares in Find investments: every share in a Nifty index checked for a strong business, a fair price and a rising trend; open any of them as a full card.
     Picking an index shows its last saved scan at once; a new scan runs only on the button, in the background (scanner.start), so
     switching index or closing this window does not stop it, and a stopped scan carries on where it left off."""
     from stock_research import scanner
@@ -203,7 +202,7 @@ def _scanner_dialog() -> None:
         _scan_status(key, res, fresh, running)
     if c[1].button("Scan again" if fresh else "Scan now", icon=":material/refresh:", key=f"scan_go_{key}", disabled=running, width="stretch"):
         scanner.start(key, force=fresh)
-        st.session_state["reopen_scanner"] = True         # a full rerun closes the window; this opens it again, now following the scan
+        st.session_state["reopen_discover"] = True        # a full rerun closes the window; this opens it again, now following the scan
         st.rerun()
     if not res:
         return
@@ -222,7 +221,6 @@ def _scanner_dialog() -> None:
                     "- **Strong business:** health 65/100+, at most one warning sign. **Fair price:** within 15% of its worth, or the price expects "
                     "little more growth than the business has shown (return on equity for banks and NBFCs). **Rising:** above its 50- and "
                     "200-day averages.\n- **Health:** 🟢 70+ · 🟡 40-69 · 🔴 under 40.")
-    st.caption(CLICK_HINT)
     _copyable(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
                                 "3 months": _call_cell(r.get("short_call")), "6 months": _call_cell(r.get("short_call")),
                                 "Long run": _call_cell(r.get("long_call")), "Health": health_text(r["score"]),
@@ -523,7 +521,7 @@ def _scan_status(key: str, res: dict | None, fresh: bool, running: bool) -> None
     def _line() -> None:
         job = scanner.status(key)
         if running and not job["running"]:                # it just finished: open the window again to show the new results
-            st.session_state["reopen_scanner"] = True
+            st.session_state["reopen_discover"] = True
             st.rerun()
         if job["running"]:
             frac = job["done"] / job["total"] if job["total"] else 0.0
@@ -797,7 +795,10 @@ def _discover_dialog() -> None:
     gsec = g[0] if g else None
     st.caption((f"Worked out from live data · your tax slab {slab:g}% · 10-year government bond {gsec:.2%}" if gsec else
                 f"Worked out from live data · your tax slab {slab:g}% · government bond yield not available") + f" · {CLICK_HINT}")
-    t_bonds, t_funds, t_etfs, t_reits, t_schemes = st.tabs(["Bonds", "Mutual funds", "ETFs", "REITs & InvITs", "Government schemes"])
+    t_shares, t_bonds, t_funds, t_etfs, t_reits, t_schemes = st.tabs(["Shares", "Bonds", "Mutual funds", "ETFs", "REITs & InvITs",
+                                                                      "Government schemes"])
+    with t_shares:
+        _shares_tab()
     with t_bonds:
         _bonds_tab(slab, gsec)
     with t_funds:
