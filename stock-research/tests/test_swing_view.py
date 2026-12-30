@@ -128,3 +128,36 @@ def test_blank_paper_cells_are_empty_not_the_word_none():
     at = _app().run()
     df = at.dataframe[1].value
     assert not (df.astype(str) == "None").any().any()
+
+
+# ---- strategy explanations
+
+def _example():
+    from stock_research import swing_jobs as sj
+    ex = {"symbol": "ITC", "day": "2026-11-02", "entry": 400.2, "stop": 390.0, "target": 420.4, "exit_day": "2026-11-09", "exit": 420.4,
+          "reason": "target", "ret": 0.045}
+    with closing(sj._connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", ("example:nr7", "2026-12-30T18:00:00", json.dumps(ex)))
+
+
+def test_clicking_a_strategy_shows_its_explanation_below_the_table(monkeypatch):
+    from stock_research import market_data
+    from tests.test_swing_setups import _frame
+    df = _frame()
+    df.index = __import__("pandas").bdate_range(end="2026-12-30", periods=len(df))
+    monkeypatch.setattr(market_data, "load_prices", lambda s: df)
+    _stats(); _picks(PICK); _example()
+    at = _app()
+    at.session_state["swing_learn"] = "nr7"
+    at.run()
+    assert not at.exception
+    t = _text(at)
+    assert f"Learn: {ss.NAMES['nr7']}" in t and "narrowest" in t.lower() and "when it goes wrong" in t.lower()
+    assert "ITC" in t and "target" in t.lower()
+
+
+def test_the_strategies_tab_lists_all_six():
+    _stats(); _picks(PICK)
+    at = _app().run()
+    pills = at.get("button_group")
+    assert any(set(ss.NAMES[k] for k in ss.STRATEGIES) <= set(getattr(p, "options", [])) for p in pills)

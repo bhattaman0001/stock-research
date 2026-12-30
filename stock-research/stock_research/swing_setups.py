@@ -163,6 +163,7 @@ def trades(ind: pd.DataFrame, signals: pd.Series, strategy: str, hold: int = HOL
         q = p["quantity"]
         costs = technicals.charges_rupees(q * fill, q * ex["exit_price"])
         out.append({"signal_date": days[i].date(), "entry_date": days[i + 1].date(), "entry": fill, "exit_date": days[k].date(),
+                    "stop": p["stop"], "target": p["target"],
                     "exit": float(ex["exit_price"]), "reason": ex["reason"].lower(), "days": int(k - i),
                     "ret": float((ex["exit_price"] - fill) / fill - costs / (q * fill))})
         free_from = k + 1

@@ -104,16 +104,64 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
                      "Average (2023–)": new.get("mean"), "Nifty, same days": new.get("nifty_mean"),
                      "Edge": "Yes" if rec.get("edge") else "No"})
     money, pct = st.column_config.NumberColumn(format="₹%.2f"), st.column_config.NumberColumn(format="percent")
+    learn = st.column_config.ButtonColumn("Strategy", help="Click to learn this strategy, with a chart example", type="tertiary",
+                                          on_click=_on_learn, args=("swing_picks_learn", [p["strategy"] for p in picks]),
+                                          key="swing_picks_learn")
     _copyable(pd.DataFrame(rows), "swing_picks", [p["symbol"] for p in picks],
-              column_config={"Entry": money, "Stop": money, "Target": money, "₹ at risk": st.column_config.NumberColumn(format="₹%.0f"),
+              column_config={"Strategy": learn, "Entry": money, "Stop": money, "Target": money,
+                             "₹ at risk": st.column_config.NumberColumn(format="₹%.0f"),
                              "Won (2023–)": pct, "Average (2023–)": pct, "Nifty, same days": pct})
+    if key := st.session_state.get("swing_learn"):
+        with st.container(border=True):
+            _learn(key, records, picks)
+            if st.button("Close", icon=":material/close:", key="swing_learn_close"):
+                st.session_state.pop("swing_learn", None)
+                st.rerun()
     st.caption("Entry is the last close: an order placed after the close fills at the next open. Quantity risks 1% of the paper "
                "account at the stop, with at most 20% of it in one trade. The record is each strategy on 10 years of Nifty 500 leaders "
                "with the paper-trading rules and costs; Edge means its average trade since 2023 beat Nifty's over the same days.")
-    with st.expander("The strategies", icon=":material/help:"):
-        st.markdown("\n".join(f"- **{ss.NAMES[k]}:** {ss.RULES[k]}" for k in ss.STRATEGIES))
     st.caption("Limits: only today's Nifty 500 shares were tested (companies that left the index are missing); daily prices cannot "
                "show whether the stop or the target came first on a day that touched both (the stop is counted). Not advice.")
+
+
+def _on_learn(state_key: str, keys: list[str]) -> None:
+    click = st.session_state.get(state_key)
+    if click:
+        st.session_state["swing_learn"] = keys[click["row"]]
+
+
+def _learn(key: str, records: dict, picks: list[dict]) -> None:
+    """One strategy explained: plain words, why, the exact rule, the trade plan, a real chart example, its record and its traps."""
+    from stock_research import market_data, swing_learn
+    e = swing_learn.EXPLAIN[key]
+    st.markdown(f"#### Learn: {ss.NAMES[key]}")
+    st.markdown(f"**What it is.** {e['what']}\n\n**Why traders use it.** {e['why']}\n\n**The exact rule here.** {ss.RULES[key]}")
+    st.markdown(f"**The trade plan.** {swing_learn.TITLE_PLAN}")
+    ex = swing_learn.examples().get(key)
+    if ex:
+        df = market_data.load_prices(ex["symbol"])
+        if df is not None and len(df):
+            outcome = {"target": "hit the target", "stop": "hit the stop", "time": "ran out of time and was sold at the close"}.get(ex["reason"], ex["reason"])
+            st.markdown(f"**A real example: {ex['symbol']} on {ex['day']}.** Bought at ₹{ex['entry']:,.2f}, stop ₹{ex['stop']:,.2f}, "
+                        f"target ₹{ex['target']:,.2f}. It {outcome} on {ex['exit_day']} at ₹{ex['exit']:,.2f}: {ex['ret']:+.1%} after costs.")
+            st.echarts_chart(swing_learn.chart(df, ex), height=360, key=f"learn_chart_{key}",
+                             alt=f"{ex['symbol']} price around its {ss.NAMES[key]} setup on {ex['day']}, with entry, stop and target lines")
+    today = [p["symbol"] for p in picks if p["strategy"] == key]
+    if today:
+        st.caption(f"Today's {ss.NAMES[key]} picks: {', '.join(today)}.")
+    new = ((records.get(f"setup:{key}|{ss.HOLD}") or {}).get("periods") or {}).get("2023–today") or {}
+    if new.get("n"):
+        st.markdown(f"**Its record since 2023 (10 days):** {new['n']:,} trades, won {new['win']:.0%}, average {_pct(new.get('mean'))} a "
+                    f"trade against Nifty's {_pct(new.get('nifty_mean'))} over the same days.")
+    mine = [t for t in paper.trades() if t["strategy"] == key and t["status"] == "closed"]
+    if mine:
+        st.markdown(f"**Your paper trades:** {len(mine)} closed, ₹{sum(t['pnl'] for t in mine):+,.0f} in all.")
+    st.markdown(f"**When it goes wrong.** {e['wrong']}")
+
+
+def _strategies_tab(records: dict, picks: list[dict]) -> None:
+    name = st.pills("Strategy", [ss.NAMES[k] for k in ss.STRATEGIES], default=ss.NAMES["high52"], required=True, key="swing_learn_pick")
+    _learn(next(k for k in ss.STRATEGIES if ss.NAMES[k] == name), records, picks)
 
 
 def _paper_tab() -> None:
@@ -204,9 +252,12 @@ def render_swing() -> None:
     picks = swing_jobs.picks()
     _settle_and_record(picks)
     _build_line()
-    t_setups, t_paper, t_report = st.tabs(["Setups", "Paper trades", "How did the app do"])
+    records = _records()
+    t_setups, t_learn, t_paper, t_report = st.tabs(["Setups", "Strategies", "Paper trades", "How did the app do"])
     with t_setups:
-        _setups_tab(picks, _records())
+        _setups_tab(picks, records)
+    with t_learn:
+        _strategies_tab(records, picks)
     with t_paper:
         _paper_tab()
     with t_report:

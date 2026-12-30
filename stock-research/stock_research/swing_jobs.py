@@ -109,13 +109,20 @@ def setups_backtest(frames: dict | None = None, nifty: pd.Series | None = None, 
     prepared = {s: ss.prepare(df) for s, df in frames.items() if len(df) > swing.YEAR}
     ranks = ss.rs_ranks(prepared)
     found: dict[str, list] = {}
+    latest: dict[str, dict] = {}                        # each strategy's most recent finished 10-day trade, for its chart example
     for n, (sym, ind) in enumerate(prepared.items()):
         _job.update(done=n, current=sym)
         lead = ss.leaders(ind, ranks[sym])
         for key, rule in ss.STRATEGIES.items():
             sig = rule(ind).fillna(False).astype(bool) & lead
             for hold in ss.HOLDS:
-                found.setdefault(f"setup:{key}|{hold}", []).extend(ss.trades(ind, sig, key, hold))
+                ts = ss.trades(ind, sig, key, hold)
+                found.setdefault(f"setup:{key}|{hold}", []).extend(ts)
+                if hold == ss.HOLD and ts and (key not in latest or ts[-1]["signal_date"].isoformat() > latest[key]["day"]):
+                    t = ts[-1]
+                    latest[key] = {"symbol": sym, "day": t["signal_date"].isoformat(), "entry": t["entry"], "stop": t["stop"],
+                                   "target": t["target"], "exit_day": t["exit_date"].isoformat(), "exit": t["exit"], "reason": t["reason"],
+                                   "ret": t["ret"]}
     from stock_research import paper
     today = ss.today(frames, capital=paper.account()["total"])     # sized from the paper account, so a pick is its paper trade
     at = datetime.now().isoformat(timespec="seconds")
@@ -126,6 +133,8 @@ def setups_backtest(frames: dict | None = None, nifty: pd.Series | None = None, 
         conn.execute("DELETE FROM swing_stats")
         for key in (f"setup:{s}|{h}" for s in ss.STRATEGIES for h in ss.HOLDS):
             conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (key, at, json.dumps(swing.stats(found.get(key, []), nifty))))
+        conn.executemany("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)",
+                         [(f"example:{k}", at, json.dumps(v)) for k, v in latest.items()])
     paper.record(today, now=datetime.now())             # saved as paper trades now, before the next session opens
     _job.update(done=len(prepared))
 
