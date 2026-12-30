@@ -204,3 +204,35 @@ def bars(symbol: str, day: date, get=None) -> pd.DataFrame:
                                  (symbol, day.isoformat(), interval, df.to_json(orient="split", date_format="iso")))
             return df
     return pd.DataFrame()
+
+
+ADR_MIN, ADR_MAX = 0.015, 0.04          # average day's range as a share of price: enough to reach a target, not wild
+
+
+def pick(frames: dict[str, pd.DataFrame], sectors: dict[str, str], n: int = 3, now=None) -> list[str]:
+    """The n shares best suited to a same-day trade, from daily bars up to the last finished session: average daily range
+    1.5-4% of the price, a setup forming (a narrow NR7/inside day, or a close in the top quarter of the day's range) first,
+    then the most rupees traded a day; at most one per sector."""
+    from stock_research import swing_setups
+    rows = []
+    for sym, d in swing_setups.finished(frames, now).items():
+        last = d.tail(20)
+        if len(last) < 20:
+            continue
+        adr = float(((last["high"] - last["low"]) / last["close"]).mean())
+        if not ADR_MIN <= adr <= ADR_MAX:
+            continue
+        rng = d["high"] - d["low"]
+        top = d.iloc[-1]
+        narrow = bool(rng.iloc[-1] < rng.iloc[-7:-1].min()) or bool(top["high"] < d["high"].iloc[-2] and top["low"] > d["low"].iloc[-2])
+        near_high = (top["close"] - top["low"]) >= 0.75 * (top["high"] - top["low"]) if top["high"] > top["low"] else False
+        rows.append((not (narrow or near_high), -float((last["close"] * last["volume"]).mean()), sym))
+    out, seen = [], set()
+    for _, _, sym in sorted(rows):
+        sector = sectors.get(sym) or sym
+        if sector not in seen:
+            seen.add(sector)
+            out.append(sym)
+        if len(out) == n:
+            break
+    return out
