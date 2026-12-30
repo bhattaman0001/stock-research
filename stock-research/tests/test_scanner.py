@@ -164,16 +164,14 @@ def test_the_by_industry_view_lists_industries_and_their_safe_shares(monkeypatch
     assert "IT1" in buttons and "IT3" not in buttons and "rough guide" in text
 
 
-def test_clicking_a_row_opens_that_name_as_a_full_analysis(monkeypatch):
+def test_the_copy_button_copies_the_clicked_rows_symbol(monkeypatch):
     from stock_research import sidebar_tools
     import streamlit as st
-    st.session_state.clear()
-    monkeypatch.setattr(sidebar_tools.st, "rerun", lambda: None)
-    sidebar_tools._open_full("Navi Finserv Limited", "bond")
-    assert st.session_state["pending_question"] == "Navi Finserv Limited" and st.session_state["type_override"] == "bond"
-    assert st.session_state["pick_round"] == 1                       # tables start fresh next time, with no row still selected
-    sidebar_tools._open_full("Some Fund", "fund", ("code", 150797))
-    assert st.session_state["open_exact"] == ("code", 150797)       # that very fund opens, with no 'pick the one you mean'
+    copied = []
+    monkeypatch.setattr(sidebar_tools, "copy_text", lambda text: copied.append(text) or True)
+    st.session_state["scan_table_copy"] = {"row": 1, "label": "TCS"}
+    sidebar_tools._on_copy("scan_table_copy", ["ITC", "TCS", "INFY"])
+    assert copied == ["TCS"]
 
 
 def test_the_scan_call_sees_the_same_investor_checks_as_the_card(monkeypatch):     # 9

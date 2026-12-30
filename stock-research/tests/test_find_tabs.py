@@ -82,3 +82,28 @@ def test_reits_tab_counts_every_trust(monkeypatch):
     at = AppTest.from_function(run, default_timeout=30).run()
     assert not at.exception and len(at.dataframe[0].value) == 5
     assert "NSE lists 5 REITs and InvITs (2 REITs, 3 InvITs): all 5 shown (1 thinly traded)" in _captions(at)
+
+
+# ---- copy buttons instead of click-to-open
+
+def test_copy_text_puts_it_on_the_clipboard():
+    from stock_research import sidebar_tools
+    calls = []
+    assert sidebar_tools.copy_text("ITC", run=lambda cmd, **kw: calls.append((cmd, kw["input"]))) is True
+    assert calls == [(["pbcopy"], b"ITC")]
+
+
+def test_copy_text_says_false_when_it_cannot():
+    from stock_research import sidebar_tools
+    def boom(cmd, **kw):
+        raise FileNotFoundError("pbcopy")
+    assert sidebar_tools.copy_text("ITC", run=boom) is False
+
+
+def test_tables_lead_with_a_copy_column_and_names_no_longer_open_anything(monkeypatch):
+    from stock_research import market_data, sidebar_tools
+    monkeypatch.setattr(market_data, "_nse_etf_rows", lambda: ETF_ROWS)
+    sidebar_tools._etf_list.clear()
+    df = _tab("_etfs_tab").dataframe[0].value
+    assert df.columns[0] == "Copy" and set(df["Copy"]) == {r["symbol"] for r in ETF_ROWS}
+    assert not hasattr(sidebar_tools, "_open_full") and not hasattr(sidebar_tools, "_clickable")

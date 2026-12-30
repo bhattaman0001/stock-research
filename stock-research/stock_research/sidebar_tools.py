@@ -223,11 +223,11 @@ def _scanner_dialog() -> None:
                     "little more growth than the business has shown (return on equity for banks and NBFCs). **Rising:** above its 50- and "
                     "200-day averages.\n- **Health:** 🟢 70+ · 🟡 40-69 · 🔴 under 40.")
     st.caption(CLICK_HINT)
-    _clickable(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
+    _copyable(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
                                 "3 months": _call_cell(r.get("short_call")), "6 months": _call_cell(r.get("short_call")),
                                 "Long run": _call_cell(r.get("long_call")), "Health": health_text(r["score"]),
                                 "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]} for r in rows]),
-                 f"scan_table_{len(rows)}", lambda i: (rows[i]["symbol"], "share"), names=("Share", "Company"), height=380,
+                 f"scan_table_{len(rows)}", [r["symbol"] for r in rows], height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Worth": st.column_config.NumberColumn(format="₹%.0f"),
                                 "1 year": st.column_config.NumberColumn(format="percent"),
                                 "Health": st.column_config.TextColumn(help="Business health out of 100: 🟢 70+, 🟡 40-69, 🔴 under 40"),
@@ -238,29 +238,39 @@ def _scanner_dialog() -> None:
 
 
 COLOUR_DOT = {"green": "🟢", "orange": "🟠", "gray": "⚪", "red": "🔴"}
-CLICK_HINT = "Click a name to open its full analysis."
+CLICK_HINT = "Copy puts the NSE symbol, or the name, on this Mac's clipboard to paste where you like."
 
 
-def _open_full(query: str, kind: str, exact: tuple | None = None) -> None:
-    """Run the full analysis for one name, as if typed with that type picked, and close the window. `exact` (a match field and
-    its value, e.g. ('code', 150797)) opens that very fund or scheme instead of asking which one was meant."""
-    st.session_state["pending_question"] = query
-    st.session_state["type_override"] = kind
-    if exact:
-        st.session_state["open_exact"] = exact
-    st.session_state["pick_round"] = st.session_state.get("pick_round", 0) + 1    # fresh tables next time: no row left selected
-    st.rerun()
+def copy_text(text: str, run=None) -> bool:
+    """Put text on this Mac's clipboard (macOS pbcopy). The app runs on this Mac, so this works when you use it here; False when it
+    cannot (another computer, no pbcopy), and the caller then shows the text to copy by hand."""
+    import subprocess
+    try:
+        (run or subprocess.run)(["pbcopy"], input=text.encode(), check=True, timeout=5)
+        return True
+    except Exception:
+        return False
 
 
-def _clickable(df: pd.DataFrame, key: str, pick, names: tuple = (), **kw) -> None:
-    """A table where clicking a name opens its full analysis: pick(row_number) -> (query, type[, exact]). `names`: the columns that
-    open it (default: the first)."""
-    name_cols = names or (df.columns[0],)
-    ev = st.dataframe(df, key=f"{key}_{st.session_state.get('pick_round', 0)}", on_select="rerun", selection_mode="single-cell",
-                      hide_index=True, width="stretch", **kw)
-    cells = getattr(getattr(ev, "selection", None), "cells", None) or []
-    if cells and cells[0][1] in name_cols:                 # only a click on the name opens it; other cells just show their value
-        _open_full(*pick(cells[0][0]))
+def _on_copy(state_key: str, values: list[str]) -> None:
+    click = st.session_state.get(state_key)
+    if not click:
+        return
+    text = values[click["row"]]
+    if copy_text(text):
+        st.toast(f"Copied {text}", icon=":material/content_copy:")
+    else:
+        st.toast(f"Could not copy here: {text}", icon=":material/content_copy:")
+
+
+def _copyable(df: pd.DataFrame, key: str, values: list[str], **kw) -> None:
+    """A table led by a Copy column: each button shows what it copies (an NSE symbol or a name) and puts it on the clipboard."""
+    df = df.copy()
+    df.insert(0, "Copy", values)
+    config = dict(kw.pop("column_config", None) or {})
+    config["Copy"] = st.column_config.ButtonColumn("Copy", help="Copy to this Mac's clipboard", type="tertiary", pinned=True,
+                                                   on_click=_on_copy, args=(f"{key}_copy", values), key=f"{key}_copy")
+    st.dataframe(df, key=key, hide_index=True, width="stretch", column_config=config, **kw)
 
 
 def _action_text(r: dict) -> str:
@@ -296,8 +306,10 @@ def _industry_view(scanner, rows: list[dict], key: str) -> None:
             with st.container(horizontal=True):
                 for r in g["top"]:
                     label = f"{_action_text(r).split(' ')[0]} {r['symbol']}" + (f" {r['return_1y']:+.0%}" if r.get("return_1y") is not None else "")
-                    if st.button(label, key=f"ind_{key}_{n}_{r['symbol']}", help=f"Open {r['name']} as a full analysis"):
-                        _open_full(r["symbol"], "share")
+                    if st.button(label, key=f"ind_{key}_{n}_{r['symbol']}", icon=":material/content_copy:",
+                                 help=f"Copy {r['symbol']} ({r['name']}) to this Mac's clipboard"):
+                        st.toast(f"Copied {r['symbol']}" if copy_text(r["symbol"]) else f"Could not copy here: {r['symbol']}",
+                                 icon=":material/content_copy:")
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -619,13 +631,13 @@ def _reits_tab(gsec: float | None) -> None:
         reits = sum(r["kind"] == "REIT" for r in rows)
         st.caption(f"NSE lists {len(rows)} REITs and InvITs ({reits} REITs, {len(rows) - reits} InvITs): all {len(rows)} shown "
                    f"({sum(bool(r.get('thin')) for r in rows)} thinly traded).")
-        _clickable(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
+        _copyable(_calls(pd.DataFrame([{"Trust": r["name"], "Type": r["kind"],
                                          "Payout yield": f"{r['yield']:.1%}" if r["yield"] is not None else "—",
                                          "Payout of its cash": f"{r['payout_of_cash']:.0%}" if r["payout_of_cash"] is not None else "—",
                                          "Debt to assets": f"{r['debt_to_assets']:.0%}" if r["debt_to_assets"] is not None else "—",
                                          "Traded today": _amt(r["traded"]) if r.get("traded") else "—",
                                          "Call": r["call"]} for r in rows])),
-                   "disc_reit", lambda i: (rows[i]["symbol"], "share"))
+                   "disc_reit", [r["symbol"] for r in rows])
         st.caption("Payout yield is the last 12 months' payouts over today's price. A trust trading under ₹1 crore a day is a Wait: you "
                    "may not get a fair price. Where Yahoo has no statements, the price and payouts come from NSE and cash cover and debt "
                    "show —: those trusts cannot get more than Invest small.")
@@ -638,10 +650,10 @@ def _schemes_tab(slab: float, gsec: float | None) -> None:
     st.caption("Government savings schemes at this quarter's rates, by what they pay after your tax. The government sets these rates "
                "each quarter, so there is nothing to scan again.")
     rows = discover.schemes(slab, gsec)
-    _clickable(_calls(pd.DataFrame([{"Scheme": x["name"], "Rate": x["rate"], "After your tax": x["after_tax"],
+    _copyable(_calls(pd.DataFrame([{"Scheme": x["name"], "Rate": x["rate"], "After your tax": x["after_tax"],
                                      "Tax-free": "Yes" if x["tax_free"] else "", "Locked for": x["lock"], "Who can open it": x["who"],
                                      "Call": x["call"]} for x in rows])),
-               "disc_scheme", lambda i: (rows[i]["name"], "scheme", ("key", rows[i]["key"])),
+               "disc_scheme", [x["name"] for x in rows],
                column_config={"Rate": st.column_config.NumberColumn(format="%.2f%%"),
                               "After your tax": st.column_config.NumberColumn(format="%.2f%%")})
     st.markdown("**Sovereign Gold Bonds on NSE**")
@@ -687,13 +699,13 @@ def _bonds_tab(slab: float, gsec: float | None) -> None:
     st.caption(f"{len(rows)} rated A to AAA shown: {len(rows) - none - thin} traded well today, {thin} thinly, {none} not at all "
                f"(listed last, no price). Left out: {', '.join(why) or 'none'}. Read at {at}.")
     num = st.column_config.NumberColumn
-    _clickable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": b["matures"],
+    _copyable(_calls(pd.DataFrame([{"Borrower": b["name"], "Rating": b["rating"], "Matures": b["matures"],
                                      "Yield": None if b["ytm"] is None else 100 * b["ytm"],
                                      "After your tax": b["after_tax"],
                                      "Over govt bond (pts)": None if b["spread"] is None else 100 * b["spread"],
                                      "Minimum (1 bond)": b["minimum"], "Traded today (₹ lakh)": b["traded"] / 1e5, "Call": b["call"]}
                                     for b in rows])),
-               "disc_bond_all", lambda i, rows=rows: (rows[i]["name"], "bond"),
+               "disc_bond_all", [b["symbol"] for b in rows],
                column_config={"Matures": st.column_config.DateColumn(format="MMM YYYY"), "Yield": num(format="%.2f%%"),
                               "After your tax": num(format="%.2f%%"), "Over govt bond (pts)": num(format="%+.2f"),
                               "Minimum (1 bond)": num(format="₹%.0f"), "Traded today (₹ lakh)": num(format="%.1f")})
@@ -716,11 +728,11 @@ def _etfs_tab() -> None:
     thin = sum(e["thin"] for e in rows)
     st.caption(f"NSE lists {len(rows)} ETFs: all {len(rows)} shown ({thin} thinly traded). Read at {at}.")
     num = st.column_config.NumberColumn
-    _clickable(_calls(pd.DataFrame([{"ETF": e["symbol"], "Group": GROUP_NAME.get(e["group"], e["group"]), "Tracks": e["tracks"],
+    _copyable(_calls(pd.DataFrame([{"ETF": e["symbol"], "Group": GROUP_NAME.get(e["group"], e["group"]), "Tracks": e["tracks"],
                                      "Price": e["price"], "vs real value": None if e["premium"] is None else 100 * e["premium"],
                                      "1-year return": None if e["return_1y"] is None else 100 * e["return_1y"],
                                      "Traded today (₹ cr)": e["traded"] / 1e7, "Call": e["call"]} for e in rows])),
-               "disc_etf_all", lambda i, rows=rows: (rows[i]["symbol"], "share"),
+               "disc_etf_all", [e["symbol"] for e in rows],
                column_config={"Price": num(format="₹%.2f"), "vs real value": num(format="%+.1f%%"), "1-year return": num(format="%+.1f%%"),
                               "Traded today (₹ cr)": num(format="%.2f")})
 
@@ -760,11 +772,11 @@ def _funds_tab() -> None:
                "fall. Click a column to sort." + (f" Oldest ranking {oldest[:10]}." if oldest else ""))
     if rows:
         num = st.column_config.NumberColumn
-        _clickable(_calls(pd.DataFrame([{"Fund": f["name"], "Category": f["category"], "Rank": f["rank"], "Of": f["of"],
+        _copyable(_calls(pd.DataFrame([{"Fund": f["name"], "Category": f["category"], "Rank": f["rank"], "Of": f["of"],
                                          "Score": f["score"], "3-year return": None if f["return_3y"] is None else 100 * f["return_3y"],
                                          "Worst fall": None if f["worst_fall"] is None else 100 * f["worst_fall"],
                                          "Call": f["call"]} for f in rows])),
-                   "disc_fund_all", lambda i, rows=rows: (rows[i]["name"], "fund", ("code", rows[i]["code"])),
+                   "disc_fund_all", [f["name"] for f in rows],
                    column_config={"Rank": num(help="Rank within its category"), "Of": num(help="Funds ranked in its category"),
                                   "Score": num(format="%.0f", help="Out of 100"), "3-year return": num(format="%.1f%%", help="A year"),
                                   "Worst fall": num(format="%.1f%%")})
