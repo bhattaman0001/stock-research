@@ -118,10 +118,13 @@ def _paper_tab() -> None:
         st.caption("No paper trades yet.")
         return
     money = st.column_config.NumberColumn(format="₹%.2f")
-    st.dataframe(pd.DataFrame([{"Share": t["symbol"], "Strategy": ss.NAMES.get(t["strategy"], t["strategy"]), "Picked": t["day"],
-                                "Status": t["status"], "Filled": t["fill_day"], "Buy": t["fill_price"], "Stop": t["stop"],
-                                "Target": t["target"], "Quantity": t["qty"], "Sold": t["exit_day"], "Sell": t["exit_price"],
-                                "Why": t["reason"], "Costs": t["costs"], "Profit": t["pnl"]} for t in reversed(ts)]),
+    df = pd.DataFrame([{"Share": t["symbol"], "Strategy": ss.NAMES.get(t["strategy"], t["strategy"]), "Picked": t["day"],
+                        "Status": t["status"], "Filled": t["fill_day"] or "", "Buy": t["fill_price"], "Stop": t["stop"],
+                        "Target": t["target"], "Quantity": t["qty"], "Sold": t["exit_day"] or "", "Sell": t["exit_price"],
+                        "Why": t["reason"] or "", "Costs": t["costs"], "Profit": t["pnl"]} for t in reversed(ts)])
+    for col in ("Buy", "Sell", "Costs", "Profit"):          # numbers, so a blank is empty, not the word None
+        df[col] = pd.to_numeric(df[col])
+    st.dataframe(df,
                  hide_index=True, width="stretch",
                  column_config={"Buy": money, "Stop": money, "Target": money, "Sell": money, "Costs": money, "Profit": money})
 

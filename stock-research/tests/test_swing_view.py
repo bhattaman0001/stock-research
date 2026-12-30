@@ -112,3 +112,10 @@ def test_the_record_shown_is_for_the_picks_own_time_limit():
     _stats(); _picks(PICK)
     at = _app().run()
     assert not any(sc.key == "swing_hold" for sc in at.get("segmented_control"))
+
+
+def test_blank_paper_cells_are_empty_not_the_word_none():
+    _stats(); _picks(PICK)
+    at = _app().run()
+    df = at.dataframe[1].value
+    assert not (df.astype(str) == "None").any().any()
