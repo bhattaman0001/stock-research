@@ -111,11 +111,13 @@ def test_target_is_two_times_risk():
     assert p["stop"] == 95.0 and p["target"] == 110.0 and p["rr"] == 2.0
 
 
-def test_quantity_from_one_percent_risk_capped_at_20_percent():
+def test_quantity_from_one_percent_risk_up_to_the_whole_account():
     p = ss.plan(pd.Series({"close": 100.0, "atr": 4.0, "low": 95.0, "low10": 95.0}), "high52", capital=100_000)
     assert p["quantity"] == 200 and p["at_risk"] == 1000.0                              # 1% of 1 lakh = 1000 / 5 = 200, value 20,000 = 20%
     p = ss.plan(pd.Series({"close": 100.0, "atr": 1.0, "low": 99.0, "low10": 99.0}), "high52", capital=100_000)
-    assert p["quantity"] == 200                                                        # risk 1 would give 1000 shares; 20% cap: 200
+    assert p["quantity"] == 1000                                                       # risk 1: 1000 shares = the whole ₹1 lakh, no 20% cap
+    p = ss.plan(pd.Series({"close": 100.0, "atr": 0.5, "low": 99.5, "low10": 99.5}), "high52", capital=100_000)
+    assert p["quantity"] == 1000                                                       # 2000 shares would need ₹2 lakh: what ₹1 lakh buys
 
 
 def test_only_last_day_signals_listed():
@@ -214,10 +216,10 @@ def test_todays_bar_is_ignored_before_the_close():
 
 
 def test_a_pick_with_no_quantity_is_not_listed():
-    df = _nr7_last(_frame(start=30000, step=60))                                       # a ₹30,000+ share
+    df = _nr7_last(_frame(start=150000, step=300))                                     # a ₹1.5 lakh+ share
     from datetime import datetime
     picks = ss.today({"DEAR": df, "BBB": _frame(step=0.1, seed=3)}, capital=100_000, now=datetime(2030, 1, 1))
-    assert not any(p["symbol"] == "DEAR" for p in picks)                              # 20% of ₹1 lakh cannot buy one share
+    assert not any(p["symbol"] == "DEAR" for p in picks)                              # ₹1 lakh cannot buy one share
 
 
 def test_an_expensive_share_still_counts_in_the_record():

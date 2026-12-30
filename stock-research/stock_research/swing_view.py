@@ -118,7 +118,7 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
                 st.session_state.pop("swing_learn", None)
                 st.rerun()
     st.caption("Entry is the last close: an order placed after the close fills at the next open. Quantity risks 1% of the paper "
-               "account at the stop, with at most 20% of it in one trade. The record is each strategy on 10 years of Nifty 500 leaders "
+               "account at the stop, with at most the whole account in one trade. The record is each strategy on 10 years of Nifty 500 leaders "
                "with the paper-trading rules and costs; Edge means its average trade since 2023 beat Nifty's over the same days.")
     st.caption("Limits: only today's Nifty 500 shares were tested (companies that left the index are missing); daily prices cannot "
                "show whether the stop or the target came first on a day that touched both (the stop is counted). Not advice.")

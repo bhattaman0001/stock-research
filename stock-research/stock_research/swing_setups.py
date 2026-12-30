@@ -6,7 +6,7 @@ quantity from risk per trade; india-swing-trader (MIT, niftytrader36) for testin
   leaders  : Minervini's trend template (close > 50-day > 150-day > 200-day average, the 200-day rising for a month, within 25%
              of the 52-week high, at least 30% above the 52-week low) and relative strength (12-month return) in the top 30%.
   plan     : entry = next open (shown as the last close); stop = the setup's low, kept between 1 and 1.5 ATR below the entry;
-             target = 2 x risk; quantity = 1% of capital / risk, at most 20% of capital in one trade.
+             target = 2 x risk; quantity = 1% of capital / risk, at most the whole account in one trade.
 """
 
 import math
@@ -16,7 +16,7 @@ import pandas as pd
 
 from stock_research import swing
 
-RS_TOP, RISK, MAX_SHARE, RR, HOLD = 0.70, 0.01, 0.20, 2.0, 10
+RS_TOP, RISK, MAX_SHARE, RR, HOLD = 0.70, 0.01, 1.0, 2.0, 10      # paper money: a trade may use the whole account, not more
 HOLDS = (10, 2)
 
 
@@ -133,7 +133,7 @@ def today(frames: dict[str, pd.DataFrame], capital: float, hold: int = HOLD, now
         for key, rule in STRATEGIES.items():
             if bool(rule(ind).fillna(False).iloc[-1]):
                 p = plan(last, key, capital, hold)
-                if p["quantity"] > 0:                   # 20% of the account cannot buy one share: no trade to show
+                if p["quantity"] > 0:                   # the whole account cannot buy one share: no trade to show
                     out.append({"symbol": sym, "day": ind.index[-1].date().isoformat(), "strategy": key,
                                 "rs": float(ranks[sym].iloc[-1]), **p})
     return out

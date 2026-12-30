@@ -172,3 +172,8 @@ def test_stop_inside_the_entry_minute_counts():
     p = _plan("pdh", _daily(last={"high": 100.6}))
     r = it.replay(p, _bars(_flat_open() + [(100.5, 100.7, 98.0, 98.2)]), prev_close=100.0)   # breaks out, then falls through the stop
     assert r["status"] == "stop" and r["exit_time"] == "09:30"
+
+
+def test_a_trade_may_use_the_whole_account_but_not_more():
+    assert it._qty(100.0, 0.5, 100_000) == 1000                                 # ₹500 risk / ₹0.50 = 1,000 shares = ₹1 lakh, no 20% cap
+    assert it._qty(100.0, 0.1, 100_000) == 1000                                 # would be 5,000 shares: limited to what ₹1 lakh buys

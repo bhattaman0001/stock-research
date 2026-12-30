@@ -2,7 +2,7 @@
 name a rule on the first 15 minutes or the day's VWAP instead of a number), then replayed on the day's 1-minute bars to see
 whether it bought, and whether the stop, the target or the 3:15 pm exit came first. Practice only; never places orders.
 
-Rules (target 2 x risk, risk 0.5% of the practice account, at most 20% of it in one trade, 0.05% slippage each way):
+Rules (target 2 x risk, risk 0.5% of the practice account, at most all of it in one trade, 0.05% slippage each way):
   orb   : after 9:30, buy when the price goes above the 9:15-9:30 high; stop the 9:15-9:30 low
   pdh   : buy when the price goes above yesterday's high; stop the higher of yesterday's low and entry - half a daily ATR
   vwap  : after 10:00, on a rising VWAP, a minute that dips to VWAP and closes above it: buy at that close; stop that minute's low
@@ -23,7 +23,7 @@ import pandas as pd
 
 from stock_research import storage, technicals
 
-SLIPPAGE, RISK, MAX_SHARE, RR = 0.0005, 0.005, 0.20, 2.0
+SLIPPAGE, RISK, MAX_SHARE, RR = 0.0005, 0.005, 1.0, 2.0     # paper money: a trade may use the whole account, not more
 MIN_STOP = 0.005                 # stop at least 0.5% below the entry: tighter, and charges plus slippage eat over half the risk
 EXIT, ORB_END, VWAP_FROM = "15:15", "09:30", "10:00"
 STRATEGIES = ("orb", "pdh", "vwap", "gap", "nr7", "pivot")

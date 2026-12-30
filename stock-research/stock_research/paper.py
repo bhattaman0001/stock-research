@@ -6,7 +6,7 @@ Rules (the same ones the strategy records use; ideas from vectorbt, backtrader, 
   fill  : the next trading day's open, 0.05% worse; an open already at or past the stop or the target is GAP_SKIP (no trade)
   exits : low at or below the stop -> STOP at the stop (or the open, if it opened below it), 0.05% worse; high at or above the
           target -> TARGET at the target; both on one day -> STOP; the close of the last day of the time limit -> TIME
-  money : every pick is its own trade (1% risk, at most 20% of the account), with no shared cash limit, so none is skipped for
+  money : every pick is its own trade (1% risk, at most the whole account), with no shared cash limit, so none is skipped for
           money and the record tests every strategy, not the first few picks of the day
   costs : the app's delivery charges (technicals.charges_rupees: STT, stamp duty, exchange, SEBI, GST, brokerage, DP charge)
   splits: if the signal day's close in today's (adjusted) prices differs from the saved one by over 2%, the trade's levels and
