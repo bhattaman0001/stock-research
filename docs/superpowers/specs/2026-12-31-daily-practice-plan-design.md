@@ -1,10 +1,20 @@
 # Daily practice plan: one intraday share and one swing share, every strategy, judged after the close — design
 
-**Why:** You want hands-on practice before using real money. Each morning before 9:15 the app suggests one share suited to
-intraday trading and one suited to swing trading, and gives a full plan (entry, stop, target, quantity, exit time) for every
-strategy of its type. You paper-trade the plans yourself. After the close the app replays the day with real prices, scores every
-plan fairly, and builds a scoreboard of which strategies work, with sensible risk, for intraday and for swing over the same
-period. Research and practice only; the app never places orders.
+**Why:** You want hands-on practice before using real money, without trading by hand. Each morning (about 9:00) you click
+**Plan a trade**: the app picks one share for intraday and one for swing (same or different) and gives a full plan (entry, stop,
+target, quantity, exit) for every strategy of each type. The app then paper-trades every plan by itself: while it is open during
+market hours it checks about every 10 seconds; if it was closed, it catches up from the day's price history whenever it is next
+opened. It scores every plan fairly and builds a scoreboard of which strategies work, with sensible risk, for intraday and for
+swing over the same period. Research and practice only; the app never places real orders.
+
+## How the day runs (your steps: open the app, click Plan a trade, look at the results)
+1. **9:00, Plan a trade:** the two shares and every strategy's plan are saved and locked (never changed after the open).
+2. **During market hours, app open:** a background check every ~10 seconds reads the day's **1-minute bars** (Yahoo, a few
+   minutes delayed) and moves each plan: waiting -> bought when its entry is reached -> sold at stop or target; intraday plans
+   are sold at 3:15 pm if still open. The live NSE price (every ~10 s) is shown on the page for watching only.
+3. **App closed during the day:** nothing runs; when you open it again (even after the close) the same check replays the whole
+   day's 1-minute bars, so every plan ends exactly as if the app had been open. Running the check again never changes a result.
+4. **After the close:** results per plan, the day's summary, and the scoreboard.
 
 ## Goals / non-goals / anti-goals
 - Goals: a pre-open plan each trading day; both trading types tested side by side over the same days; a fair after-close
@@ -35,8 +45,10 @@ above ₹X" etc., so it is fixed before the open.
 share, with their entry, stop, target (2:1), quantity (1% risk) and 10-day limit.
 
 ## After the close: replay and score
-- Intraday: 5-minute bars for the day from Yahoo (free, about 60 days back) replay each plan: was the trigger reached, then the
-  stop or target first, else the 3:15 close. Swing: the existing paper-trade settlement.
+- Intraday: the day's 1-minute bars from Yahoo (free, last 7 days) replay each plan: was the trigger reached, then the stop or
+  target first, else the 3:15 close. Swing: the existing paper-trade settlement (swing plans continue up to 10 days).
+- Why bars and not only the live price: a quick spike between two 10-second checks could touch a level and be missed; the
+  1-minute high and low never miss it, and they work the same whether the app was open all day or not.
 - Costs: intraday charges (STT 0.025% on the sale, lower stamp duty) and delivery charges for swing.
 - **"Sensible" score per trade:** the result in R (profit ÷ planned risk); a rule check (loss no bigger than planned, entry only
   on the trigger, exit by plan); a trade that broke its plan is marked even if it made money.
@@ -44,7 +56,7 @@ share, with their entry, stop, target (2:1), quantity (1% risk) and 10-day limit
   loss in R, total after costs, and "too few to judge" under 20 trades. Plus a running practice-account line vs Nifty.
 
 ## Before trusting a strategy: a 60-day test
-Each intraday strategy is also replayed on the last 60 days of 5-minute data for the chosen share and the Nifty 100's most
+Each intraday strategy is also replayed on the last 60 days of 5-minute data (Yahoo's limit for 5-minute bars) for the chosen share and the Nifty 100's most
 traded shares, so the scoreboard starts with a record, not from zero.
 
 ## Approaches considered
