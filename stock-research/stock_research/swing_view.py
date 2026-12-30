@@ -2,6 +2,7 @@
 tested record), Paper trades (every pick saved and settled after each close; not your real holdings) and How did the app do.
 Research only; never places orders."""
 
+import threading
 from datetime import datetime
 
 import pandas as pd
@@ -32,14 +33,35 @@ def _update_open() -> None:
             pass
 
 
+_settle_lock = threading.Lock()
+_settle_state: dict = {"running": False, "done": None, "at": None}
+
+
+def _settle_job(now: datetime) -> None:
+    """Fresh prices for the waiting and open paper trades, then settle them (about half a minute for 60 trades)."""
+    try:
+        _update_open()
+        _settle_state["done"] = paper.settle(now=now)
+        _settle_state["at"] = now.strftime("%H:%M")
+    finally:
+        _settle_state["running"] = False
+
+
+def _start_settle(now: datetime) -> None:
+    with _settle_lock:
+        if _settle_state["running"]:
+            return
+        _settle_state["running"] = True
+    threading.Thread(target=_settle_job, args=(now,), name="paper-settle", daemon=True).start()
+
+
 def _settle_and_record(picks: list[dict]) -> None:
-    """Save today's picks as paper trades (once, and only from the latest finished session), and settle open ones once a day
-    after the close, with fresh prices."""
+    """Save today's picks as paper trades (once, and only from the latest finished session), and once a day after the close
+    start settling in the background, so the page opens at once."""
     now = _now()
     paper.record(picks, now=now)
     if (now.time() >= paper.CLOSE or now.weekday() >= 5) and st.session_state.get("paper_settled") != now.date().isoformat():
-        _update_open()
-        paper.settle(now=now)
+        _start_settle(now)
         st.session_state["paper_settled"] = now.date().isoformat()
 
 
@@ -96,6 +118,16 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
 
 def _paper_tab() -> None:
     st.markdown(":orange-badge[:material/science: PAPER] Practice money: **not your real holdings**, and no orders are ever placed.")
+
+    @st.fragment(run_every=3 if _settle_state["running"] else None)
+    def _settle_line() -> None:
+        if _settle_state["running"]:
+            st.caption(":material/progress_activity: Updating prices and settling paper trades in the background (about half a "
+                       "minute); reopen to see the results.")
+        elif _settle_state["done"]:
+            d = _settle_state["done"]
+            st.caption(f"Settled at {_settle_state['at']}: {d['filled']} filled, {d['closed']} closed, {d['skipped']} skipped.")
+    _settle_line()
     a = paper.account()
     c = st.columns(4)
     c[0].metric("Account value", f"₹{a['total']:,.0f}", f"{a['total'] / a['start'] - 1:+.2%}")

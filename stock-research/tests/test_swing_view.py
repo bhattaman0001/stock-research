@@ -87,20 +87,29 @@ def test_report_compares_with_nifty_and_marks_too_few():
     assert "Nifty" in t and "too few trades to judge" in t.lower()
 
 
-def test_settle_runs_once_after_the_close(monkeypatch):
-    calls = []
-    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None, refresh_fn=None: calls.append(1) or {"filled": 0, "closed": 0, "skipped": 0})
+def test_settle_starts_in_the_background_once_after_the_close(monkeypatch):
     from stock_research import swing_view
+    started = []
+    monkeypatch.setattr(swing_view, "_start_settle", lambda now: started.append(now))
     monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 16, 0))
     _stats(); _picks(PICK)
     at = _app().run()
+    assert not at.exception and at.dataframe                                          # the page is drawn, not waiting on prices
     at.run()
-    assert len(calls) == 1
+    assert len(started) == 1
     monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 11, 0))
-    calls.clear()
+    started.clear()
     _app().run()
-    assert calls == []
+    assert started == []
 
+
+def test_the_background_settle_updates_prices_then_settles(monkeypatch):
+    from stock_research import swing_view
+    order = []
+    monkeypatch.setattr(swing_view, "_update_open", lambda: order.append("prices"))
+    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None, refresh_fn=None: order.append("settle") or {"filled": 1, "closed": 0, "skipped": 0})
+    swing_view._settle_job(datetime(2026, 12, 30, 16, 0))
+    assert order == ["prices", "settle"] and swing_view._settle_state["running"] is False and swing_view._settle_state["done"]["filled"] == 1
 
 def test_an_old_saved_pick_is_not_recorded_later():
     _stats(); _picks(PICK | {"day": "2026-12-24"})
