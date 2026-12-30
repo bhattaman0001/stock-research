@@ -269,27 +269,6 @@ def test_step_times_show_milliseconds_instead_of_zero_seconds():
     assert home.dur(0.0004) == "1 ms" and home.dur(0.35) == "350 ms" and home.dur(1.26) == "1.3s"
 
 
-def test_with_passwords_set_the_app_asks_for_one_and_guests_see_only_their_own_history(monkeypatch):
-    from streamlit.testing.v1 import AppTest
-    monkeypatch.setenv("STOCK_HELPER_PUBLIC", "1")
-    script = "import streamlit as st\nfrom stock_research import app\nif app.gate():\n    st.write('role: ' + st.session_state['role'])"
-    at = AppTest.from_string(script)
-    at.secrets["passwords"] = {"owner": "own-pass", "guest": "guest-pass"}
-    at.run()
-    assert not at.markdown or "role:" not in " ".join(m.value for m in at.markdown)
-    at.text_input(key="pw_typed").set_value("wrong")
-    at.get("form_submit_button")[0].click().run()
-    assert any("not right" in e.value for e in at.error)
-    at.text_input(key="pw_typed").set_value("guest-pass")
-    at.get("form_submit_button")[0].click().run()
-    assert "role: guest" in " ".join(m.value for m in at.markdown)
-    monkeypatch.delenv("STOCK_HELPER_PUBLIC")
-    open_ = AppTest.from_string(script)
-    open_.secrets["passwords"] = {"owner": "own-pass"}
-    open_.run()                                                                       # the copy on your own laptop stays open
-    assert "role: owner" in " ".join(m.value for m in open_.markdown)
-
-
 def test_a_plain_answer_ending_with_who_it_suits_keeps_that_line_as_its_own_section():
     parts = home.split_sections("PPF is a 15-year government savings scheme [F2].\n**Who it suits:** long-term savers · **Not for:** money needed soon")
     assert [t for t, _ in parts] == ["", "Who it suits"] and "**Not for:**" in parts[1][1]

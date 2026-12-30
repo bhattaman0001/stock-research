@@ -165,7 +165,7 @@ def render_swing() -> None:
                                 "Shares (1% risk)": st.column_config.NumberColumn(format="%d")})
     st.caption("Levels are for every share as if entered at the next open; ✓ passes, ✗ fails, ? unknown. \"No results due\" is "
                "from NSE's board-meeting calendar and is not part of the test.")
-    if sigs and st.session_state.get("role") != "guest":
+    if sigs:
         with st.container(horizontal=True):
             for s in sigs:
                 if st.button(f"Track {s['symbol']}", icon=":material/bookmark_add:", key=f"swing_track_{s['symbol']}",

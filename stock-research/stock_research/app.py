@@ -7,7 +7,6 @@ Parts (each section below keeps its own notes):
 import re
 import threading
 import time
-import uuid
 
 import pandas as pd
 import streamlit as st
@@ -687,14 +686,11 @@ def _close_history(rid) -> None:
 
 
 def _history_rows() -> list[dict]:
-    """Saved queries. A guest (signed in with the guest password) sees only what they asked in this visit, never the owner's history."""
+    """Saved queries."""
     try:
         rows = storage.recent(200)
     except Exception:
         return []
-    if st.session_state.get("role") == "guest":
-        sid = st.session_state.setdefault("sid", uuid.uuid4().hex[:8])
-        rows = [r for r in rows if r["session"] == sid]
     gone = {"plan", "compare", "question", "fd"}                # removed features: their entries stay saved but are not listed
     return [r for r in rows if r["meta"].get("type") not in gone and r["meta"].get("category") not in gone
             and not (r["kind"] == "ask" and not r["meta"].get("type"))]
@@ -706,21 +702,20 @@ def _history_sidebar(rows: list[dict]) -> None:
     with st.sidebar:
         head = st.columns([3, 2], vertical_alignment="center")
         head[0].subheader("History", icon=":material/history:")
-        if rows and st.session_state.get("role") != "guest" and head[1].button("Clear", icon=":material/delete_sweep:", key="clear_history",
+        if rows and head[1].button("Clear", icon=":material/delete_sweep:", key="clear_history",
                                                                               help="Delete every saved query and answer"):
             _confirm_clear()
-        if st.session_state.get("role") != "guest":          # your own money: not shown to a guest of the public copy
-            c = st.columns(2)
-            if c[0].button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
-                _holdings_dialog()
-            if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch") \
-                    or st.session_state.pop("reopen_scanner", False):
-                _scanner_dialog()
-            if st.button("Find investments", icon=":material/travel_explore:", key="open_discover", width="stretch",
-                         help="The best names right now in mutual funds, ETFs, REITs and InvITs, bonds (A to AAA) and government schemes"):
-                _discover_dialog()
-            _reading_tool()
-            _my_money()
+        c = st.columns(2)
+        if c[0].button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
+            _holdings_dialog()
+        if c[1].button("Find shares", icon=":material/manage_search:", key="open_scanner", width="stretch") \
+                or st.session_state.pop("reopen_scanner", False):
+            _scanner_dialog()
+        if st.button("Find investments", icon=":material/travel_explore:", key="open_discover", width="stretch",
+                     help="Every listed ETF, A to AAA bond, mutual fund, REIT and InvIT, and government scheme"):
+            _discover_dialog()
+        _reading_tool()
+        _my_money()
         if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
                 or st.session_state.pop("reopen_ipos", False):
             _ipo_dialog()
@@ -729,8 +724,7 @@ def _history_sidebar(rows: list[dict]) -> None:
                 or st.session_state.pop("reopen_swing", False):
             _swing_dialog()
         _track_record()
-        if st.session_state.get("role") != "guest":
-            _my_journal()
+        _my_journal()
         if not rows:
             st.caption("Nothing saved yet.")
         seen, shown = set(), []
@@ -745,7 +739,7 @@ def _history_sidebar(rows: list[dict]) -> None:
                           on_click=_open_history, args=(r,), width="stretch")
                 what, result = history_summary(r, rows)
                 st.caption(f"{_when(r['ts'])} · {what}")
-                with st.container(key=f"histres_{r['id']}"):          # the result line; hidden on phones to keep the list short
+                with st.container(key=f"histres_{r['id']}"):          # the result line
                     st.caption(result)
 
 
@@ -856,18 +850,9 @@ SIDEBAR_CSS = """<style>
 [class*="st-key-bar_"] [data-testid="stExpanderDetails"], [class*="st-key-fund_bar"] [data-testid="stExpanderDetails"] { background: rgba(128,128,128,.06); padding-top: .9rem; }
 /* The chat box sits at the top and stays in view while you scroll the answers below it */
 .st-key-ask-bar { position: sticky; top: 3.5rem; z-index: 50; background: var(--st-background-color, #0B0D12); padding: .35rem 0; }
-/* Phones: the history list is one compact line pair per query (question, then when and what), no result line or footnote */
-@media (max-width: 640px) {
-  [class*="st-key-histres_"] { display: none; }
-  [class*="st-key-histitem_"] { padding: .35rem .6rem !important; gap: .1rem !important; }
-  [class*="st-key-histitem_"] button p { text-align: left; font-size: .9rem; }
-}
 /* History sidebar: one fixed width, so it opens the same size every time and cannot be dragged wider or narrower */
 section[data-testid="stSidebar"][aria-expanded="true"] { width: 320px !important; min-width: 320px !important; max-width: 320px !important; }
 section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[data-testid="stSidebar"] + div[style*="cursor"] { display: none; }
-@media (max-width: 640px) {   /* after the fixed width above, so it wins on phones: the list takes most of the screen */
-  section[data-testid="stSidebar"][aria-expanded="true"] { width: 86vw !important; min-width: 86vw !important; max-width: 86vw !important; }
-}
 </style>"""
 
 
@@ -910,38 +895,6 @@ def page_home() -> None:
             _history_view(r, model)
 
 
-def _passwords() -> dict[str, str]:
-    """{'owner': ..., 'guest': ...} from .streamlit/secrets.toml, or {} when none are set (then the app is open, as on your own laptop)."""
-    try:
-        return {k: str(v) for k, v in dict(st.secrets.get("passwords", {})).items() if v}
-    except Exception:
-        return {}
-
-
-def gate() -> bool:
-    """When passwords are set (for use over the internet), ask for one. The owner password sees everything; the guest password gets the
-    full app but only its own history. Returns True when the page may be shown."""
-    import hmac
-    import os
-    pw = _passwords() if os.environ.get("STOCK_HELPER_PUBLIC") else {}       # only the internet copy (run_public.sh) asks
-    if not pw:
-        st.session_state["role"] = "owner"
-        return True
-    if st.session_state.get("role"):
-        return True
-    st.title("Stock helper", icon=":material/candlestick_chart:")
-    with st.form("sign_in", border=True, width=420):
-        typed = st.text_input("Password", type="password", key="pw_typed")
-        if st.form_submit_button("Open", icon=":material/lock_open:", type="primary"):
-            role = next((r for r, v in pw.items() if hmac.compare_digest(typed.encode(), v.encode())), None)
-            if role:
-                st.session_state["role"] = role
-                st.rerun()
-            st.error("That password is not right.")
-    return False
-
-
 if __name__ == "__main__":      # Streamlit runs this file as __main__ (stock_research/run_dashboard.sh); importing it in tests does not start the app
     st.set_page_config(layout="wide", page_title="Stock helper", page_icon=":material/candlestick_chart:")
-    if gate():
-        page_home()
+    page_home()
