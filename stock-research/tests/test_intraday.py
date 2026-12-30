@@ -150,3 +150,25 @@ def test_kept_plan_is_judged_on_price_not_charges():
     assert clean["kept_plan"] is True                                               # sold at its stop: costs are not a broken plan
     gap = it.replay(p, _bars(_flat_open() + [(100.5, 100.7, 100.5, 100.65), (90, 91, 89, 90)]), prev_close=100.0)
     assert gap["status"] == "stop" and gap["kept_plan"] is False                    # opened far below the stop
+
+
+# ---- review fixes
+
+def test_no_entry_at_or_after_315():
+    p = _plan("pdh", _daily(last={"high": 103.0}))
+    idx = pd.date_range(f"{DAY} 09:15", f"{DAY} 15:29", freq="1min")
+    path = [(100, 100.5, 99.5, 100)] * len(idx)
+    path[idx.get_loc(pd.Timestamp(f"{DAY} 15:20"))] = (102.9, 103.5, 102.8, 103.4)
+    b = pd.DataFrame(path, columns=["open", "high", "low", "close"], index=idx).assign(volume=1000.0)
+    assert it.replay(p, b, prev_close=100.0)["status"] == "not_triggered"
+    assert it.replay(p, b[b.index <= f"{DAY} 15:15"], prev_close=100.0)["status"] == "not_triggered"
+
+
+def test_not_yet_triggered_is_waiting_not_bought():
+    assert it.replay(_plan("orb"), _bars(_flat_open())[:20], prev_close=100.0)["status"] == "waiting"
+
+
+def test_stop_inside_the_entry_minute_counts():
+    p = _plan("pdh", _daily(last={"high": 100.6}))
+    r = it.replay(p, _bars(_flat_open() + [(100.5, 100.7, 98.0, 98.2)]), prev_close=100.0)   # breaks out, then falls through the stop
+    assert r["status"] == "stop" and r["exit_time"] == "09:30"

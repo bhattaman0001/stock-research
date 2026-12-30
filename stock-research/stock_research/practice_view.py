@@ -8,7 +8,7 @@ import streamlit as st
 
 from stock_research import intraday, practice, swing_jobs, swing_setups as ss
 
-STATUS = {"waiting": "Waiting", "no_data": "Waiting for prices", "open": "Bought, holding", "not_triggered": "Entry never came",
+STATUS = {"waiting": "Waiting", "no_data": "Waiting for prices", "no_prices": "No prices that day", "open": "Bought, holding", "not_triggered": "Entry never came",
           "no_setup": "No setup today", "target": "Target hit", "stop": "Stopped out", "time": "Sold at 3:15",
           "gap_skip": "Skipped: opened past a level"}
 
@@ -67,14 +67,14 @@ def _today() -> None:
         st.markdown(f"**Plan for {day:%a %d %b}.** One click picks 3 shares for intraday and 3 for swing and locks every "
                     "strategy's plan before 9:15. The app then paper-trades them by itself.")
         if now.date() == day and now.time() >= practice.OPEN:
-            st.warning("The market has opened: plans made now are marked late.")
+            st.warning("The market has opened: plans made now are marked late, and the morning's moves still count.")
         if st.button("Plan a trade", icon=":material/event_available:", key="plan_trade", type="primary"):
             with st.spinner("Updating Nifty 100 prices and picking the shares (about half a minute)..."):
                 try:
                     _plan_today(now)
                 except ValueError as e:
                     st.warning(str(e))
-            st.rerun()
+            st.rerun(scope="fragment")                     # the whole app would close this window
         return
     st.markdown(f"**Plans for {day:%a %d %b}** · checked every 10 seconds while the app is open in market hours; "
                 "if it was closed, the day's prices are replayed when you open it.")

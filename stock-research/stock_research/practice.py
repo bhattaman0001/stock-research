@@ -28,7 +28,9 @@ from stock_research import intraday, storage
 
 OPEN, CLOSE = time(9, 15), time(15, 30)
 MONTH_DAYS, MIN_JUDGE, SENSIBLE_TRADES = 30, 20, 15
-FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup")
+KEPT_MIN = 0.95                  # under 95% of trades sold at their stop or better: losses beyond plan (gaps through the stop)
+FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup", "no_prices")
+NO_PRICES_AFTER = 2              # days: a day still without 1-minute prices after this (a holiday, a Yahoo gap) is given up
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS practice_days (day TEXT PRIMARY KEY, made_at TEXT, shares TEXT);
 CREATE TABLE IF NOT EXISTS practice_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT, kind TEXT, symbol TEXT, strategy TEXT,
@@ -127,7 +129,12 @@ def settle(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict:
         if day > now.date() or (day == now.date() and now.time() < OPEN):
             continue
         if p["kind"] == "intraday":
-            res = intraday.replay(p["plan"], bars_fn(p["symbol"], day), p["plan"]["prev_close"])
+            b = bars_fn(p["symbol"], day)
+            if day == now.date() and b is not None and not b.empty:      # the current minute is still forming: leave it out
+                b = b[b.index + pd.Timedelta(minutes=1) <= pd.Timestamp(now)]
+            res = intraday.replay(p["plan"], b, p["plan"]["prev_close"])
+            if res["status"] == "no_data" and (now.date() - day).days > NO_PRICES_AFTER:
+                res["status"] = "no_prices"
         else:
             df = daily_fn(p["symbol"])
             df.index = pd.to_datetime(df.index)
@@ -159,11 +166,12 @@ def scoreboard() -> list[dict]:
 
 
 def verdict(row: dict, replay_avg_r: float | None) -> str:
-    """Worked sensibly: 15+ trades, positive average R, no loss beyond 1.5 R (a stop plus charges and slippage stays inside it),
-    and its 60-day replay positive. Did not work: average R at or below zero, or a loss beyond that. Otherwise promising."""
+    """Worked sensibly: 15+ trades, positive average R, at least 95% of trades kept to plan (sold at their stop or better; charges
+    are not a broken plan), and its longer test positive. Did not work: average R at or below zero, or fewer kept to plan.
+    Otherwise promising."""
     if row["avg_r"] is None:
         return "Promising, keep testing"
-    if row["avg_r"] <= 0 or (row["worst_r"] is not None and row["worst_r"] < -1.5):
+    if row["avg_r"] <= 0 or (row.get("kept_pct") is not None and row["kept_pct"] < KEPT_MIN):
         return "Did not work"
     if row["trades"] >= SENSIBLE_TRADES and replay_avg_r is not None and replay_avg_r > 0:
         return "Worked sensibly"
@@ -228,11 +236,13 @@ def _yahoo_5m(symbol: str) -> pd.DataFrame:
     return d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]
 
 
-def replay_test(symbols: list[str], bars_fn=None, daily_fn=None, capital: float = 1_000_000) -> dict:
+def replay_test(symbols: list[str], bars_fn=None, daily_fn=None, capital: float | None = None) -> dict:
     """{strategy: {trades, wins, avg_r, worst_r, days}} over every day in the bars, plans made from the daily prices before each
     day. Saved, replacing the previous record."""
     from stock_research import market_data
+    from stock_research import paper
     bars_fn, daily_fn = bars_fn or _yahoo_5m, daily_fn or market_data.load_prices
+    capital = capital or paper.account()["start"]              # the same account size as the daily practice, so R compares
     rs: dict[str, list[float]] = {k: [] for k in intraday.STRATEGIES}
     n_days = 0
     for sym in symbols:
@@ -265,10 +275,10 @@ def replay_record() -> dict:
 # ---- Plan a trade: the morning click
 
 def next_session(now: datetime) -> date:
-    """The session a click plans: today before 9:15 on a weekday, else the next weekday. (NSE holidays are not known here: a
+    """The session a click plans: today until 3:30 pm on a weekday (after 9:15 the plans are marked late), else the next weekday. (NSE holidays are not known here: a
     holiday's plans simply find no bars and stay waiting.)"""
     from datetime import timedelta
-    d = now.date() if now.time() < OPEN else now.date() + timedelta(days=1)
+    d = now.date() if now.time() < CLOSE else now.date() + timedelta(days=1)      # until the close, today (late if after 9:15)
     while d.weekday() >= 5:
         d += timedelta(days=1)
     return d

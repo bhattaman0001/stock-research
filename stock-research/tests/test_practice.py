@@ -126,6 +126,7 @@ def test_month_verdicts():
             {"kind": "intraday", "strategy": "vwap", "trades": 25, "avg_r": -0.2, "worst_r": -1.0, "kept_pct": 1.0},
             {"kind": "swing", "strategy": "nr7", "trades": 30, "avg_r": 0.4, "worst_r": -2.5, "kept_pct": 0.9}]
     v = {r["strategy"]: practice.verdict(r, replay_avg_r=0.1) for r in rows}
+    v["nr7"] = practice.verdict(rows[3] | {"kept_pct": 0.8}, replay_avg_r=0.1)
     assert v == {"orb": "Worked sensibly", "pdh": "Promising, keep testing", "vwap": "Did not work", "nr7": "Did not work"}
     assert practice.verdict(rows[0], replay_avg_r=-0.1) == "Promising, keep testing"
 
@@ -179,3 +180,45 @@ def test_plan_a_trade_targets_the_next_session():
 def test_replay_carries_the_latest_price_and_time():
     r = it.replay(_plan("orb"), _bars(_flat_open()), prev_close=100.0)
     assert r["last"] == 100.0 and r["last_time"] == "15:29"
+
+
+# ---- review fixes
+
+def test_live_settle_ignores_the_minute_still_forming():
+    _, daily = _book()
+    full = _bars_fn("I1", DAY)
+    calls = []
+    def bars_fn(s, d):
+        calls.append(1)
+        return full[full.index <= "2026-12-31 09:31"]                                   # Yahoo includes 9:31, still forming at 9:31:20
+    practice.settle(now=datetime(2026, 12, 31, 9, 31, 20), bars_fn=bars_fn, daily_fn=lambda s: daily[s])
+    orb = next(p for p in practice.plans(DAY) if p["strategy"] == "orb")
+    assert orb["status"] not in practice.FINAL and orb["result"]["last_time"] == "09:30"
+
+
+def test_a_day_with_no_prices_ends_after_two_days():
+    _, daily = _book()
+    empty = lambda s, d: pd.DataFrame()
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=empty, daily_fn=lambda s: daily[s])
+    assert all(p["status"] == "no_data" for p in practice.plans(DAY) if p["kind"] == "intraday" and p["status"] != "no_setup")
+    practice.settle(now=datetime(2027, 1, 4, 9, 0), bars_fn=empty, daily_fn=lambda s: daily[s])
+    assert all(p["status"] in practice.FINAL for p in practice.plans(DAY) if p["kind"] == "intraday")
+
+
+def test_a_clean_stop_with_charges_is_not_did_not_work():
+    row = {"kind": "intraday", "strategy": "orb", "trades": 20, "avg_r": 0.2, "worst_r": -1.6, "kept_pct": 1.0}
+    assert practice.verdict(row, replay_avg_r=0.1) == "Worked sensibly"
+    assert practice.verdict(row | {"kept_pct": 0.8}, replay_avg_r=0.1) == "Did not work"
+
+
+def test_replay_uses_the_practice_account_size(monkeypatch):
+    from stock_research import paper
+    seen = []
+    monkeypatch.setattr(it, "plans", lambda sym, d, capital: seen.append(capital) or [])
+    daily = _frame(seed=1); daily.index = pd.bdate_range(end="2026-12-30", periods=len(daily))
+    practice.replay_test(["A"], bars_fn=lambda s: _bars_fn("A", DAY), daily_fn=lambda s: daily)
+    assert seen and set(seen) == {paper.account()["start"]}
+
+
+def test_planning_after_the_open_targets_today():
+    assert practice.next_session(datetime(2026, 12, 31, 11, 0)) == DAY

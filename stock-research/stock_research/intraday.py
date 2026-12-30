@@ -99,6 +99,7 @@ def costs(buy_value: float, sell_value: float) -> float:
 def _entry(plan: dict, b: pd.DataFrame, prev_close: float) -> tuple | None:
     """(bar position, entry price before slippage, stop) of the first entry, or None."""
     t = b.index.strftime("%H:%M")
+    t = np.where(t < EXIT, t, "")                         # no entry at or after 3:15: those minutes never match a start time
     k = plan["kind"]
     if k in ("orb", "gap"):
         first = b[(t >= "09:15") & (t < ORB_END)]
@@ -148,7 +149,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
     t = b.index.strftime("%H:%M")
     blank |= {"last": float(b["close"].iat[-1]), "last_time": t[-1]}               # the latest price seen, for the page
     if found is None:
-        return blank | {"status": "not_triggered" if t[-1] >= EXIT else "open"}
+        return blank | {"status": "not_triggered" if t[-1] >= EXIT else "waiting"}
     i, raw, stop = found
     stop = min(stop, raw * (1 - MIN_STOP))
     entry = raw * (1 + SLIPPAGE)
@@ -158,12 +159,13 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
         return blank | {"status": "not_triggered"}
     target = entry + RR * risk
     res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
-    for j in range(i + 1, len(b)):
+    first = i if plan["kind"] in ("orb", "gap", "above") else i + 1  # a breakout minute's low may come after the entry: stop first
+    for j in range(first, len(b)):
         if t[j] >= EXIT:
             ex, why = float(b["open"].iat[j]) * (1 - SLIPPAGE), "time"
         elif b["low"].iat[j] <= stop:
-            ex, why = min(stop, float(b["open"].iat[j])) * (1 - SLIPPAGE), "stop"
-        elif b["high"].iat[j] >= target:
+            ex, why = (stop if j == i else min(stop, float(b["open"].iat[j]))) * (1 - SLIPPAGE), "stop"
+        elif j > i and b["high"].iat[j] >= target:
             ex, why = max(target, float(b["open"].iat[j])), "target"
         else:
             continue
