@@ -180,3 +180,10 @@ def side_costs(side: str, order_value: float = ORDER_VALUE) -> float:
     gst = GST * (brokerage + exchange_fees + dp)
     taxes = order_value * STT + (order_value * STAMP_DUTY_BUY if side == "buy" else 0.0)
     return (brokerage + exchange_fees + dp + gst + taxes) / order_value + SLIPPAGE
+
+
+def charges_rupees(buy_value: float, sell_value: float) -> float:
+    """Rupees of charges on a delivery buy and its sale (0 for a side not traded), without slippage: paper trading puts the
+    slippage in its fill prices instead."""
+    return sum((side_costs(side, v) - SLIPPAGE) * v for side, v in (("buy", buy_value), ("sell", sell_value)) if v > 0)
+
