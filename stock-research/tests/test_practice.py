@@ -46,7 +46,7 @@ def test_picks_use_the_last_finished_session():
 # ---- Task 3: the practice book
 
 from datetime import date
-from tests.test_intraday import _bars, _flat_open
+from tests.test_intraday import _bars, _flat_open, _plan
 from tests.test_swing_setups import _frame
 
 DAY = date(2026, 12, 31)
@@ -166,3 +166,16 @@ def test_replay_test_saves_a_record_per_strategy():
     assert set(out) == set(it.STRATEGIES)
     assert out["orb"]["trades"] == 5 and out["orb"]["avg_r"] > 0
     assert practice.replay_record() == out
+
+
+# ---- Task 5: which day a click plans, and the latest price
+
+def test_plan_a_trade_targets_the_next_session():
+    assert practice.next_session(datetime(2026, 12, 31, 9, 0)) == DAY                   # before the open: today
+    assert practice.next_session(datetime(2026, 12, 31, 18, 0)) == date(2027, 1, 1)     # evening: the next weekday
+    assert practice.next_session(datetime(2027, 1, 2, 11, 0)) == date(2027, 1, 4)      # Saturday: Monday
+
+
+def test_replay_carries_the_latest_price_and_time():
+    r = it.replay(_plan("orb"), _bars(_flat_open()), prev_close=100.0)
+    assert r["last"] == 100.0 and r["last_time"] == "15:29"

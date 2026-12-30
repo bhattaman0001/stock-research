@@ -11,7 +11,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from stock_research import assistant, bond_research, config, fixed_income, llm, market_data, products, research, storage
+from stock_research import assistant, bond_research, config, fixed_income, llm, market_data, practice, products, research, storage
 
 
 # ====================================================================================================
@@ -94,7 +94,7 @@ def _mood(today: str) -> dict | None:
 
 
 from stock_research.sidebar_tools import (  # noqa: F401
-    _reading_tool, _discover_dialog, _holdings_dialog, _ipo_dialog, _swing_dialog, _my_journal, _my_money, _track_record, health_text, horizon_label)
+    _reading_tool, _discover_dialog, _holdings_dialog, _ipo_dialog, _practice_dialog, _swing_dialog, _my_journal, _my_money, _track_record, health_text, horizon_label)
 from stock_research.product_views import _fund_view, _listed_view, _log, _scheme_view  # noqa: F401
 from stock_research.card_view import (  # noqa: F401
     DECISION_NOTE, PLAIN_METRIC, _giving_back, _note_decision, _official_block, _official_summary, _plain, _quote, _sig_box, clean_headline, dur, plain_reasons)
@@ -722,6 +722,10 @@ def _history_sidebar(rows: list[dict]) -> None:
                           "and paper trades settled after each close") \
                 or st.session_state.pop("reopen_swing", False):
             _swing_dialog()
+        if st.button("Practice: plan a trade", icon=":material/event_available:", key="open_practice", width="stretch",
+                     help="Each morning: 3 intraday and 3 swing shares with every strategy's plan, paper-traded by the app, scored "
+                          "over 20-30 days") or st.session_state.pop("reopen_practice", False):
+            _practice_dialog()
         _track_record()
         _my_journal()
         if not rows:
@@ -858,6 +862,7 @@ section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[
 def page_home() -> None:
     from stock_research import reading
     reading.ensure_auto()                               # new filings and news read in the background every 3 minutes
+    practice.ensure_checker()                           # practice plans moved every 10 s in market hours
     st.session_state["_sig_n"] = 0
     st.html(SIGNAL_CSS)
     st.html(SIDEBAR_CSS)

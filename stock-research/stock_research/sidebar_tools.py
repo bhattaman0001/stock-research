@@ -357,6 +357,13 @@ def _swing_dialog() -> None:
     swing_view.render_swing()
 
 
+@st.dialog("Practice: plan a trade", width="large")
+def _practice_dialog() -> None:
+    """The daily practice plan (practice_view.py)."""
+    from stock_research import practice_view
+    practice_view.render_practice()
+
+
 @st.dialog("IPOs: apply or skip?", width="large")
 def _ipo_dialog() -> None:
     """Open, upcoming and recently listed IPOs; for the one picked, the call (apply or skip), the likely listing-day range, the hold plan

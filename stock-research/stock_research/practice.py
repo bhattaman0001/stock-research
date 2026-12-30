@@ -260,3 +260,43 @@ def replay_test(symbols: list[str], bars_fn=None, daily_fn=None, capital: float 
 def replay_record() -> dict:
     with closing(storage.connect(_REPLAY_SCHEMA)) as conn:
         return {k: json.loads(v) for k, v in conn.execute("SELECT strategy, stats FROM practice_replay")}
+
+
+# ---- Plan a trade: the morning click
+
+def next_session(now: datetime) -> date:
+    """The session a click plans: today before 9:15 on a weekday, else the next weekday. (NSE holidays are not known here: a
+    holiday's plans simply find no bars and stay waiting.)"""
+    from datetime import timedelta
+    d = now.date() if now.time() < OPEN else now.date() + timedelta(days=1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d
+
+
+def plan_today(now: datetime, late_ok: bool = False) -> dict:
+    """Bring the Nifty 100's daily prices up to date, pick 3 intraday shares and the 3 strongest swing setups, and lock every
+    strategy's plan for the next session."""
+    from concurrent.futures import ThreadPoolExecutor
+    from stock_research import market_data, paper, scanner, swing_jobs
+    members = {m["symbol"]: m["industry"] for m in scanner.members("nifty100")}
+    with ThreadPoolExecutor(6) as ex:
+        list(ex.map(lambda s: _quiet(market_data.update_prices, s), members))
+    frames = {s: market_data.load_prices(s) for s in members}
+    frames = {s: d.set_axis(pd.to_datetime(d.index)) for s, d in frames.items() if d is not None and not d.empty}
+    intra = intraday.pick(frames, members, n=3, now=now)
+    swing = swing_pick(swing_jobs.picks(), swing_jobs._members(), n=3)
+    for s in swing:
+        _quiet(market_data.update_prices, s)
+
+    def daily(s):
+        d = market_data.load_prices(s)
+        return d.set_axis(pd.to_datetime(d.index))
+    return plan_day(next_session(now), intra, swing, daily_fn=daily, capital=paper.account()["start"], now=now, late_ok=late_ok)
+
+
+def _quiet(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None

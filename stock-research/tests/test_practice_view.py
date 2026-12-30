@@ -1,0 +1,62 @@
+"""The practice page: Plan a trade, today's plans moving, the scoreboard and the month review."""
+
+from datetime import datetime
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from stock_research import practice
+from tests.test_practice import DAY, _bars_fn, _book
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    from stock_research import practice_view
+    monkeypatch.setattr(practice_view, "_now", lambda: datetime(2026, 12, 31, 8, 55))
+    monkeypatch.setattr(practice_view, "_plan_today", lambda now: _book())
+
+
+def _app():
+    def run():
+        from stock_research import practice_view
+        practice_view.render_practice()
+    return AppTest.from_function(run, default_timeout=30)
+
+
+def _text(at):
+    return " ".join([m.value for m in at.markdown] + [c.value for c in at.caption] + [w.body for w in at.warning]
+                    + [i.body for i in at.info])
+
+
+def test_plan_button_once_a_day():
+    at = _app().run()
+    assert any(b.key == "plan_trade" for b in at.button)
+    at.button(key="plan_trade").click().run()
+    assert not at.exception
+    assert len(practice.plans(DAY)) == 36
+    assert not any(b.key == "plan_trade" for b in _app().run().button)
+
+
+def test_today_shows_every_plan_and_status():
+    _, daily = _book()
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    at = _app().run()
+    assert not at.exception
+    intra, swing = at.dataframe[0].value, at.dataframe[1].value
+    assert {"Share", "Strategy", "Entry rule", "Stop", "Target", "Quantity", "Status", "Result ₹", "R"} <= set(intra.columns)
+    assert len(intra) == 18 and len(swing) == 18
+    assert "Target hit" in set(intra["Status"]) or "Sold at 3:15" in set(intra["Status"])
+
+
+def test_scoreboard_and_review_tabs():
+    _book()
+    at = _app().run()
+    labels = [t.label for t in at.tabs]
+    assert labels[:3] == ["Today", "Scoreboard", "Month review"]
+    t = _text(at)
+    assert "day 1 of 30" in t.lower() and "too few trades" in t.lower()
+
+
+def test_marked_practice_not_holdings():
+    t = _text(_app().run())
+    assert "PRACTICE" in t and "not your real holdings" in t.lower() and "never places" in t.lower()

@@ -146,6 +146,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
     b = bars.sort_index()
     found = _entry(plan, b, prev_close)
     t = b.index.strftime("%H:%M")
+    blank |= {"last": float(b["close"].iat[-1]), "last_time": t[-1]}               # the latest price seen, for the page
     if found is None:
         return blank | {"status": "not_triggered" if t[-1] >= EXIT else "open"}
     i, raw, stop = found
