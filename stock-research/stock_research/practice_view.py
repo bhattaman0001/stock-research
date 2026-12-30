@@ -41,7 +41,11 @@ def _rows(ps: list[dict]) -> pd.DataFrame:
                     "Result ₹": res.get("pnl") if p["status"] in ("target", "stop", "time") else None,
                     "R": res.get("r"),
                     "Latest": f"{res['last']:,.2f} at {res['last_time']}" if res.get("last") else "–"})
-    return pd.DataFrame(out)
+    df = pd.DataFrame(out)
+    for col in ("Stop", "Target", "Entry", "Exit", "Result ₹", "R"):              # numbers: an empty cell shows blank, not "None"
+        if col in df:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+    return df
 
 
 def _table(ps: list[dict], key: str) -> None:

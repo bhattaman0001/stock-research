@@ -60,3 +60,11 @@ def test_scoreboard_and_review_tabs():
 def test_marked_practice_not_holdings():
     t = _text(_app().run())
     assert "PRACTICE" in t and "not your real holdings" in t.lower() and "never places" in t.lower()
+
+
+def test_empty_numbers_are_blank_not_none():
+    from stock_research import practice_view
+    _book()
+    df = practice_view._rows(practice.plans(DAY))
+    for col in ("Stop", "Target", "Entry", "Exit", "Result ₹", "R"):
+        assert df[col].dtype.kind == "f", col                                          # numbers, so empty shows as a blank, not "None"
