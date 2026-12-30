@@ -229,7 +229,9 @@ def compute_ratios(symbol: str, sector: str = "", prices: pd.DataFrame | None = 
     rows: list[dict] = []
 
     def add(metric, value, basis, source):
+        """One row per metric: a later value (your manual figure, added after the calculated ones) replaces an earlier one."""
         if value is not None and not (isinstance(value, float) and np.isnan(value)):
+            rows[:] = [r for r in rows if r["metric"] != metric]
             rows.append({"metric": metric, "value": float(value), "basis": basis, "source": source})
 
     ni = series(inc, "Net Income Common Stockholders", "Net Income")

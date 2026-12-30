@@ -186,6 +186,11 @@ def _holdings_dialog() -> None:
                 st.rerun(scope="fragment")
 
 
+def _unread_reason(error: str) -> str:
+    """Why a share in the index has no calls: too new to have the prices the checks need, or its data could not be read."""
+    return "Too new: under 210 days of prices" if "210 days" in (error or "") else "Could not be read"
+
+
 def _shares_tab() -> None:
     """Shares in Find investments: every share in a Nifty index checked for a strong business, a fair price and a rising trend; open any of them as a full card.
     Picking an index shows its last saved scan at once; a new scan runs only on the button, in the background (scanner.start), so
@@ -210,8 +215,9 @@ def _shares_tab() -> None:
     if st.segmented_control("View", ["All shares", "By industry"], default="All shares", key="scan_view", label_visibility="collapsed") == "By industry":
         _industry_view(scanner, ok, key)
         return
-    show_all = st.toggle("Show every share, not only those passing all tests", key="scan_all")
-    rows = ok if show_all else [r for r in ok if r["passed"] == r["out_of"]]
+    passing_only = st.toggle("Only shares passing all tests", key="scan_passing_only")
+    unread = [r for r in res["rows"] if r["error"]]
+    rows = [r for r in ok if r["passed"] == r["out_of"]] if passing_only else ok + unread    # every member, unreadable ones last
     st.caption(f"{scanner.INDEXES[key]} · {len(ok)} checked on {res['as_of']}" + (f", {res['failed']} could not be read" if res["failed"] else "")
                + f" · **{sum(r['passed'] == r['out_of'] for r in ok)}** pass every test (strong business, fair price, rising)")
     with st.expander("How to read this", icon=":material/help:"):
@@ -224,7 +230,10 @@ def _shares_tab() -> None:
     _copyable(pd.DataFrame([{"Share": r["symbol"], "Company": r["name"], "Action": _action_text(r),
                                 "3 months": _call_cell(r.get("short_call")), "6 months": _call_cell(r.get("short_call")),
                                 "Long run": _call_cell(r.get("long_call")), "Health": health_text(r["score"]),
-                                "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]} for r in rows]),
+                                "Industry": r["industry"], "Price": r["price"], "Worth": r["fair_value"], "1 year": r["return_1y"]}
+                               if not r["error"] else
+                               {"Share": r["symbol"], "Company": r.get("name", ""), "Action": _unread_reason(r["error"]),
+                                "Industry": r.get("industry", "")} for r in rows]),
                  f"scan_table_{len(rows)}", [r["symbol"] for r in rows], height=380,
                  column_config={"Price": st.column_config.NumberColumn(format="₹%.2f"), "Worth": st.column_config.NumberColumn(format="₹%.0f"),
                                 "1 year": st.column_config.NumberColumn(format="percent"),

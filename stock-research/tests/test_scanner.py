@@ -188,3 +188,22 @@ def test_the_scan_call_sees_the_same_investor_checks_as_the_card(monkeypatch):  
     scanner.check({"symbol": "ABC", "name": "Abc", "industry": "x"}, refresh=False)
     ck = seen[0]["checklists"]
     assert set(ck) == {"buffett", "coffee_can"} and ck["coffee_can"]["label"] == "no yearly results"
+
+
+def test_every_member_is_listed_by_default_including_unreadable_ones(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    good = {"symbol": "ABC", "name": "Abc", "industry": "x", "error": None, "passed": 3, "out_of": 3, "strong": True, "fair": True,
+            "rising": True, "score": 80, "price": 100.0, "fair_value": 120.0, "return_1y": 0.2, "short_call": "Invest", "long_call": "Invest",
+            "long_hold": "5+ years"}
+    weak = good | {"symbol": "WEAK", "passed": 1}
+    new = {"symbol": "NEWCO", "name": "Newco", "industry": "y", "error": "ValueError: less than 210 days of prices"}
+    broke = {"symbol": "ODD", "name": "Odd", "industry": "z", "error": "KeyError: 'close'"}
+    monkeypatch.setattr(scanner, "latest", lambda key: {"index": key, "as_of": "2026-12-30", "rows": [good, weak, new, broke], "failed": 2})
+    at = AppTest.from_string("from stock_research import sidebar_tools\nsidebar_tools._shares_tab()").run()
+    assert not at.exception
+    df = at.dataframe[0].value
+    assert list(df["Share"]) == ["ABC", "WEAK", "NEWCO", "ODD"]                                  # all members, unreadable last
+    acts = dict(zip(df["Share"], df["Action"]))
+    assert acts["NEWCO"] == "Too new: under 210 days of prices" and acts["ODD"] == "Could not be read"
+    at.toggle(key="scan_passing_only").set_value(True).run()
+    assert list(at.dataframe[0].value["Share"]) == ["ABC"]

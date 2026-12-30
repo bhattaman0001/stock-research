@@ -54,3 +54,17 @@ def test_kind_scoring_and_flags():
     assert steady["score"] == 100 and shaky["score"] == 0
     assert fundamentals.quality_score({"roa": 0.018}, "bank")["score"] == 100
     assert any("cover" in f for f in fundamentals.red_flags({"fcf_distribution_coverage": 0.9}, "reit"))
+
+
+def test_a_manual_figure_replaces_the_calculated_one_not_duplicates_it(monkeypatch):
+    import pandas as pd
+    from stock_research import fundamentals as f
+    years = pd.to_datetime(["2024-03-31", "2025-03-31", "2026-03-31"])
+    inc = pd.DataFrame([[100.0, 110.0, 120.0], [1000.0, 1100.0, 1200.0]], index=["Net Income", "Total Revenue"], columns=years)
+    bal = pd.DataFrame([[800.0, 850.0, 900.0], [5000.0, 5500.0, 6000.0]], index=["Stockholders Equity", "Total Assets"], columns=years)
+    monkeypatch.setattr(f, "load_statement", lambda s, k: {"income": inc, "balance": bal}.get(k, pd.DataFrame()))
+    monkeypatch.setattr(f, "load_info", lambda s: {})
+    monkeypatch.setattr(f, "load_dividends", lambda s: pd.Series(dtype=float))
+    rows = f.compute_ratios("BANKX", "Financial Services", None, {"roe": (0.141, "2026-03-31", "Q4 results")})
+    roe = [r for r in rows if r["metric"] == "roe"]
+    assert len(roe) == 1 and roe[0]["value"] == 0.141 and roe[0]["source"] == "Q4 results"
