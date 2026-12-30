@@ -717,8 +717,9 @@ def _history_sidebar(rows: list[dict]) -> None:
         if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
                 or st.session_state.pop("reopen_ipos", False):
             _ipo_dialog()
-        if st.button("Swing signals", icon=":material/swap_vert:", key="open_swing", width="stretch",
-                     help="Four rule-based setups for holding days to weeks, each tested on 10 years of prices, and today's signals") \
+        if st.button("Swing setups and paper trading", icon=":material/swap_vert:", key="open_swing", width="stretch",
+                     help="Today's famous swing setups among Nifty 500 leaders with the full trade plan, each strategy's 10-year record, "
+                          "and paper trades settled after each close") \
                 or st.session_state.pop("reopen_swing", False):
             _swing_dialog()
         _track_record()

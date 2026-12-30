@@ -165,3 +165,24 @@ def test_leader_filter_applied_in_the_test():
     lead = ss.leaders(ind, pd.Series(1.0, index=ind.index))
     sig = ss.STRATEGIES["nr7"](ind).fillna(False) & lead
     assert ss.trades(ind, sig, "nr7", hold=10) == []
+
+
+def test_the_backtest_saves_todays_picks_sized_from_the_paper_account():
+    from stock_research import paper, swing_jobs
+    paper.start(200_000.0)
+    a = _frame()
+    a.iloc[-1, a.columns.get_loc("high")] = a["close"].iloc[-1] + 0.1
+    a.iloc[-1, a.columns.get_loc("low")] = a["close"].iloc[-1] - 0.1
+    swing_jobs.setups_backtest(frames={"AAA": a, "BBB": _frame(step=0.1, seed=3)}, nifty=_frame(seed=9)["close"])
+    picks = swing_jobs.picks()
+    nr7 = next(p for p in picks if p["symbol"] == "AAA" and p["strategy"] == "nr7")
+    assert nr7 == next(p for p in ss.today({"AAA": a, "BBB": _frame(step=0.1, seed=3)}, capital=200_000) if p["strategy"] == "nr7")
+
+
+def test_finding_setups_first_fetches_recent_delivery_days(monkeypatch):
+    from stock_research import swing_jobs
+    asked = []
+    monkeypatch.setattr(swing_jobs, "backfill", lambda days=None, **kw: asked.append(days) or 0)
+    monkeypatch.setattr(swing_jobs, "_members", lambda: {})
+    swing_jobs.setups_backtest(nifty=_frame(seed=9)["close"])
+    assert asked == [swing_jobs.RECENT_DELIVERY_DAYS]

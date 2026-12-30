@@ -75,7 +75,7 @@ def _nr7(d):
 
 
 def _delivery_surge(d):
-    return swing.SETUPS["delivery_surge"](d)
+    return (d["deliv_pct"] > 1.5 * d["deliv_avg20"]) & (d["close"] > d["close"].shift(1))
 
 
 STRATEGIES = {"high52": _high52, "vcp": _vcp, "pocket_pivot": _pocket_pivot, "pullback20": _pullback20, "nr7": _nr7,

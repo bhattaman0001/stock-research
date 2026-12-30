@@ -350,9 +350,9 @@ CALL_STYLE = {"Apply": ("success", ":material/check_circle:"), "Skip": ("error",
               "Optional": ("warning", ":material/help:"), "Wait": ("info", ":material/schedule:"), "Not": ("info", ":material/info:")}
 
 
-@st.dialog("Swing signals", width="large")
+@st.dialog("Swing setups and paper trading", width="large")
 def _swing_dialog() -> None:
-    """Swing setups tested on 10 years of prices, and today's signals (swing_view.py)."""
+    """Swing setups with full trade plans, and paper trading (swing_view.py)."""
     from stock_research import swing_view
     swing_view.render_swing()
 

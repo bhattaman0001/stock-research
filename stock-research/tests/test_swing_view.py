@@ -1,47 +1,40 @@
-"""The Swing page: selectors, records (bare and filtered), which filter does the work, the Nifty 500 checklist, tracking."""
+"""The Swing page: Setups (today's picks with the full plan and each strategy's record), Paper trades, How did the app do."""
 
 import json
 from contextlib import closing
+from datetime import datetime
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from stock_research import journal, swing, swing_jobs
+from stock_research import paper, swing_jobs, swing_setups as ss
 
 
-def _period(n, med, nifty):
-    return {"n": n, "win": 0.5, "median": med, "p10": -0.05, "p90": 0.07, "days": 2.0, "nifty_median": nifty}
+def _period(n, mean, nifty):
+    return {"n": n, "win": 0.4, "median": -0.01, "mean": mean, "p10": -0.05, "p90": 0.07, "days": 5.0, "nifty_median": nifty,
+            "nifty_mean": nifty}
 
 
-def _stats(key, edge, n=120):
-    s = {"periods": {"2016–2022": _period(400, 0.002, 0.001), "2023–today": _period(n, 0.006 if edge else -0.003, 0.001)},
-         "edge": edge, "shown": n >= 30}
+def _stats():
     with closing(swing_jobs._connect()) as conn, conn:
-        conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (key, "2026-12-29T18:00:00", json.dumps(s)))
+        for s in ss.STRATEGIES:
+            for h in ss.HOLDS:
+                st = {"periods": {"2016–2022": _period(400, -0.004, 0.001), "2023–today": _period(120, -0.003, 0.001)}, "edge": False, "shown": True}
+                conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (f"setup:{s}|{h}", "2026-12-30T18:00:00", json.dumps(st)))
 
 
-def _all_stats(edge_key=None):
-    for setup in swing.SETUPS:
-        for plan in swing.PLANS:
-            for hold in swing.HOLDS:
-                for v in ("bare", "filtered", *(f"without_{x}" for x in swing.FILTERS)):
-                    key = f"{setup}|{v}|{plan}|{hold}"
-                    _stats(key, key == edge_key)
+PICK = {"symbol": "ITC", "day": "2026-12-30", "strategy": "nr7", "rs": 0.9, "entry_ref": 400.0, "stop": 390.0, "target": 420.0, "rr": 2.0,
+        "quantity": 100, "at_risk": 1000.0, "hold": 10}
 
 
-def _row(symbol, setups=(), all_ok=True, rr=2.5):
-    d = {"industry": "Banks", "close": 200.0, "setups": list(setups), "checks": {x: all_ok for x in swing.FILTERS}, "all": all_ok,
-         "levels": {"support": {"stop": 192.0, "target": 220.0, "rr": rr}, "pivot": {"stop": 195.0, "target": 210.0, "rr": 2.0}},
-         "pp": 201.0, "r1": 210.0, "s1": 195.0}
+def _picks(*ps):
     with closing(swing_jobs._connect()) as conn, conn:
-        conn.execute("INSERT OR REPLACE INTO swing_checklist VALUES (?, ?, ?)", (symbol, "2026-12-29", json.dumps(d)))
+        conn.executemany("INSERT OR REPLACE INTO swing_picks VALUES (?, ?, ?, ?)", [(p["day"], p["symbol"], p["strategy"], json.dumps(p)) for p in ps])
 
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    monkeypatch.setattr(swing_jobs, "results_due_soon", lambda days=2, today=None, get=None: {})
-    monkeypatch.setattr(swing_jobs, "_nse_close", lambda symbol, day: None)
-    monkeypatch.setattr(swing_jobs, "_capital", lambda: 100_000.0)
+    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None: {"filled": 0, "closed": 0, "skipped": 0})
 
 
 def _app():
@@ -55,62 +48,52 @@ def _text(at):
     return " ".join([m.value for m in at.markdown] + [c.value for c in at.caption])
 
 
-def test_build_buttons_and_not_tested_note():
+def test_setups_table_has_the_full_plan_and_copy():
+    _stats(); _picks(PICK)
     at = _app().run()
-    labels = [b.label for b in at.button]
-    assert "Fetch delivery history" in labels and "Run the backtest" in labels and "Not tested yet" in _text(at)
-
-
-def test_hold_and_plan_selectors_default_to_2_days_and_support():
-    _all_stats(); _row("ITC")
-    at = _app().run()
-    assert at.segmented_control(key="swing_hold").value == "2 days"
-    assert at.segmented_control(key="swing_plan").value == "Support and resistance"
-
-
-def test_records_show_bare_and_filtered():
-    _all_stats(); _row("ITC")
-    rec = _app().run().table[0].value.to_string()
-    assert "Pullback in an uptrend" in rec and "with filters" in rec and "bare" in rec
-
-
-def test_attribution_table():
-    _all_stats(); _row("ITC")
-    at = _app().run()
-    assert "Which filter does the work" in _text(at)
-    assert "without India VIX below 20" in at.table[1].value.to_string()
-
-
-def test_checklist_table_has_levels_and_toggle_filters_rows():
-    _all_stats(); _row("ITC"); _row("TCS", all_ok=False)
-    at = _app().run()
+    assert not at.exception
     df = at.dataframe[0].value
-    assert {"Share", "Entry", "Stop", "Target", "Reward:risk", "Time limit", "PP", "R1", "S1"} <= set(df.columns)
-    assert set(df["Share"]) == {"ITC", "TCS"}
-    at.toggle(key="swing_only_all").set_value(True).run()
-    assert set(at.dataframe[0].value["Share"]) == {"ITC"}
+    assert {"Share", "Strategy", "Entry", "Stop", "Target", "Reward:risk", "Time limit", "Quantity", "₹ at risk", "Average (2023–)",
+            "Edge"} <= set(df.columns)
+    assert df["Share"].iloc[0] == "ITC" and df["Strategy"].iloc[0] == ss.NAMES["nr7"]
 
 
-def test_f6_unknown_shown_as_question_mark(monkeypatch):
-    monkeypatch.setattr(swing_jobs, "results_due_soon", lambda days=2, today=None, get=None: None)
-    _all_stats(); _row("ITC")
-    df = _app().run().dataframe[0].value
-    assert df["No results due"].iloc[0] == "?"
+def test_opening_the_page_records_todays_picks_once():
+    _stats(); _picks(PICK, PICK | {"symbol": "TCS"})
+    _app().run()
+    _app().run()
+    assert sorted((t["symbol"], t["strategy"]) for t in paper.trades()) == [("ITC", "nr7"), ("TCS", "nr7")]
 
 
-def test_signal_only_for_edge_variant_and_track_adds_to_journal():
-    _all_stats(edge_key="pullback|filtered|support|2"); _row("ITC", setups=["pullback"]); _row("TCS", setups=["breakout"])
+def test_paper_tab_is_marked_and_separate_from_holdings():
+    _stats(); _picks(PICK)
     at = _app().run()
-    assert "ITC" in _text(at) and any(b.key == "swing_track_ITC" for b in at.button)
-    assert not any(b.key == "swing_track_TCS" for b in at.button)
-    at.button(key="swing_track_ITC").click().run()
-    (e,) = journal.entries()
-    assert e["ident"] == "ITC" and e["app_call"].startswith("Swing")
-
-
-def test_how_to_read_and_limits():
-    _all_stats(); _row("ITC")
-    at = _app().run()
-    assert not at.exception, at.exception[0].value if at.exception else ""
     t = _text(at)
-    assert "PP = (high + low + close) ÷ 3" in t and "after-market order" in t and "delisted" in t
+    assert "PAPER" in t and "not your real holdings" in t.lower()
+    assert any(b.key == "paper_settle" for b in at.button)
+
+
+def test_report_compares_with_nifty_and_marks_too_few():
+    _stats(); _picks(PICK)
+    paper.record([PICK])
+    with closing(paper._connect()) as conn, conn:
+        conn.execute("UPDATE paper_trades SET status='closed', fill_day='2026-12-31', fill_price=400.2, exit_day='2027-01-04', "
+                     "exit_price=420, reason='TARGET', costs=30, pnl=1950")
+    at = _app().run()
+    t = _text(at)
+    assert "Nifty" in t and "too few trades to judge" in t.lower()
+
+
+def test_settle_runs_once_after_the_close(monkeypatch):
+    calls = []
+    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None: calls.append(1) or {"filled": 0, "closed": 0, "skipped": 0})
+    from stock_research import swing_view
+    monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 16, 0))
+    _stats(); _picks(PICK)
+    at = _app().run()
+    at.run()
+    assert len(calls) == 1
+    monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 11, 0))
+    calls.clear()
+    _app().run()
+    assert calls == []

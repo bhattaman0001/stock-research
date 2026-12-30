@@ -1,6 +1,6 @@
 """Paper trading: every pick saved once, settled with real daily prices after the close, never edited."""
 
-from datetime import date, datetime
+from datetime import datetime
 
 import pandas as pd
 import pytest
