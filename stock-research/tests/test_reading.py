@@ -304,14 +304,44 @@ def test_a_failing_share_is_noted_and_the_job_goes_on(monkeypatch):
     assert st["done"] == 2 and "BAD" in st["errors"][0] and "Ollama" in st["errors"][0]
 
 
-def test_the_sidebar_offers_reading_and_shows_progress(monkeypatch):
+def test_the_sidebar_shows_progress_but_no_reading_button(monkeypatch):
     from streamlit.testing.v1 import AppTest
     from stock_research import reading
     monkeypatch.setattr(reading, "status", lambda: {"running": True, "done": 1, "total": 3, "current": "ITC", "step": "Reading concall", "errors": []})
     at = AppTest.from_string("from stock_research import sidebar_tools\nsidebar_tools._reading_tool()", default_timeout=30).run()
     assert not at.exception
-    assert any("Read news and filings" in b.label for b in at.button)
+    assert not any("Read news and filings" in b.label for b in at.button)
     assert "1 of 3" in " ".join(str(p.value) + " " + str(getattr(p, "text", "")) for p in at.get("progress"))
+
+
+def test_each_auto_tick_reads_followed_shares_unless_already_reading(monkeypatch):
+    from stock_research import reading
+    started = []
+    monkeypatch.setattr(reading, "followed", lambda: ["ITC", "TCS"])
+    monkeypatch.setattr(reading, "start", lambda symbols, **k: started.append(symbols) or True)
+    monkeypatch.setattr(reading, "status", lambda: {"running": False})
+    reading.auto_tick()
+    monkeypatch.setattr(reading, "status", lambda: {"running": True})
+    reading.auto_tick()
+    monkeypatch.setattr(reading, "followed", lambda: [])
+    monkeypatch.setattr(reading, "status", lambda: {"running": False})
+    reading.auto_tick()
+    assert started == [["ITC", "TCS"]]
+
+
+from stock_research import reading as _reading_module
+REAL_ENSURE_AUTO = _reading_module.ensure_auto       # conftest turns the loop off for every test; this test checks the real one
+
+
+def test_the_auto_reader_starts_once_and_ticks_every_three_minutes(monkeypatch):
+    from stock_research import reading
+    monkeypatch.setattr(reading, "ensure_auto", REAL_ENSURE_AUTO)
+    loops = []
+    monkeypatch.setattr(reading, "_auto", {"started": False})
+    monkeypatch.setattr(reading.threading, "Thread", lambda target, name, daemon: type("T", (), {"start": lambda self: loops.append(name)})())
+    reading.ensure_auto()
+    reading.ensure_auto()
+    assert loops == ["auto-reading"] and reading.AUTO_EVERY == 180
 
 
 def test_the_card_carries_the_saved_reading_and_starts_a_new_one(monkeypatch):

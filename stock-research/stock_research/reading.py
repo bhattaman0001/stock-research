@@ -382,6 +382,35 @@ def start(symbols: list[str], ask=None, one=None) -> bool:
     return True
 
 
+AUTO_EVERY = 180                # seconds: how often the app checks for anything new to read while it runs
+_auto: dict = {"started": False}
+
+
+def auto_tick() -> None:
+    """Start reading the followed shares unless a reading job is already running. Shares already read today with no new
+    filings are skipped inside the job, so after the first pass a tick only fetches NSE's filing list."""
+    if not status()["running"] and (shares := followed()):
+        start(shares)
+
+
+def ensure_auto() -> None:
+    """Once per app process: a background loop that calls auto_tick every AUTO_EVERY seconds while the app is running."""
+    import time
+    with _lock:
+        if _auto["started"]:
+            return
+        _auto["started"] = True
+
+    def loop():
+        while True:
+            try:
+                auto_tick()
+            except Exception:
+                pass
+            time.sleep(AUTO_EVERY)
+    threading.Thread(target=loop, name="auto-reading", daemon=True).start()
+
+
 def status() -> dict:
     """{'running', 'done', 'total', 'current', 'step', 'errors', 'started'} of the reading job."""
     return {**_job, "errors": list(_job["errors"])}

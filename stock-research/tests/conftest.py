@@ -132,3 +132,5 @@ def no_background_reading(monkeypatch):
     """Building a card in a test never starts the model reading in the background."""
     from stock_research import research
     monkeypatch.setattr(research, "_start_reading", lambda symbols: False, raising=False)
+    from stock_research import reading
+    monkeypatch.setattr(reading, "ensure_auto", lambda: None)       # no automatic reading loop in tests

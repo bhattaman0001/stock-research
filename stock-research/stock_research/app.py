@@ -856,6 +856,8 @@ section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[
 
 
 def page_home() -> None:
+    from stock_research import reading
+    reading.ensure_auto()                               # new filings and news read in the background every 3 minutes
     st.session_state["_sig_n"] = 0
     st.html(SIGNAL_CSS)
     st.html(SIDEBAR_CSS)
