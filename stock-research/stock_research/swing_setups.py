@@ -17,6 +17,7 @@ import pandas as pd
 from stock_research import swing
 
 RS_TOP, RISK, MAX_SHARE, RR, HOLD = 0.70, 0.01, 0.20, 2.0, 10
+HOLDS = (10, 2)
 
 
 def prepare(df: pd.DataFrame) -> pd.DataFrame:
@@ -116,4 +117,33 @@ def today(frames: dict[str, pd.DataFrame], capital: float, hold: int = HOLD) -> 
             if bool(rule(ind).fillna(False).iloc[-1]):
                 out.append({"symbol": sym, "day": ind.index[-1].date().isoformat(), "strategy": key, "rs": float(ranks[sym].iloc[-1]),
                             **plan(last, key, capital, hold)})
+    return out
+
+
+def trades(ind: pd.DataFrame, signals: pd.Series, strategy: str, hold: int = HOLD, capital: float = 100_000.0) -> list[dict]:
+    """The trades the signals would have made, one at a time, with exactly the paper-trading rules (paper._walk): the plan from
+    the signal day, fill at the next open plus slippage, GAP_SKIP when the open is already past a level, stop first on a day
+    touching both, and the app's delivery charges on the planned quantity. Rows in swing.stats's shape; a trade still open
+    when the data ends is left out."""
+    from stock_research import paper, technicals
+    out, free_from = [], 0
+    days = list(ind.index)
+    for i in np.flatnonzero(signals.reindex(ind.index, fill_value=False).to_numpy()):
+        if i < free_from or i + 1 >= len(ind) or pd.isna(ind["atr"].iat[i]):
+            continue
+        p = plan(ind.iloc[i], strategy, capital, hold)
+        first = ind.iloc[i + 1]
+        if p["quantity"] <= 0 or first["open"] <= p["stop"] or first["open"] >= p["target"]:
+            continue                                   # GAP_SKIP: no trade, no cost
+        fill = float(first["open"]) * (1 + paper.SLIPPAGE)
+        ex = paper._walk(p, ind.iloc[i + 1:])
+        if not ex:
+            continue                                   # still open when the data ends
+        k = days.index(pd.Timestamp(ex["exit_day"]))
+        q = p["quantity"]
+        costs = technicals.charges_rupees(q * fill, q * ex["exit_price"])
+        out.append({"signal_date": days[i].date(), "entry_date": days[i + 1].date(), "entry": fill, "exit_date": days[k].date(),
+                    "exit": float(ex["exit_price"]), "reason": ex["reason"].lower(), "days": int(k - i),
+                    "ret": float((ex["exit_price"] - fill) / fill - costs / (q * fill))})
+        free_from = k + 1
     return out

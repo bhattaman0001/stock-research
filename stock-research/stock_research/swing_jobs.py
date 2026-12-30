@@ -181,6 +181,42 @@ def backtest(symbols=None, prices_fn=None, nifty=None, nifty_frame=None, vix=Non
     _job.update(done=len(frames))
 
 
+def setups_backtest(frames: dict | None = None, nifty: pd.Series | None = None, prices_fn=None, delivery_fn=None) -> None:
+    """Each Swing Setups strategy on Nifty 500 leaders, with the paper-trading rules, for each time limit: its record per period,
+    saved as 'setup:<strategy>|<hold>' (old Plan 7/8 rows are dropped)."""
+    from stock_research import market_data, swing_setups as ss
+    if frames is None:
+        prices_fn, delivery_fn = prices_fn or market_data.load_prices, delivery_fn or _delivery
+        frames = {}
+        for sym in _members():
+            df = prices_fn(sym)
+            if df is not None and len(df) > swing.YEAR:
+                dv = delivery_fn(sym)
+                frames[sym] = df.join(dv.rename("deliv_pct"), how="left") if len(dv) else df
+    nifty = nifty if nifty is not None else market_data.load_prices("^NSEI")["close"]
+    _job.update(total=len(frames), current="preparing")
+    prepared = {s: ss.prepare(df) for s, df in frames.items() if len(df) > swing.YEAR}
+    ranks = ss.rs_ranks(prepared)
+    found: dict[str, list] = {}
+    for n, (sym, ind) in enumerate(prepared.items()):
+        _job.update(done=n, current=sym)
+        lead = ss.leaders(ind, ranks[sym])
+        for key, rule in ss.STRATEGIES.items():
+            sig = rule(ind).fillna(False).astype(bool) & lead
+            for hold in ss.HOLDS:
+                found.setdefault(f"setup:{key}|{hold}", []).extend(ss.trades(ind, sig, key, hold))
+    at = datetime.now().isoformat(timespec="seconds")
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM swing_stats")
+        for key in (f"setup:{s}|{h}" for s in ss.STRATEGIES for h in ss.HOLDS):
+            conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (key, at, json.dumps(swing.stats(found.get(key, []), nifty))))
+    _job.update(done=len(prepared))
+
+
+def setups_backtest_start(**kw) -> bool:
+    return _start("backtest", lambda **k: setups_backtest(**k), **kw)
+
+
 def _start(kind: str, fn, **kw) -> bool:
     with _lock:
         if _job["running"]:

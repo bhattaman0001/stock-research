@@ -126,3 +126,42 @@ def test_only_last_day_signals_listed():
     assert {(p["symbol"], p["strategy"]) for p in picks} >= {("AAA", "nr7")}
     assert all(p["day"] == a.index[-1].date().isoformat() for p in picks)
     assert not any(p["symbol"] == "BBB" for p in picks)                               # weaker share: not a leader
+
+
+# ---- Task 4: records with the paper rules
+
+def test_backtest_uses_the_same_fill_rules_as_paper(monkeypatch):
+    from datetime import datetime
+    from stock_research import paper
+    df = _frame()
+    ind = ss.prepare(df)
+    i = len(df) - 6                                                                    # a signal 6 days before the end
+    sig = pd.Series(False, index=ind.index)
+    sig.iloc[i] = True
+    trades = ss.trades(ind, sig, "nr7", hold=3, capital=1_000_000)
+    assert len(trades) == 1
+    t = trades[0]
+    p = ss.plan(ind.iloc[i], "nr7", capital=1_000_000, hold=3)
+    paper.start(10_000_000.0)
+    paper.record([{"symbol": "X", "day": ind.index[i].date().isoformat(), "strategy": "nr7", **p}])
+    paper.settle(prices_fn=lambda s: df, now=datetime(2030, 1, 1))
+    pt = paper.trades()[0]
+    assert t["reason"].upper() == pt["reason"] and t["exit"] == pytest.approx(pt["exit_price"])
+    assert t["entry"] == pytest.approx(pt["fill_price"]) and t["ret"] == pytest.approx(pt["pnl"] / (pt["qty"] * pt["fill_price"]), abs=2e-4)
+
+
+def test_records_saved_for_each_strategy_and_hold():
+    from stock_research import swing_jobs
+    frames = {f"S{i}": _frame(seed=i, step=0.4 - 0.03 * i) for i in range(5)}
+    nifty = _frame(seed=9)["close"]
+    swing_jobs.setups_backtest(frames=frames, nifty=nifty)
+    keys = {r["key"] for r in swing_jobs.stats_rows()}
+    assert {f"setup:{s}|{h}" for s in ss.STRATEGIES for h in ss.HOLDS} <= keys
+
+
+def test_leader_filter_applied_in_the_test():
+    weak = _frame(step=-0.05, start=200)
+    ind = ss.prepare(weak)
+    lead = ss.leaders(ind, pd.Series(1.0, index=ind.index))
+    sig = ss.STRATEGIES["nr7"](ind).fillna(False) & lead
+    assert ss.trades(ind, sig, "nr7", hold=10) == []
