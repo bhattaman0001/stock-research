@@ -38,8 +38,11 @@ def _connect():
 
 
 def start(cash: float) -> None:
-    """Set the paper account's starting money (₹1 lakh unless you change it); trades already saved stay."""
+    """Set the paper account's starting money (₹1 lakh unless you change it). Fixed once trades exist: changing it would rewrite
+    past results and the size of trades already saved."""
     with closing(_connect()) as conn, conn:
+        if conn.execute("SELECT 1 FROM paper_trades LIMIT 1").fetchone():
+            raise ValueError("The starting money is fixed once paper trades exist.")
         conn.execute("INSERT OR REPLACE INTO paper_account VALUES (1, ?, COALESCE((SELECT started FROM paper_account WHERE id = 1), ?))",
                      (cash, datetime.now().isoformat(timespec="seconds")))
 
@@ -49,12 +52,26 @@ def trades() -> list[dict]:
         return [dict(zip(COLS, r)) for r in conn.execute(f"SELECT {', '.join(COLS)} FROM paper_trades ORDER BY id")]
 
 
-def record(picks: list[dict], source: str = "auto") -> int:
+def latest_session(now: datetime) -> str:
+    """The last trading day whose close has passed (today after 3:30 pm on a trading day, else the one before)."""
+    from datetime import timedelta
+    from stock_research import market_data
+    d = now.date() if now.time() >= CLOSE else now.date() - timedelta(days=1)
+    while not market_data._is_trading_day(d):
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def record(picks: list[dict], source: str = "auto", now: datetime | None = None) -> int:
     """Save picks as paper trades. One per share, strategy and day; none while the same share is still waiting or open in that
-    strategy. Returns how many were added."""
+    strategy. With `now`, only picks from the latest finished session: a pick saved after the next session has closed could be
+    settled on days already past, a trade nobody could have taken. Returns how many were added."""
     added = 0
+    fresh = latest_session(now) if now else None
     with closing(_connect()) as conn, conn:
         for p in picks:
+            if fresh and p["day"] < fresh:
+                continue
             busy = conn.execute("SELECT 1 FROM paper_trades WHERE symbol = ? AND strategy = ? AND status IN ('pending', 'open')",
                                 (p["symbol"], p["strategy"])).fetchone()
             if busy or not p.get("quantity"):
@@ -78,12 +95,12 @@ def _walk(t: dict, days: pd.DataFrame) -> dict:
     return {}
 
 
-def settle(prices_fn=None, now: datetime | None = None) -> dict:
+def settle(prices_fn=None, now: datetime | None = None, refresh_fn=None) -> dict:
     """Fill waiting trades and close open ones with the daily prices known now (today's bar only after 3:30 pm). Safe to run
     again: closed and skipped trades are never touched, and open ones are re-read from their fill day. {'filled', 'closed', 'skipped'}."""
-    if prices_fn is None:
-        from stock_research import market_data
-        prices_fn = market_data.load_prices
+    from stock_research import market_data
+    prices_fn = prices_fn or market_data.load_prices
+    refresh_fn = refresh_fn or market_data.refresh_prices
     now = now or datetime.now()
     done = {"filled": 0, "closed": 0, "skipped": 0}
     with closing(_connect()) as conn, conn:
@@ -92,14 +109,21 @@ def settle(prices_fn=None, now: datetime | None = None) -> dict:
             px = prices_fn(t["symbol"])
             if px is None or px.empty:
                 continue
+            since = px[px.index >= pd.Timestamp(t["day"])]
+            jump = (since["open"] / since["close"].shift(1)).dropna()
+            if len(jump) and ((jump < 0.55) | (jump > 1.8)).any():      # a split in prices added day by day: fetch them adjusted
+                refresh_fn(t["symbol"])
+                px = prices_fn(t["symbol"])
             px = px[(px.index.date < now.date()) | ((px.index.date == now.date()) & (now.time() >= CLOSE))]
             signal = pd.Timestamp(t["day"])
             if signal in px.index and t["entry_ref"]:
                 k = float(px.loc[signal, "close"]) / t["entry_ref"]
                 if abs(k - 1) > 0.02:                   # a split or bonus since the signal: scale the plan with the prices
                     t.update(entry_ref=t["entry_ref"] * k, stop=t["stop"] * k, target=t["target"] * k, qty=round(t["qty"] / k))
+                    if t["fill_price"]:
+                        t["fill_price"] *= k
             after = px[px.index > signal]
-            change = {"entry_ref": t["entry_ref"], "stop": t["stop"], "target": t["target"], "qty": t["qty"],
+            change = {"entry_ref": t["entry_ref"], "stop": t["stop"], "target": t["target"], "qty": t["qty"], "fill_price": t["fill_price"],
                       "last_close": float(px["close"].iloc[-1]) if len(px) else t["last_close"]}
             if t["status"] == "pending":
                 if after.empty:

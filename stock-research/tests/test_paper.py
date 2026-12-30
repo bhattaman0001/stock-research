@@ -134,3 +134,34 @@ def test_account_value_adds_every_trades_profit():
     open_gain = 100 * (101 - 100 * 1.0005)                                             # BBB: bought at 100.05, last close 101
     assert a["start"] == 100_000 and a["realised"] == pytest.approx(won) and a["open_gain"] == pytest.approx(open_gain)
     assert a["total"] == pytest.approx(100_000 + won + open_gain) and a["in_trades"] == pytest.approx(100 * 100 * 1.0005)
+
+
+# ---- review fixes
+
+def test_a_pick_from_an_older_session_is_not_recorded():
+    assert paper.record([_pick()], now=datetime(2026, 12, 29, 18, 0)) == 0           # 28th's pick after the 29th closed: too late
+    assert paper.record([_pick()], now=datetime(2026, 12, 29, 9, 0)) == 1            # before the 29th opens: still on time
+
+
+def test_a_split_after_the_fill_rescales_the_buy_price():
+    paper.record([_pick()])
+    _settle({"AAA": _px([(99, 101, 99, 100), (100, 103, 99, 102)])})
+    _settle({"AAA": _px([(49.5, 50.5, 49.5, 50), (50, 51.5, 49.5, 51), (51, 52, 50.5, 51.5)])})   # later re-adjusted for a 1:2 split
+    t = _trade()
+    assert t["status"] == "open" and t["qty"] == 200 and t["fill_price"] == pytest.approx(50 * 1.0005)
+
+
+def test_a_split_in_unadjusted_prices_is_refetched_not_a_stop():
+    paper.record([_pick()])
+    raw = _px([(99, 101, 99, 100), (100, 103, 99, 102), (51, 52, 50.5, 51.5)])          # day 3: the split, prices halve
+    fixed = _px([(49.5, 50.5, 49.5, 50), (50, 51.5, 49.5, 51), (51, 52, 50.5, 51.5)])
+    got = {"px": raw}
+    paper.settle(prices_fn=lambda s: got["px"], refresh_fn=lambda s: got.update(px=fixed), now=datetime(2027, 1, 8, 18, 0))
+    t = _trade()
+    assert t["status"] == "open" and t["qty"] == 200
+
+
+def test_starting_money_is_fixed_once_trades_exist():
+    paper.record([_pick()])
+    with pytest.raises(ValueError):
+        paper.start(50_000.0)

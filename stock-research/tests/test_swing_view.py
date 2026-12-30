@@ -34,7 +34,10 @@ def _picks(*ps):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None: {"filled": 0, "closed": 0, "skipped": 0})
+    from stock_research import swing_view
+    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None, refresh_fn=None: {"filled": 0, "closed": 0, "skipped": 0})
+    monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 16, 0))
+    monkeypatch.setattr(swing_view, "_update_open", lambda: None)
 
 
 def _app():
@@ -86,7 +89,7 @@ def test_report_compares_with_nifty_and_marks_too_few():
 
 def test_settle_runs_once_after_the_close(monkeypatch):
     calls = []
-    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None: calls.append(1) or {"filled": 0, "closed": 0, "skipped": 0})
+    monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None, refresh_fn=None: calls.append(1) or {"filled": 0, "closed": 0, "skipped": 0})
     from stock_research import swing_view
     monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 16, 0))
     _stats(); _picks(PICK)
@@ -97,3 +100,15 @@ def test_settle_runs_once_after_the_close(monkeypatch):
     calls.clear()
     _app().run()
     assert calls == []
+
+
+def test_an_old_saved_pick_is_not_recorded_later():
+    _stats(); _picks(PICK | {"day": "2026-12-24"})
+    _app().run()
+    assert paper.trades() == []
+
+
+def test_the_record_shown_is_for_the_picks_own_time_limit():
+    _stats(); _picks(PICK)
+    at = _app().run()
+    assert not any(sc.key == "swing_hold" for sc in at.get("segmented_control"))

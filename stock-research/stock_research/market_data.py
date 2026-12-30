@@ -188,9 +188,10 @@ def refresh_prices(symbol: str) -> int:
 
 
 def update_prices(symbol: str) -> int:
-    """Fetch only candles after what we already hold."""
+    """Fetch the candles from the last day we hold onward: that day again too, since one stored during market hours is only part
+    of the day and the full day must replace it."""
     last = last_date(symbol)
-    start = (last + timedelta(days=1)).date() if last is not None else (
+    start = last.date() if last is not None else (
         date.today() - timedelta(days=365 * config.YEARS_OF_HISTORY))
     if start > date.today():
         return 0

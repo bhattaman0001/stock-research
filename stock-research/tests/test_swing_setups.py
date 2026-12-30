@@ -186,3 +186,51 @@ def test_finding_setups_first_fetches_recent_delivery_days(monkeypatch):
     monkeypatch.setattr(swing_jobs, "_members", lambda: {})
     swing_jobs.setups_backtest(nifty=_frame(seed=9)["close"])
     assert asked == [swing_jobs.RECENT_DELIVERY_DAYS]
+
+
+# ---- review fixes: picks only from the latest finished session
+
+def _nr7_last(df):
+    df = df.copy()
+    df.iloc[-1, df.columns.get_loc("high")] = df["close"].iloc[-1] + 0.1
+    df.iloc[-1, df.columns.get_loc("low")] = df["close"].iloc[-1] - 0.1
+    return df
+
+
+def test_a_share_whose_prices_stopped_is_not_a_pick():
+    from datetime import datetime
+    fresh, stale = _frame(seed=1), _nr7_last(_frame())
+    stale = _nr7_last(stale.iloc[:-3])                                                # its prices stopped 3 days earlier
+    picks = ss.today({"OLD": stale, "NEW": fresh}, capital=100_000, now=datetime(2030, 1, 1))
+    assert not any(p["symbol"] == "OLD" for p in picks)
+
+
+def test_todays_bar_is_ignored_before_the_close():
+    from datetime import datetime
+    df = _nr7_last(_frame())
+    last = df.index[-1]
+    picks = ss.today({"AAA": df, "BBB": _frame(step=0.1, seed=3)}, capital=100_000, now=datetime(last.year, last.month, last.day, 11, 0))
+    assert all(p["day"] < last.date().isoformat() for p in picks)
+
+
+def test_a_pick_with_no_quantity_is_not_listed():
+    df = _nr7_last(_frame(start=30000, step=60))                                       # a ₹30,000+ share
+    from datetime import datetime
+    picks = ss.today({"DEAR": df, "BBB": _frame(step=0.1, seed=3)}, capital=100_000, now=datetime(2030, 1, 1))
+    assert not any(p["symbol"] == "DEAR" for p in picks)                              # 20% of ₹1 lakh cannot buy one share
+
+
+def test_an_expensive_share_still_counts_in_the_record():
+    df = _frame(start=30000, step=60)
+    ind = ss.prepare(df)
+    sig = pd.Series(False, index=ind.index)
+    sig.iloc[len(df) - 6] = True
+    assert len(ss.trades(ind, sig, "nr7", hold=3)) == 1
+
+
+def test_strength_is_ranked_only_on_days_most_shares_have():
+    a, b, c = _frame(step=0.4), _frame(step=0.3, seed=1), _frame(step=0.2, seed=2)
+    extra = pd.DataFrame(a.iloc[[-1]].to_numpy(), columns=a.columns, index=[a.index[-1] + pd.Timedelta(days=1)])
+    lone = pd.concat([c, extra * 0 + c.iloc[-1].to_numpy()])                          # a stray extra day only this share has
+    ranks = ss.rs_ranks({k: ss.prepare(v) for k, v in {"A": a, "B": b, "C": lone}.items()})
+    assert pd.isna(ranks["C"].iloc[-1])

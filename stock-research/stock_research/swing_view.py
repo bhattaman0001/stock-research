@@ -22,11 +22,23 @@ def _records() -> dict:
     return {r["key"]: r["stats"] for r in swing_jobs.stats_rows() if r["key"].startswith("setup:")}
 
 
+def _update_open() -> None:
+    """Fetch the latest prices of shares with waiting or open paper trades, so settling uses today's close."""
+    from stock_research import market_data
+    for sym in {t["symbol"] for t in paper.trades() if t["status"] in ("pending", "open")}:
+        try:
+            market_data.update_prices(sym)
+        except Exception:
+            pass
+
+
 def _settle_and_record(picks: list[dict]) -> None:
-    """Save today's picks as paper trades (once), and settle open ones once a day after the close."""
-    paper.record(picks)
+    """Save today's picks as paper trades (once, and only from the latest finished session), and settle open ones once a day
+    after the close, with fresh prices."""
     now = _now()
+    paper.record(picks, now=now)
     if (now.time() >= paper.CLOSE or now.weekday() >= 5) and st.session_state.get("paper_settled") != now.date().isoformat():
+        _update_open()
         paper.settle(now=now)
         st.session_state["paper_settled"] = now.date().isoformat()
 
@@ -55,8 +67,6 @@ def _build_line() -> None:
 
 def _setups_tab(picks: list[dict], records: dict) -> None:
     from stock_research.sidebar_tools import _copyable
-    hold = int((st.segmented_control("Record for a time limit of", ["10 days", "2 days"], default="10 days", key="swing_hold")
-                or "10 days").split()[0])
     if not picks:
         st.caption("No setups saved yet: press Find today's setups after the close.")
         return
@@ -64,7 +74,7 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
                 "top 30% by 12-month return). Each is saved as a paper trade.")
     rows = []
     for p in picks:
-        rec = records.get(f"setup:{p['strategy']}|{hold}", {})
+        rec = records.get(f"setup:{p['strategy']}|{p['hold']}", {})
         new = (rec.get("periods") or {}).get("2023–today", {})
         rows.append({"Share": p["symbol"], "Strategy": ss.NAMES[p["strategy"]], "Entry": p["entry_ref"], "Stop": p["stop"],
                      "Target": p["target"], "Reward:risk": p["rr"], "Time limit": f"{p['hold']} days", "Quantity": p["quantity"],
@@ -98,10 +108,11 @@ def _paper_tab() -> None:
                      help="Check waiting and open paper trades against real prices (today's only after 3:30 pm)."):
             done = paper.settle(now=_now())
             st.toast(f"Filled {done['filled']}, closed {done['closed']}, skipped {done['skipped']}.", icon=":material/fact_check:")
-        cash = st.number_input("Starting money (₹)", min_value=10_000, value=int(a["start"]), step=10_000, key="paper_start")
-        if cash != int(a["start"]) and st.button("Set", key="paper_set_start"):
-            paper.start(float(cash))
-            st.rerun()
+        if not paper.trades():                          # fixed once trades exist, so past results are never rewritten
+            cash = st.number_input("Starting money (₹)", min_value=10_000, value=int(a["start"]), step=10_000, key="paper_start")
+            if cash != int(a["start"]) and st.button("Set", key="paper_set_start"):
+                paper.start(float(cash))
+                st.rerun()
     ts = paper.trades()
     if not ts:
         st.caption("No paper trades yet.")
@@ -122,10 +133,9 @@ def _nifty_since(day: str | None) -> float | None:
     n = market_data.load_prices("^NSEI")
     if n is None or n.empty:
         return None
-    n = n["close"]
     n.index = pd.to_datetime(n.index)
-    before = n[n.index <= pd.Timestamp(day)]
-    return float(n.iloc[-1] / before.iloc[-1] - 1) if len(before) else None
+    start = n[n.index >= pd.Timestamp(day)]
+    return float(n["close"].iloc[-1] / start["open"].iloc[0] - 1) if len(start) else None   # from the first fill day's open, like the trades
 
 
 def _report_tab() -> None:

@@ -36,7 +36,8 @@ def prepare(df: pd.DataFrame) -> pd.DataFrame:
 def rs_ranks(prepared: dict[str, pd.DataFrame]) -> dict[str, pd.Series]:
     """Each share's 12-month return as a percentile among all shares that day (1.0 = strongest)."""
     rets = pd.DataFrame({s: d["ret252"] for s, d in prepared.items()})
-    ranks = rets.rank(axis=1, pct=True)
+    count = rets.notna().sum(axis=1)
+    ranks = rets.rank(axis=1, pct=True).where(count >= count.max() / 2)   # a day only a few shares have is not ranked
     return {s: ranks[s].reindex(d.index) for s, d in prepared.items()}
 
 
@@ -104,26 +105,45 @@ def plan(row: pd.Series, strategy: str, capital: float, hold: int = HOLD) -> dic
             "quantity": qty, "at_risk": round(qty * risk, 2), "hold": hold}
 
 
-def today(frames: dict[str, pd.DataFrame], capital: float, hold: int = HOLD) -> list[dict]:
-    """One row per leader and setup matching on its last day: symbol, day, strategy and the trade plan."""
-    prepared = {s: prepare(df) for s, df in frames.items() if len(df) > swing.YEAR}
+def finished(frames: dict[str, pd.DataFrame], now=None) -> dict[str, pd.DataFrame]:
+    """Only finished days (today's bar only after 3:30 pm) and only shares whose last finished day is the latest one: a share
+    whose prices stopped, or a half-finished day, never becomes today's pick."""
+    from datetime import datetime
+    from stock_research import paper
+    now = now or datetime.now()
+    keep = {}
+    for s, df in frames.items():
+        d = df.index.date
+        keep[s] = df[(d < now.date()) | ((d == now.date()) & (now.time() >= paper.CLOSE))]
+    latest = max((df.index[-1] for df in keep.values() if len(df)), default=None)
+    return {s: df for s, df in keep.items() if len(df) and df.index[-1] == latest}
+
+
+def today(frames: dict[str, pd.DataFrame], capital: float, hold: int = HOLD, now=None) -> list[dict]:
+    """One row per leader and setup matching on the latest finished day: symbol, day, strategy and the trade plan."""
+    prepared = {s: prepare(df) for s, df in finished(frames, now).items() if len(df) > swing.YEAR}
     ranks = rs_ranks(prepared)
     out = []
     for sym, ind in prepared.items():
         last = ind.iloc[-1]
         if not leaders(ind, ranks[sym]).iloc[-1] or pd.isna(last["atr"]):
             continue
+        if last["atr"] <= 0:
+            continue
         for key, rule in STRATEGIES.items():
             if bool(rule(ind).fillna(False).iloc[-1]):
-                out.append({"symbol": sym, "day": ind.index[-1].date().isoformat(), "strategy": key, "rs": float(ranks[sym].iloc[-1]),
-                            **plan(last, key, capital, hold)})
+                p = plan(last, key, capital, hold)
+                if p["quantity"] > 0:                   # 20% of the account cannot buy one share: no trade to show
+                    out.append({"symbol": sym, "day": ind.index[-1].date().isoformat(), "strategy": key,
+                                "rs": float(ranks[sym].iloc[-1]), **p})
     return out
 
 
-def trades(ind: pd.DataFrame, signals: pd.Series, strategy: str, hold: int = HOLD, capital: float = 100_000.0) -> list[dict]:
+def trades(ind: pd.DataFrame, signals: pd.Series, strategy: str, hold: int = HOLD, capital: float = 1_000_000.0) -> list[dict]:
     """The trades the signals would have made, one at a time, with exactly the paper-trading rules (paper._walk): the plan from
     the signal day, fill at the next open plus slippage, GAP_SKIP when the open is already past a level, stop first on a day
-    touching both, and the app's delivery charges on the planned quantity. Rows in swing.stats's shape; a trade still open
+    touching both, and the app's delivery charges on the planned quantity (₹10 lakh of capital by default, so a share costing
+    over ₹20,000 still counts). Rows in swing.stats's shape; a trade still open
     when the data ends is left out."""
     from stock_research import paper, technicals
     out, free_from = [], 0

@@ -126,6 +126,7 @@ def setups_backtest(frames: dict | None = None, nifty: pd.Series | None = None, 
         conn.execute("DELETE FROM swing_stats")
         for key in (f"setup:{s}|{h}" for s in ss.STRATEGIES for h in ss.HOLDS):
             conn.execute("INSERT OR REPLACE INTO swing_stats VALUES (?, ?, ?)", (key, at, json.dumps(swing.stats(found.get(key, []), nifty))))
+    paper.record(today, now=datetime.now())             # saved as paper trades now, before the next session opens
     _job.update(done=len(prepared))
 
 
