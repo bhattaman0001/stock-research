@@ -128,3 +128,41 @@ def test_month_verdicts():
     v = {r["strategy"]: practice.verdict(r, replay_avg_r=0.1) for r in rows}
     assert v == {"orb": "Worked sensibly", "pdh": "Promising, keep testing", "vwap": "Did not work", "nr7": "Did not work"}
     assert practice.verdict(rows[0], replay_avg_r=-0.1) == "Promising, keep testing"
+
+
+# ---- Task 4: background checker and the 60-day test
+
+_REAL_ENSURE = practice.ensure_checker                                                 # saved before conftest turns it off
+
+
+def test_checker_starts_once():
+    started = []
+    practice._checker["started"] = False
+    _REAL_ENSURE(spawn=lambda fn: started.append(fn))
+    _REAL_ENSURE(spawn=lambda fn: started.append(fn))
+    assert len(started) == 1
+
+
+def test_checker_waits_10_seconds_in_market_hours_else_10_minutes():
+    assert practice.wait_seconds(datetime(2026, 12, 31, 11, 0)) == 10
+    assert practice.wait_seconds(datetime(2026, 12, 31, 18, 0)) == 600
+    assert practice.wait_seconds(datetime(2027, 1, 2, 11, 0)) == 600                    # Saturday
+
+
+def test_checker_settles_open_days():
+    _, daily = _book()
+    out = practice.checker_tick(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    assert out["checked"] > 0
+    assert all(p["status"] != "waiting" for p in practice.plans(DAY) if p["kind"] == "intraday")
+
+
+def test_replay_test_saves_a_record_per_strategy():
+    days = pd.bdate_range(end="2026-12-30", periods=5)
+    five = pd.concat([_bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 103, 100.7, 102.9)])
+                      .set_axis(pd.date_range(f"{d.date()} 09:15", f"{d.date()} 15:29", freq="1min")) for d in days])
+    daily = _frame(seed=1)
+    daily.index = pd.bdate_range(end="2026-12-30", periods=len(daily))
+    out = practice.replay_test(["ABC"], bars_fn=lambda s: five, daily_fn=lambda s: daily)
+    assert set(out) == set(it.STRATEGIES)
+    assert out["orb"]["trades"] == 5 and out["orb"]["avg_r"] > 0
+    assert practice.replay_record() == out

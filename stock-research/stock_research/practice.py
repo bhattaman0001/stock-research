@@ -174,3 +174,89 @@ def month() -> dict:
     """{'planned_days', 'of': 30, 'first', 'last'}."""
     ds = days()
     return {"planned_days": len(ds), "of": MONTH_DAYS, "first": ds[0]["day"] if ds else None, "last": ds[-1]["day"] if ds else None}
+
+
+# ---- the background checker: every 10 seconds in market hours, every 10 minutes otherwise, while the app runs
+
+import threading
+
+CHECK_OPEN, CHECK_CLOSED = 10, 600
+_checker: dict = {"started": False}
+_checker_lock = threading.Lock()
+
+
+def wait_seconds(now: datetime) -> int:
+    return CHECK_OPEN if now.weekday() < 5 and OPEN <= now.time() < CLOSE else CHECK_CLOSED
+
+
+def checker_tick(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict | None:
+    """Settle the unfinished plans, if any. Intraday bars are fetched fresh until the day is complete, then read from the saved copy."""
+    if any(p["status"] not in FINAL for p in plans()):
+        return settle(now, bars_fn, daily_fn)
+    return None
+
+
+def ensure_checker(spawn=None) -> None:
+    """Once per app process: start the background loop that keeps the practice plans moving."""
+    import time
+    with _checker_lock:
+        if _checker["started"]:
+            return
+        _checker["started"] = True
+
+    def loop():
+        while True:
+            try:
+                checker_tick()
+            except Exception:
+                pass
+            time.sleep(wait_seconds(datetime.now()))
+    (spawn or (lambda fn: threading.Thread(target=fn, name="practice-checker", daemon=True).start()))(loop)
+
+
+# ---- the 60-day test: each intraday strategy on Yahoo's last 60 days of 5-minute bars, the scoreboard's starting record
+
+_REPLAY_SCHEMA = "CREATE TABLE IF NOT EXISTS practice_replay (strategy TEXT PRIMARY KEY, stats TEXT)"
+
+
+def _yahoo_5m(symbol: str) -> pd.DataFrame:
+    import yfinance as yf
+    d = yf.Ticker(f"{symbol}.NS").history(interval="5m", period="60d")
+    if d.empty:
+        return d
+    d.index = d.index.tz_convert("Asia/Kolkata").tz_localize(None)
+    return d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]
+
+
+def replay_test(symbols: list[str], bars_fn=None, daily_fn=None, capital: float = 1_000_000) -> dict:
+    """{strategy: {trades, wins, avg_r, worst_r, days}} over every day in the bars, plans made from the daily prices before each
+    day. Saved, replacing the previous record."""
+    from stock_research import market_data
+    bars_fn, daily_fn = bars_fn or _yahoo_5m, daily_fn or market_data.load_prices
+    rs: dict[str, list[float]] = {k: [] for k in intraday.STRATEGIES}
+    n_days = 0
+    for sym in symbols:
+        b, daily = bars_fn(sym), daily_fn(sym)
+        if b is None or b.empty or daily is None or daily.empty:
+            continue
+        daily.index = pd.to_datetime(daily.index)
+        for day, bars in b.groupby(b.index.date):
+            prior = _before(daily, day)
+            if len(prior) < 20:
+                continue
+            n_days += 1
+            for p in intraday.plans(sym, prior, capital):
+                res = intraday.replay(p, bars, p["prev_close"])
+                if res["status"] in ("target", "stop", "time") and res["r"] is not None:
+                    rs[p["strategy"]].append(res["r"])
+    out = {k: {"trades": len(v), "wins": sum(r > 0 for r in v), "avg_r": sum(v) / len(v) if v else None,
+               "worst_r": min(v) if v else None, "days": n_days} for k, v in rs.items()}
+    with closing(storage.connect(_REPLAY_SCHEMA)) as conn, conn:
+        conn.execute("DELETE FROM practice_replay")
+        conn.executemany("INSERT INTO practice_replay VALUES (?, ?)", [(k, json.dumps(v)) for k, v in out.items()])
+    return out
+
+
+def replay_record() -> dict:
+    with closing(storage.connect(_REPLAY_SCHEMA)) as conn:
+        return {k: json.loads(v) for k, v in conn.execute("SELECT strategy, stats FROM practice_replay")}
