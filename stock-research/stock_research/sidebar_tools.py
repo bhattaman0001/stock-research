@@ -264,12 +264,15 @@ def _on_copy(state_key: str, values: list[str]) -> None:
 
 
 def _copyable(df: pd.DataFrame, key: str, values: list[str], **kw) -> None:
-    """A table led by a Copy column: each button shows what it copies (an NSE symbol or a name) and puts it on the clipboard."""
+    """A table whose first column copies: each button shows what it copies (an NSE symbol or a name) and puts it on the clipboard.
+    When the first column already holds exactly those values it becomes the button; otherwise a Copy column is put in front."""
     df = df.copy()
-    df.insert(0, "Copy", values)
+    col = df.columns[0] if len(df.columns) and list(df.iloc[:, 0].astype(str)) == list(values) else "Copy"
+    if col == "Copy":
+        df.insert(0, "Copy", values)
     config = dict(kw.pop("column_config", None) or {})
-    config["Copy"] = st.column_config.ButtonColumn("Copy", help="Copy to this Mac's clipboard", type="tertiary", pinned=True,
-                                                   on_click=_on_copy, args=(f"{key}_copy", values), key=f"{key}_copy")
+    config[col] = st.column_config.ButtonColumn(col, help="Click to copy to this Mac's clipboard", type="tertiary", pinned=True,
+                                                on_click=_on_copy, args=(f"{key}_copy", values), key=f"{key}_copy")
     st.dataframe(df, key=key, hide_index=True, width="stretch", column_config=config, **kw)
 
 

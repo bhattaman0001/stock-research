@@ -105,5 +105,21 @@ def test_tables_lead_with_a_copy_column_and_names_no_longer_open_anything(monkey
     monkeypatch.setattr(market_data, "_nse_etf_rows", lambda: ETF_ROWS)
     sidebar_tools._etf_list.clear()
     df = _tab("_etfs_tab").dataframe[0].value
-    assert df.columns[0] == "Copy" and set(df["Copy"]) == {r["symbol"] for r in ETF_ROWS}
+    assert df.columns[0] == "ETF" and "Copy" not in df.columns                       # the symbol column is itself the copy button
+    assert set(df["ETF"]) == {r["symbol"] for r in ETF_ROWS}
     assert not hasattr(sidebar_tools, "_open_full") and not hasattr(sidebar_tools, "_clickable")
+
+
+
+def test_a_table_whose_name_differs_from_the_copied_symbol_keeps_a_copy_column(monkeypatch):
+    from datetime import date
+    from stock_research import sidebar_tools
+    rows = [{"symbol": "B1", "name": "Same Issuer Ltd", "series": "AA", "rating": "AA", "ytm": 0.09, "after_tax": 6.2, "spread": 0.02,
+             "matures": date(2029, 6, 25), "minimum": 1000.0, "traded": 5e5, "thin": False, "call": "Buy"}]
+    monkeypatch.setattr(discover, "bonds", lambda slab, gsec: {"rows": rows, "left_out": {}})
+    sidebar_tools._bond_list.clear()
+    def run():
+        from stock_research import sidebar_tools
+        sidebar_tools._bonds_tab(30.0, 0.07)
+    df = AppTest.from_function(run, default_timeout=30).run().dataframe[0].value
+    assert list(df.columns[:2]) == ["Copy", "Borrower"] and df["Copy"].iloc[0] == "B1"
