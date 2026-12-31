@@ -71,7 +71,11 @@ def _plans_tables(ps: list[dict], where: str) -> None:
     for kind, title in (("intraday", "Intraday: bought and sold the same day"),
                         ("swing", "Swing: RSI(2) pullback, held until it closes above its 5-day average")):
         st.markdown(f"#### {title}")
-        _table([p for p in ps if p["kind"] == kind], f"practice_{where}_{kind}")
+        rows = [p for p in ps if p["kind"] == kind]
+        if kind == "swing" and not rows:
+            st.caption("No RSI(2) signal on the last close, so no swing trade for this day.")
+        else:
+            _table(rows, f"practice_{where}_{kind}")
 
 
 @st.fragment(run_every=10)

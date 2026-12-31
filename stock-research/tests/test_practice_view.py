@@ -107,3 +107,13 @@ def test_every_practice_table_shows_empty_cells_blank_not_none():
     _book()
     at = _app().run()
     assert at.dataframe and all(d.proto.HasField("placeholder") and d.proto.placeholder == "" for d in at.dataframe)
+
+
+def test_a_day_with_no_rsi2_signal_says_so_instead_of_an_empty_table():
+    from tests.test_practice import _frame
+    import pandas as pd
+    d = _frame(); d.index = pd.bdate_range(end="2026-12-30", periods=len(d))
+    practice.plan_day(DAY, ["I1"], [], daily_fn=lambda s: d, capital=100_000, now=datetime(2026, 12, 31, 8, 0))
+    at = _app().run()
+    assert "No RSI(2) signal on the last close, so no swing trade for this day." in _text(at)
+    assert sum("Entry rule" in d.value.columns for d in at.dataframe) == 1             # only the intraday plan table
