@@ -149,7 +149,7 @@ def test_momentum_start_buys_the_top_30_equally_and_keeps_the_rest_as_cash():
     assert len(st["holdings"]) == 30 and st["cash"] >= 0             # whole shares only: some cash is left over
     top = set(tested.momentum_scores(frames, pd.Timestamp("2026-12-31")).index[:30])
     assert {h["symbol"] for h in st["holdings"]} == top
-    assert st["value"] == pytest.approx(100_000, rel=0.01) and st["next_rebalance"] == "2027-06-01"
+    assert st["value"] == pytest.approx(tested.MOM_CAPITAL, rel=0.01) and st["next_rebalance"] == "2027-06-01"
     with pytest.raises(ValueError):
         tested.momentum_start(frames, datetime(2026, 12, 31, 18, 0))
 
@@ -184,3 +184,10 @@ def test_rebalance_sells_a_held_share_that_left_the_index_at_its_own_saved_price
     assert tested.momentum_check(later, datetime(2027, 6, 4, 18, 0))["rebalanced"] == "2027-06-01"
     st = tested.momentum_status(later, later["S1"]["close"])
     assert gone not in {h["symbol"] for h in st["holdings"]}
+
+
+def test_momentum_paper_portfolio_starts_with_10_lakh():
+    frames = _universe()
+    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    st = tested.momentum_status(frames, frames["S1"]["close"])
+    assert tested.MOM_CAPITAL == 1_000_000 and st["value"] == pytest.approx(1_000_000, rel=0.01)

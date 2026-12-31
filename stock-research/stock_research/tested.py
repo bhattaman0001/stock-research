@@ -62,6 +62,7 @@ def rsi2_trades(df: pd.DataFrame, capital: float = 100_000.0) -> list[dict]:
 MOM_TOP = 30
 MOM_Z_CAP = 3.0
 MOM_MIN_DAYS = 252             # a year of prices before a share can be scored
+MOM_CAPITAL = 1_000_000.0      # the paper portfolio: ₹10 lakh, so ₹33,000 a share buys whole shares of nearly every member
 _SIX, _YEAR = 126, 252
 
 
@@ -251,7 +252,7 @@ def _book() -> tuple[dict, dict]:
     return dict(zip(("started", "capital", "cash", "last_rebalance"), meta)), {s: {"qty": q, "price": p, "day": d} for s, q, p, d in rows}
 
 
-def momentum_start(frames: dict[str, pd.DataFrame], now, capital: float = 100_000.0) -> dict:
+def momentum_start(frames: dict[str, pd.DataFrame], now, capital: float = MOM_CAPITAL) -> dict:
     """Buy the 30 best-scored shares equally at the last finished close. Refused if the portfolio is already running."""
     from contextlib import closing
     if _book()[0]:
