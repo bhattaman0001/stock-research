@@ -120,6 +120,8 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
     st.caption("Entry is the last close: an order placed after the close fills at the next open. Quantity risks 1% of the paper "
                "account at the stop, with at most the whole account in one trade. The record is each strategy on 10 years of Nifty 500 leaders "
                "with the paper-trading rules and costs; Edge means its average trade since 2023 beat Nifty's over the same days.")
+    st.caption("These six are signals from traders, our own exit rule, lost money in our 10-year test: kept for comparison "
+               "until you decide to remove them. See Tested strategies for published rules.")
     st.caption("Limits: only today's Nifty 500 shares were tested (companies that left the index are missing); daily prices cannot "
                "show whether the stop or the target came first on a day that touched both (the stop is counted). Not advice.")
 
@@ -247,13 +249,116 @@ def _report_tab() -> None:
     st.caption(f"A strategy needs about {swing.MIN_TRADES} closed paper trades (too few trades to judge before that), usually 1 to 3 months.")
 
 
+# ---------------------------------------------------------------- Tested strategies
+
+SOURCES = {"rsi2": "Larry Connors & Cesar Alvarez, Short Term Trading Strategies That Work (2008). The effect behind it, sharp "
+                   "short falls bouncing back, is replicated (Jegadeesh 1990, Lehmann 1990); the exact rules come from a course seller.",
+           "momentum": "NSE's Nifty200 Momentum 30 index method, followed by real ETFs since 2020; momentum itself is the best-replicated "
+                       "effect in markets (Jegadeesh & Titman 1993)."}
+TESTED_NAMES = {"rsi2": "RSI(2) pullback", "momentum": "Momentum (Nifty200 Momentum 30 rules)"}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _tested_frames() -> tuple[dict, pd.Series]:
+    """Saved daily prices of the Nifty 200 and the Nifty 50 (no download)."""
+    from stock_research import market_data, scanner
+    frames = {}
+    for m in scanner.members("nifty200"):
+        df = market_data.load_prices(m["symbol"])
+        if df is not None and not df.empty:
+            frames[m["symbol"]] = df.set_axis(pd.to_datetime(df.index))
+    n = market_data.load_prices("^NSEI")
+    return frames, (n.set_axis(pd.to_datetime(n.index))["close"] if n is not None and not n.empty else pd.Series(dtype=float))
+
+
+def _tested_rows(rec: dict) -> list[dict]:
+    rows = []
+    for period in ("2016–2022", "2023–today"):
+        r = (rec.get("rsi2") or {}).get("periods", {}).get(period) or {}
+        rows.append({"Strategy": TESTED_NAMES["rsi2"], "Period": period, "Trades": r.get("n"), "Won": r.get("win"),
+                     "Result": r.get("mean"), "Nifty, same days": r.get("nifty_mean"), "Worst fall": (rec.get("rsi2") or {}).get("worst"),
+                     "Measured as": "average trade after charges"})
+    for period in ("2016–2022", "2023–today"):
+        m = (rec.get("momentum") or {}).get("periods", {}).get(period) or {}
+        rows.append({"Strategy": TESTED_NAMES["momentum"], "Period": period, "Trades": None, "Won": None, "Result": m.get("cagr"),
+                     "Nifty, same days": m.get("nifty_cagr"), "Worst fall": m.get("worst"), "Measured as": "yearly return after charges"})
+    return rows
+
+
+def _tested_tab() -> None:
+    from stock_research import tested
+    st.markdown("Two **published** strategies, copied rule for rule with no tuning, and tested **once** on 10 years of Nifty 200 "
+                "prices with Indian charges. Our test answers one question: do they survive Indian shares and costs?")
+    for key in ("rsi2", "momentum"):
+        st.caption(f"**{TESTED_NAMES[key]}** · {SOURCES[key]}")
+    rec = tested.record()
+    job = swing_jobs.status()
+    if job["running"] and job["kind"] == "tested":
+        st.info("Running the 10-year test: about a few minutes. Reopen the page to see it.", icon=":material/hourglass_top:")
+    elif not rec:
+        st.info("Not tested yet.", icon=":material/science:")
+        if st.button("Run the 10-year test", icon=":material/play_arrow:", key="tested_run", type="primary"):
+            swing_jobs.tested_start()
+            st.rerun()
+    if rec:
+        pct = st.column_config.NumberColumn(format="percent")
+        st.dataframe(pd.DataFrame(_tested_rows(rec)), hide_index=True, width="stretch",
+                     column_config={"Won": pct, "Result": pct, "Nifty, same days": pct, "Worst fall": pct})
+        for key in ("rsi2", "momentum"):
+            ok = (rec.get(key) or {}).get("passed")
+            (st.success if ok else st.warning)(f"{TESTED_NAMES[key]}: " + ("Passed: beat the Nifty after charges in both periods."
+                                               if ok else "Did not survive Indian costs: it did not beat the Nifty in both periods."))
+        st.caption(f"Tested {rec['rsi2']['at'][:10]}. RSI(2): pass needs a positive average trade that beats the Nifty over the same "
+                   "days in both periods; its worst fall is the deepest drop of any trade while held. Momentum: pass needs a higher "
+                   "return than the Nifty in both periods.")
+    frames, nifty = _tested_frames()
+    st.markdown("#### RSI(2) pullback signals on the last close")
+    fired = sorted(s for s, df in frames.items() if len(df) >= tested.RSI2_MIN_DAYS and bool(tested.rsi2_signals(df).iat[-1]))
+    st.markdown(", ".join(fired) if fired else "None on the last close.")
+    st.markdown("#### Momentum paper portfolio")
+    _momentum(frames, nifty)
+    st.caption("Limits: only today's index members were tested (companies that left the index, often the losers, are missing), so "
+               "results look somewhat better than reality. Momentum here uses equal weight, not NSE's free-float weights, and can "
+               "crash when markets rebound sharply. RSI(2) has no stop, so a rare loss can be large. Results are before tax. This is "
+               "research, not advice: I am not a licensed advisor.")
+
+
+def _momentum(frames: dict, nifty: pd.Series) -> None:
+    from stock_research import tested
+    if frames:
+        tested.momentum_check(frames, _now())
+    status = tested.momentum_status(frames, nifty)
+    if not status:
+        st.caption("A paper portfolio of the 30 best-scored Nifty 200 shares (₹1 lakh, equal amounts), rebalanced on the first trading "
+                   "day of June and December. Not your real holdings; no orders are placed.")
+        if frames and st.button("Start the momentum portfolio", icon=":material/rocket_launch:", key="momentum_start"):
+            tested.momentum_start(frames, _now())
+            st.rerun()
+        return
+    with st.container(horizontal=True):
+        st.metric("Value", f"₹{status['value']:,.0f}", f"{status['ret']:+.2%}")
+        st.metric("Nifty since the start", _pct(status["nifty_ret"]))
+        st.metric("Next rebalance", status["next_rebalance"])
+    st.markdown(f"Started {status['started']}: {_pct(status['ret'])} against the Nifty's {_pct(status['nifty_ret'])}. "
+                f"₹{status['cash']:,.0f} is cash (whole shares only).")
+    st.dataframe(pd.DataFrame([{"Share": h["symbol"], "Quantity": h["qty"], "Bought at": h["price"], "Bought on": h["day"],
+                                "Last close": h["last"], "Gain": h["gain"]} for h in status["holdings"]]),
+                 hide_index=True, width="stretch",
+                 column_config={"Bought at": st.column_config.NumberColumn(format="₹%.2f"),
+                                "Last close": st.column_config.NumberColumn(format="₹%.2f"),
+                                "Gain": st.column_config.NumberColumn(format="percent")})
+
+
 def render_swing() -> None:
     """The whole page."""
     picks = swing_jobs.picks()
     _settle_and_record(picks)
     _build_line()
     records = _records()
-    t_setups, t_learn, t_paper, t_report = st.tabs(["Setups", "Strategies", "Paper trades", "How did the app do"])
+    t_tested, t_setups, t_learn, t_paper, t_report = st.tabs(["Tested strategies", "Setups", "Strategies", "Paper trades",
+                                                              "How did the app do"])
+    with t_tested:
+        _tested_tab()
     with t_setups:
         _setups_tab(picks, records)
     with t_learn:

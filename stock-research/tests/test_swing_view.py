@@ -4,6 +4,7 @@ import json
 from contextlib import closing
 from datetime import datetime
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -38,6 +39,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(paper, "settle", lambda prices_fn=None, now=None, refresh_fn=None: {"filled": 0, "closed": 0, "skipped": 0})
     monkeypatch.setattr(swing_view, "_now", lambda: datetime(2026, 12, 30, 16, 0))
     monkeypatch.setattr(swing_view, "_update_open", lambda: None)
+    monkeypatch.setattr(swing_view, "_tested_frames", lambda: ({}, pd.Series(dtype=float)))
 
 
 def _app():
@@ -175,3 +177,55 @@ def test_the_same_strategy_open_in_both_places_does_not_clash(monkeypatch):
     at.session_state["swing_learn_pick"] = ss.NAMES["nr7"]                             # and in the Strategies tab
     at.run()
     assert not at.exception
+
+
+# ---- Tested strategies
+
+def _tested(monkeypatch):
+    from stock_research import swing_view, tested
+    from tests.test_tested import RISE, _prices, _trend, _universe
+    frames = _universe() | {"DIP": _prices(RISE + [206, 203, 195])}                # RSI(2) fires on the last close
+    nifty = _trend(0.0003, vol=0.008, start="2024-01-01", seed=99)["close"]
+    monkeypatch.setattr(swing_view, "_tested_frames", lambda: (frames, nifty))
+    return frames, nifty
+
+
+def test_tested_tab_comes_first_and_offers_the_10_year_test(monkeypatch):
+    from stock_research import swing_jobs as sj
+    _tested(monkeypatch)
+    started = []
+    monkeypatch.setattr(sj, "tested_start", lambda: started.append(1) or True)
+    at = _app().run()
+    assert not at.exception and at.tabs[0].label == "Tested strategies"
+    at.button(key="tested_run").click().run()
+    assert started
+
+
+def test_tested_tab_shows_both_records_with_the_nifty_and_a_verdict(monkeypatch):
+    from stock_research import tested
+    frames, nifty = _tested(monkeypatch)
+    tested.run_test({k: v for k, v in list(frames.items())[:35]}, nifty)
+    at = _app().run()
+    t = _text(at)
+    df = next(d.value for d in at.dataframe if "Nifty, same days" in d.value.columns and "Period" in d.value.columns)
+    assert set(df["Strategy"]) == {"RSI(2) pullback", "Momentum (Nifty200 Momentum 30 rules)"} and len(df) == 4
+    verdicts = " ".join([x.body for x in at.success] + [x.body for x in at.warning])
+    assert verdicts.count("Passed") + verdicts.count("Did not survive Indian costs") == 2
+    assert "Connors" in t and "Jegadeesh" in t
+    assert "not a licensed advisor" in t and "equal weight" in t.lower() and "left the index" in t.lower()
+    assert "DIP" in t                                                                # today's RSI(2) signal
+
+
+def test_setups_tab_labels_the_old_six(monkeypatch):
+    _stats(); _picks(PICK)
+    assert "our own exit rule, lost money in our 10-year test" in _text(_app().run())
+
+
+def test_momentum_portfolio_starts_on_a_click_and_shows_30_holdings(monkeypatch):
+    _tested(monkeypatch)
+    at = _app().run()
+    at.button(key="momentum_start").click().run()
+    assert not at.exception
+    df = next(d.value for d in at.dataframe if "Bought at" in d.value.columns)
+    assert len(df) == 30 and "against the Nifty" in _text(at)
+    assert not any(b.key == "momentum_start" for b in at.button)
