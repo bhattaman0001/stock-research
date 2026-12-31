@@ -273,6 +273,38 @@ def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels) -> dict:
     return res
 
 
+def volume_ok(bars: pd.DataFrame, history: pd.DataFrame | None = None):
+    """Per bar of `bars`: its volume is above the mean of the VOL_BARS bars before it (yesterday's bars first). Needs at least
+    5 earlier bars and an average above zero, so a day without volume never trades."""
+    v = bars["volume"].astype(float)
+    if history is not None and len(history):
+        v = pd.concat([history["volume"].astype(float), v])
+    avg = v.shift(1).rolling(VOL_BARS, min_periods=5).mean()
+    ok = (v > avg) & (avg > 0)
+    return ok.to_numpy()[-len(bars):]
+
+
+def trend(share_daily: pd.DataFrame, nifty_close: pd.Series) -> str:
+    """'up' when the share's last close and the Nifty's are both above their own TREND_EMA-day EMA, 'down' when both are
+    below, else 'mixed' (including missing data)."""
+    def side(c):
+        c = c.dropna()
+        if len(c) < TREND_EMA:
+            return None
+        ema = c.ewm(span=TREND_EMA, adjust=False).mean().iat[-1]
+        return "up" if c.iat[-1] > ema else "down" if c.iat[-1] < ema else None
+    a, b_ = side(share_daily["close"]), side(nifty_close)
+    return a if a is not None and a == b_ else "mixed"
+
+
+def levels(daily: pd.DataFrame) -> list[float]:
+    """Yesterday's high and low and the classic pivots P, R1, S1, R2, S2 from it."""
+    last = daily.iloc[-1]
+    h, lo, c = float(last["high"]), float(last["low"]), float(last["close"])
+    pp = (h + lo + c) / 3
+    return [h, lo, pp, 2 * pp - lo, 2 * pp - h, pp + (h - lo), pp - (h - lo)]
+
+
 def level_skip(entry: float, risk: float, side: str, lv) -> bool:
     """True when a known level sits between the entry and 1R in the trade's direction: the reward cannot reach 1:1 before it."""
     lo, hi = (entry, entry + LEVEL_MIN_R * risk) if side == "long" else (entry - LEVEL_MIN_R * risk, entry)

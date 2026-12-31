@@ -245,3 +245,54 @@ def test_short_vwap_rejection_only_after_10_while_vwap_falls():
     vw = it.vwap(_bars(down)).iloc[44]
     r = it.replay(_splan("vwap_s"), _bars(down + [(vw - 0.2, vw + 0.05, vw - 0.3, vw - 0.1)]), prev_close=100.0)
     assert r["entry_time"] == "10:00" and r["stop"] > r["entry"]
+
+
+# ---- the course's filters (Plan 14)
+
+def test_volume_filter_waits_for_a_bar_above_its_20_bar_average():
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 101.0, 100.7, 100.9)])
+    b.iloc[16, b.columns.get_loc("volume")] = 5000.0                                    # 9:31 is the first heavy bar
+    r = it.replay(_plan("orb"), b, prev_close=100.0, vol_ok=it.volume_ok(b))
+    assert r["entry_time"] == "09:31"
+
+
+def test_volume_average_starts_from_the_day_before():
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8)])
+    b.iloc[15, b.columns.get_loc("volume")] = 5000.0
+    prev = b.copy().set_axis(b.index - pd.Timedelta(days=1)).assign(volume=100.0)
+    assert it.volume_ok(b, prev)[0]                                                       # 9:15 judged on yesterday's bars
+    assert not it.volume_ok(b)[0]                                                         # no earlier bars: under 5, no entry
+
+
+def test_no_volume_means_no_entry_and_no_crash():
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8)]).assign(volume=0.0)
+    assert it.replay(_plan("orb"), b, prev_close=100.0, vol_ok=it.volume_ok(b))["status"] == "not_triggered"
+
+
+def test_trend_needs_the_share_and_the_nifty_on_the_same_side():
+    up, down = _daily(n=80), _daily(n=80)
+    up.iloc[-1, up.columns.get_loc("close")] = 120.0
+    down.iloc[-1, down.columns.get_loc("close")] = 80.0
+    assert it.trend(up, up["close"]) == "up" and it.trend(down, down["close"]) == "down"
+    assert it.trend(up, down["close"]) == "mixed" and it.trend(up, pd.Series(dtype=float)) == "mixed"
+
+
+def test_levels_are_yesterdays_range_and_pivots():
+    lv = it.levels(_daily())                                                              # high 102, low 98, close 100
+    assert sorted(round(x, 2) for x in lv) == [96.0, 98.0, 98.0, 100.0, 102.0, 102.0, 104.0]
+
+
+def test_skip_when_a_level_is_closer_than_one_r():
+    assert it.level_skip(100.0, 1.0, "long", [100.5, 103.0])
+    assert not it.level_skip(100.0, 1.0, "long", [101.5, 99.0])
+    assert it.level_skip(100.0, 1.0, "short", [99.4]) and not it.level_skip(100.0, 1.0, "short", [100.5])
+
+
+def test_a_skipped_trade_is_no_trade():
+    r = it.replay(_plan("orb"), _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8)]), prev_close=100.0, skip_levels=[100.9])
+    assert r["status"] == "skipped_level" and r["pnl"] == 0 and r["r"] is None
+
+
+def test_replay_called_the_old_way_is_unchanged():
+    p, b = _plan("orb"), _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 103, 100.7, 102.9)])
+    assert it.replay(p, b, prev_close=100.0) == it.replay(p, b, prev_close=100.0, vol_ok=None, skip_levels=None)
