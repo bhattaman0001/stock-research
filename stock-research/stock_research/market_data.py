@@ -187,15 +187,33 @@ def refresh_prices(symbol: str) -> int:
     return upsert_prices(symbol, _download(symbol, date.today() - timedelta(days=365 * config.YEARS_OF_HISTORY)))
 
 
+OVERLAP_DAYS = 14          # calendar days re-read before the last stored day, to notice Yahoo revising old prices
+REVISED = 0.02             # a stored close more than 2% from Yahoo's for the same day: history was adjusted (bonus, split)
+
+
 def update_prices(symbol: str) -> int:
-    """Fetch the candles from the last day we hold onward: that day again too, since one stored during market hours is only part
-    of the day and the full day must replace it."""
+    """Fetch the candles from the last day we hold onward (that day again too, since one stored during market hours is only part
+    of the day), with two weeks before it. If Yahoo's closes for those weeks no longer match the saved ones, Yahoo has adjusted
+    its history for a bonus or split since we saved it: the whole history is downloaded again, so no old unadjusted price stays."""
     last = last_date(symbol)
-    start = last.date() if last is not None else (
-        date.today() - timedelta(days=365 * config.YEARS_OF_HISTORY))
-    if start > date.today():
+    if last is None:
+        return refresh_prices(symbol)
+    if last.date() > date.today():
         return 0
-    return upsert_prices(symbol, _download(symbol, start))
+    last_day = last.date()
+    new = _download(symbol, last_day - timedelta(days=OVERLAP_DAYS))
+    old = load_prices(symbol)["close"]
+    both = pd.concat([old, new["close"].rename("new")], axis=1, join="inner").iloc[:-1] if len(new) else pd.DataFrame()
+    both = both[both.index.date < last_day] if len(both) else both               # the last stored day may be partial
+    if len(both) and ((both["new"] / both["close"] - 1).abs() > REVISED).any():
+        full = _download(symbol, date.today() - timedelta(days=365 * config.YEARS_OF_HISTORY))
+        if not full.empty:                             # replace only once the new history is in hand
+            log.info("%s: Yahoo revised its history, reloading it", symbol)
+            with closing(_connect()) as conn, conn:
+                conn.execute("DELETE FROM prices WHERE symbol=?", (symbol,))
+            return upsert_prices(symbol, full)
+        return 0                                       # Yahoo failed: keep the old consistent history and try again next time
+    return upsert_prices(symbol, new)
 
 
 # ====================================================================================================
