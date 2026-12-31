@@ -134,6 +134,54 @@ def _scoreboard() -> None:
             df = _rows([p for p in every if p["kind"] == kind.lower()])
             df.insert(0, "Day", [p["day"] for p in every if p["kind"] == kind.lower()])
             st.dataframe(df, placeholder="", hide_index=True, width="stretch")
+    _course()
+
+
+RUN_NAMES = {"baseline": "Today's rules", "volume": "+ volume", "trend": "+ trend", "skip": "+ skip under 1:1",
+             "shorts": "Shorts (down-trend days)", "long_all": "All three filters", "all": "All filters, longs and shorts"}
+REMIND_DAYS = 30
+
+
+def _course() -> None:
+    """The course-ideas test: a run button, a monthly reminder, and the results of the seven runs."""
+    from stock_research import swing_jobs
+    st.markdown("#### 60-day test of the course's ideas")
+    rec = practice.course_record()
+    job = swing_jobs.status()
+    if job["running"] and job["kind"] == "course":
+        st.info("Running the course-ideas test: downloading 60 days of 5-minute prices for the Nifty 100 (a few minutes). "
+                "Reopen to see it.", icon=":material/hourglass_top:")
+    else:
+        if rec:
+            age = (_now() - datetime.fromisoformat(rec["at"])).days
+            if age > REMIND_DAYS:
+                st.info(f"Last tested on {rec['at'][:10]}, over 30 days ago: about 20 new trading days have arrived since, "
+                        "enough for a fresh check.", icon=":material/event_repeat:")
+        if st.button("Run the course-ideas test" if not rec else "Run it again", icon=":material/science:", key="course_run"):
+            swing_jobs.course_start()
+            st.rerun()
+    if not rec:
+        st.caption("Tests volume confirmation, a trend filter, skipping trades whose reward can't reach 1:1, and short selling, "
+                   "each against today's rules.")
+        return
+    rows = []
+    short_of = {v: s for s, v in practice._BASE.items()}
+    for run in practice.RUNS:
+        for k in intraday.STRATEGIES:
+            r = rec["runs"][run][k]
+            rows.append({"Run": RUN_NAMES[run], "Strategy": intraday.NAMES[short_of[k] if run == "shorts" else k],
+                         "Trades": r["trades"], "Average R (first 30 days)": r["first"]["avg_r"],
+                         "Average R (last 30 days)": r["second"]["avg_r"], "Average R": r["avg_r"], "Worst R": r["worst_r"],
+                         "Verdict": "baseline" if run == "baseline" else rec["verdict"][run][k]})
+    num = st.column_config.NumberColumn(format="%.2f")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", placeholder="",
+                 column_config={c: num for c in ("Average R (first 30 days)", "Average R (last 30 days)", "Average R", "Worst R")})
+    st.caption(f"Tested {rec['at'][:10]} on Yahoo's last 60 days of 5-minute prices ({rec['days']} trading days, split at "
+               f"{rec['split_day']}). Passed: at least {practice.MIN_COURSE_TRADES} trades and an average R above today's rules in "
+               "both halves (shorts: above zero in both halves). Rules were fixed before the test. Limits: 60 days is a short "
+               "sample; Yahoo's volume can be missing; the test assumes every short can be placed (brokers may not lend every "
+               "share); today's Nifty 100 members only. Practice plans do not change unless you choose. This is research, not "
+               "advice: I am not a licensed advisor.")
 
 
 def _swing_record(key: str) -> float | None:

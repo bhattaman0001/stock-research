@@ -117,3 +117,46 @@ def test_a_day_with_no_rsi2_signal_says_so_instead_of_an_empty_table():
     at = _app().run()
     assert "No RSI(2) signal on the last close, so no swing trade for this day." in _text(at)
     assert not any(d.value.empty for d in at.dataframe)                               # no empty swing table
+
+
+# ---- the course-ideas test (Plan 14)
+
+def _course_saved(at="2026-12-30T18:00:00"):
+    import json
+    from contextlib import closing
+    from stock_research import intraday, storage
+    half = {"trades": 20, "avg_r": 0.1}
+    st = {"trades": 40, "wins": 20, "avg_r": 0.1, "worst_r": -1.1, "first": half, "second": half}
+    rec = {"runs": {run: {k: st for k in intraday.STRATEGIES} for run in practice.RUNS},
+           "verdict": {run: {k: "passed" for k in intraday.STRATEGIES} for run in practice.JUDGED},
+           "days": 60, "split_day": "2026-11-15", "symbols": 100}
+    with closing(storage.connect(practice._COURSE_SCHEMA)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO practice_course_test VALUES ('result', ?, ?)", (at, json.dumps(rec)))
+
+
+def test_course_test_button_starts_the_background_run(monkeypatch):
+    from stock_research import swing_jobs
+    started = []
+    monkeypatch.setattr(swing_jobs, "course_start", lambda: started.append(1) or True)
+    at = _app().run()
+    at.button(key="course_run").click().run()
+    assert not at.exception and started
+
+
+def test_course_results_table_with_both_halves_and_limits():
+    _course_saved()
+    at = _app().run()
+    df = next(d.value for d in at.dataframe if "Verdict" in d.value.columns)
+    assert {"Run", "Strategy", "Trades", "Average R (first 30 days)", "Average R (last 30 days)", "Average R", "Worst R"} <= set(df.columns)
+    assert len(df) == len(practice.RUNS) * 6 and "Opening range breakdown (short)" in set(df["Strategy"])
+    t = _text(at)
+    for words in ("Yahoo", "60 days", "both halves", "assumes every short can be placed", "not a licensed advisor"):
+        assert words in t, words
+    assert all(d.proto.placeholder == "" and d.proto.HasField("placeholder") for d in at.dataframe)
+
+
+def test_monthly_reminder_after_30_days():
+    _course_saved(at="2026-11-20T18:00:00")
+    assert "over 30 days ago" in _text(_app().run())
+    _course_saved(at="2026-12-20T18:00:00")
+    assert "over 30 days ago" not in _text(_app().run())
