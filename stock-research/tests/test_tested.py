@@ -171,3 +171,16 @@ def test_momentum_check_waits_for_june_then_rebalances():
 
 def test_momentum_status_before_start_is_empty():
     assert tested.momentum_status(_universe(), _trend(0.0003, vol=0.008)["close"]) == {}
+
+
+def test_rebalance_sells_a_held_share_that_left_the_index_at_its_own_saved_price(monkeypatch):
+    from stock_research import market_data
+    frames = _universe()
+    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    gone = tested.momentum_status(frames, frames["S0"]["close"])["holdings"][0]["symbol"]
+    later = {s: df for s, df in _universe(end="2027-06-04").items() if s != gone}          # it left the Nifty 200
+    saved = _universe(end="2027-06-04")[gone]
+    monkeypatch.setattr(market_data, "load_prices", lambda s: saved if s == gone else pd.DataFrame())
+    assert tested.momentum_check(later, datetime(2027, 6, 4, 18, 0))["rebalanced"] == "2027-06-01"
+    st = tested.momentum_status(later, later["S1"]["close"])
+    assert gone not in {h["symbol"] for h in st["holdings"]}

@@ -267,18 +267,31 @@ def momentum_start(frames: dict[str, pd.DataFrame], now, capital: float = 100_00
     return {"started": day.date().isoformat(), "holdings": len(book)}
 
 
+def _with_held(frames: dict[str, pd.DataFrame], held: dict) -> dict[str, pd.DataFrame]:
+    """`frames` plus the saved prices of held shares missing from them (a share that left the Nifty 200 is still priced)."""
+    from stock_research import market_data
+    out = dict(frames)
+    for s in held:
+        if s not in out or out[s].empty:
+            df = _try(lambda: market_data.load_prices(s))
+            if df is not None and not df.empty:
+                out[s] = df.set_axis(pd.to_datetime(df.index))
+    return out
+
+
 def momentum_check(frames: dict[str, pd.DataFrame], now) -> dict:
     """Rebalance once, at the close of the first trading day of June or December, when that day has passed since the last one."""
     from contextlib import closing
     meta, held = _book()
     if not meta:
         return {"rebalanced": None}
-    closes = _closes(frames, now)
+    closes = _closes(_with_held(frames, held), now)
     due = [d for d in rebalance_days(closes.index) if d.date().isoformat() > meta["last_rebalance"]]
     if not due:
         return {"rebalanced": None}
     day = due[-1]
     prices = closes.loc[:day].ffill().iloc[-1].dropna().to_dict()
+    prices = {s: h["price"] for s, h in held.items()} | prices          # no saved price at all: its buy price, so it can still be sold
     target = list(momentum_scores(frames, day).index[:MOM_TOP])
     book, cash = rebalance({s: h["qty"] for s, h in held.items()}, meta["cash"], prices, target)
     with closing(_connect()) as conn, conn:
@@ -292,7 +305,8 @@ def momentum_status(frames: dict[str, pd.DataFrame], nifty: pd.Series) -> dict:
     meta, held = _book()
     if not meta:
         return {}
-    last = {s: float(frames[s]["close"].dropna().iat[-1]) for s in held if s in frames and len(frames[s])}
+    priced = _with_held(frames, held)
+    last = {s: float(priced[s]["close"].dropna().iat[-1]) for s in held if s in priced and len(priced[s])}
     rows = [{"symbol": s, **h, "last": last.get(s, h["price"]), "gain": last.get(s, h["price"]) / h["price"] - 1} for s, h in held.items()]
     value = meta["cash"] + sum(r["qty"] * r["last"] for r in rows)
     n = nifty.sort_index()

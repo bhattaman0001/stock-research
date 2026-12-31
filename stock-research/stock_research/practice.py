@@ -148,13 +148,22 @@ def _rsi2(plan: dict, daily: pd.DataFrame, now: datetime) -> dict:
                    "kept_plan": True}
 
 
-def settle(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict:
+def _refresh(symbol: str) -> None:
+    from stock_research import market_data
+    _quiet(market_data.update_prices, symbol)
+
+
+def settle(now: datetime | None = None, bars_fn=None, daily_fn=None, refresh_fn=None) -> dict:
     """Move every unfinished plan with the prices known now: intraday plans replay their day's 1-minute bars, swing plans run
     on daily bars. Running it again, or long after the day, gives the same results. {'checked', 'finished'}."""
     from stock_research import market_data
     now = now or datetime.now()
     bars_fn = bars_fn or intraday.bars
     daily_fn = daily_fn or market_data.load_prices
+    refresh_fn = refresh_fn or _refresh
+    if now.time() >= CLOSE:                            # a price saved in market hours is part of the day: fetch the final close first
+        for s in sorted({p["symbol"] for p in plans() if p["strategy"] == "rsi2" and p["status"] not in FINAL}):
+            refresh_fn(s)
     done = {"checked": 0, "finished": 0}
     for p in plans():
         if p["status"] in FINAL:

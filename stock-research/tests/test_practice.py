@@ -279,3 +279,13 @@ def test_scoreboard_shows_rsi2_and_hides_old_swing_strategies_without_plans():
     _book()
     keys = {(r["kind"], r["strategy"]) for r in practice.scoreboard()}
     assert ("swing", "rsi2") in keys and ("swing", "high52") not in keys
+
+
+def test_rsi2_settle_refreshes_held_prices_after_the_close_only():
+    _, daily = _book()
+    seen = []
+    kw = dict(bars_fn=_bars_fn, daily_fn=lambda s: daily[s], refresh_fn=seen.append)
+    practice.settle(now=datetime(2026, 12, 31, 15, 0), **kw)
+    assert seen == []
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), **kw)
+    assert sorted(seen) == ["S1", "S2", "S3"]
