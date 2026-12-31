@@ -47,3 +47,59 @@ def test_rsi2_one_trade_at_a_time_per_share():
 
 def test_rsi2_share_dearer_than_a_tenth_of_the_account_is_skipped():
     assert tested.rsi2_trades(_prices([x * 200 for x in RISE + [206, 203, 195, 197, 210]]), capital=100_000) == []
+
+
+# ---- momentum
+
+def _trend(drift, vol, seed=0, start="2018-01-01", end="2026-12-30"):
+    idx = pd.bdate_range(start, end)
+    r = np.random.default_rng(seed).normal(drift, vol, len(idx))
+    c = pd.Series(100 * np.exp(np.cumsum(r)), index=idx)
+    return pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1e6}, index=idx)
+
+
+def test_momentum_prefers_a_steady_riser_over_a_wild_one_with_the_same_drift():
+    steady, wild = _trend(0.001, vol=0.002), _trend(0.001, vol=0.03, seed=1)
+    s = tested.momentum_scores({"STEADY": steady, "WILD": wild, "FLAT": _trend(0.0, vol=0.01, seed=2)}, steady.index[-1])
+    assert s.index[0] == "STEADY" and list(s.index) == list(s.sort_values(ascending=False).index)
+
+
+def test_momentum_z_scores_are_capped_at_3():
+    frames = {f"S{i}": _trend(0.0, vol=0.01, seed=i) for i in range(40)} | {"ROCKET": _trend(0.02, vol=0.01)}
+    s = tested.momentum_scores(frames, frames["ROCKET"].index[-1])
+    assert s.index[0] == "ROCKET" and s.max() <= tested.MOM_Z_CAP
+
+
+def test_momentum_uses_only_prices_before_the_day():
+    a, b = _trend(0.001, vol=0.01, seed=3), _trend(0.001, vol=0.01, seed=4)
+    day = a.index[-1]
+    jumped = b.copy()
+    jumped.loc[day, "close"] *= 10                                                # the day's own close must not count
+    assert tested.momentum_scores({"A": a, "B": b}, day).equals(tested.momentum_scores({"A": a, "B": jumped}, day))
+
+
+def test_momentum_leaves_out_shares_with_under_a_year_of_prices():
+    young = _trend(0.002, vol=0.01).iloc[-100:]
+    s = tested.momentum_scores({"OLD": _trend(0.001, vol=0.01), "OLD2": _trend(0.0, vol=0.01, seed=5), "YOUNG": young},
+                               young.index[-1])
+    assert "YOUNG" not in s.index and len(s) == 2
+
+
+def test_rebalance_on_the_first_trading_day_of_june_and_december():
+    days = tested.rebalance_days(pd.bdate_range("2019-01-01", "2020-12-31"))
+    assert [d.date().isoformat() for d in days] == ["2019-06-03", "2019-12-02", "2020-06-01", "2020-12-01"]
+
+
+def test_momentum_backtest_holds_30_and_compares_with_the_nifty():
+    frames = {f"S{i}": _trend(0.0005 * (i % 7), vol=0.01, seed=i, start="2016-12-26") for i in range(45)}
+    nifty = _trend(0.0003, vol=0.008, start="2016-12-26", seed=99)["close"]
+    r = tested.momentum_backtest(frames, nifty)
+    assert set(r["periods"]) == {"2016–2022", "2023–today"}
+    assert r["value"].iloc[0] == pytest.approx(100_000, rel=0.01) and r["holdings"] == tested.MOM_TOP
+    assert r["passed"] == all(p["ret"] > p["nifty"] for p in r["periods"].values())
+    assert all(p["worst"] <= 0 for p in r["periods"].values())
+
+
+def test_rebalance_keeps_stayers_and_spends_leavers_money_on_entrants():
+    book, cash = tested.rebalance({"A": 10, "B": 10}, 0.0, {"A": 100.0, "B": 100.0, "C": 50.0}, ["A", "C"])
+    assert book["A"] == 10 and "B" not in book and 19 <= book["C"] <= 20 and cash >= 0

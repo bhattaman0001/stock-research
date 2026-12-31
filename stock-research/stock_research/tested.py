@@ -55,3 +55,95 @@ def rsi2_trades(df: pd.DataFrame, capital: float = 100_000.0) -> list[dict]:
                     "ret": float((exit_ - fill) / fill - costs / (qty * fill))})
         free_from = k + 1
     return out
+
+
+# ---------------------------------------------------------------- momentum
+
+MOM_TOP = 30
+MOM_Z_CAP = 3.0
+MOM_MIN_DAYS = 252             # a year of prices before a share can be scored
+_SIX, _YEAR = 126, 252
+
+
+def momentum_scores(frames: dict[str, pd.DataFrame], asof: pd.Timestamp) -> pd.Series:
+    """Each share's momentum score from closes strictly before `asof`, highest first: the 6- and 12-month returns, each divided
+    by the yearly volatility of daily returns, turned into z-scores across the shares (capped at ±3) and averaged."""
+    rows = {}
+    for sym, df in frames.items():
+        c = df["close"][df.index < asof].dropna()
+        if len(c) <= MOM_MIN_DAYS:
+            continue
+        vol = c.pct_change().iloc[-_YEAR:].std() * np.sqrt(_YEAR)
+        if not vol > 0:
+            continue
+        rows[sym] = (c.iat[-1] / c.iat[-1 - _SIX] - 1) / vol, (c.iat[-1] / c.iat[-1 - _YEAR] - 1) / vol
+    if len(rows) < 2:
+        return pd.Series(dtype=float)
+    x = pd.DataFrame(rows, index=["r6", "r12"]).T
+    z = ((x - x.mean()) / x.std(ddof=0)).clip(-MOM_Z_CAP, MOM_Z_CAP)
+    return z.mean(axis=1).sort_values(ascending=False)
+
+
+def rebalance_days(index: pd.DatetimeIndex) -> list[pd.Timestamp]:
+    """The first trading day on or after 1 June and 1 December, once in each half-year the index covers."""
+    out = []
+    for y in sorted(set(index.year)):
+        for m in (6, 12):
+            later = index[index >= pd.Timestamp(y, m, 1)]
+            if len(later) and later[0] < pd.Timestamp(y + (m == 12), 1 if m == 12 else 12, 1):
+                out.append(later[0])
+    return out
+
+
+def rebalance(book: dict[str, int], cash: float, prices: dict[str, float], target: list[str]) -> tuple[dict[str, int], float]:
+    """Sell the shares not in `target` and spend all the cash equally on the new ones, at `prices` with slippage and delivery
+    charges. Shares that stay keep their quantity. Returns the new book and the cash left."""
+    book = dict(book)
+    for sym in [s for s in book if s not in target]:
+        value = book.pop(sym) * prices[sym] * (1 - paper.SLIPPAGE)
+        cash += value - technicals.charges_rupees(0, value)
+    new = [s for s in target if s not in book and prices.get(s, 0) > 0]
+    each = cash / len(new) if new else 0.0
+    for sym in new:
+        fill = prices[sym] * (1 + paper.SLIPPAGE)
+        qty = int(each // fill)
+        while qty > 0 and qty * fill + technicals.charges_rupees(qty * fill, 0) > each:
+            qty -= 1                                   # leave room for the buy charges
+        if qty > 0:
+            book[sym] = qty
+            cash -= qty * fill + technicals.charges_rupees(qty * fill, 0)
+    return book, cash
+
+
+def _period_stats(value: pd.Series, nifty: pd.Series) -> dict:
+    v, n = value.dropna(), nifty.reindex(value.index).ffill().dropna()
+    if len(v) < 2 or len(n) < 2:
+        return {"ret": None, "nifty": None, "cagr": None, "nifty_cagr": None, "worst": None}
+    years = max((v.index[-1] - v.index[0]).days / 365.25, 1 / 365.25)
+    ret, nret = float(v.iat[-1] / v.iat[0] - 1), float(n.iat[-1] / n.iat[0] - 1)
+    return {"ret": ret, "nifty": nret, "cagr": (1 + ret) ** (1 / years) - 1, "nifty_cagr": (1 + nret) ** (1 / years) - 1,
+            "worst": float((v / v.cummax() - 1).min()), "start": v.index[0].date().isoformat(), "end": v.index[-1].date().isoformat()}
+
+
+def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital: float = 100_000.0) -> dict:
+    """The 30-share portfolio rebalanced every June and December from the first day a full year of prices allows, valued daily.
+    {'periods': {'2016–2022': {ret, nifty, cagr, nifty_cagr, worst}, '2023–today': {...}}, 'passed', 'holdings', 'value'}."""
+    from stock_research import swing
+    closes = pd.DataFrame({s: df["close"] for s, df in frames.items()}).sort_index().ffill()
+    book, cash, values = {}, capital, {}
+    todo = rebalance_days(closes.index)
+    for day, row in closes.iterrows():
+        if todo and day >= todo[0]:
+            todo.pop(0)
+            scores = momentum_scores(frames, day)
+            if len(scores) >= MOM_TOP:
+                book, cash = rebalance(book, cash, row.dropna().to_dict(), list(scores.index[:MOM_TOP]))
+        if book:
+            values[day] = cash + sum(q * row[s] for s, q in book.items())
+    value = pd.Series(values, dtype=float)
+    nifty = nifty.sort_index()
+    cut = pd.Timestamp(swing.SPLIT_YEAR + 1, 1, 1)
+    early, late = value[value.index < cut], value[value.index >= (value.index[value.index < cut][-1] if (value.index < cut).any() else cut)]
+    periods = {"2016–2022": _period_stats(early, nifty), "2023–today": _period_stats(late, nifty)}
+    passed = all(p["ret"] is not None and p["ret"] > p["nifty"] for p in periods.values())
+    return {"periods": periods, "passed": bool(passed), "holdings": len(book), "value": value}
