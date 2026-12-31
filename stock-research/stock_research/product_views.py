@@ -47,7 +47,7 @@ def _rank_block(rk: dict, code: int, key) -> None:
         st.dataframe(pd.DataFrame([{"Rank": r["rank"], "Fund": ("▶ " if r["code"] == code else "") + r["name"], "Score": r["score"],
                                     "3-yr SIP return": r["sip_xirr"], "3-yr return": r["cagr3"], "Worst fall (5 yrs)": r["max_drawdown"],
                                     "Beat the median": r["consistency"]} for r in show]),
-                     hide_index=True, width="stretch",
+                     placeholder="", hide_index=True, width="stretch",
                      column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d"),
                                     **{c: st.column_config.NumberColumn(format="percent") for c in
                                        ("3-yr SIP return", "3-yr return", "Worst fall (5 yrs)", "Beat the median")}})

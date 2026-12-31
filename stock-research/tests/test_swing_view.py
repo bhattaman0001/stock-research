@@ -229,3 +229,10 @@ def test_momentum_portfolio_starts_on_a_click_and_shows_30_holdings(monkeypatch)
     df = next(d.value for d in at.dataframe if "Bought at" in d.value.columns)
     assert len(df) == 30 and "against the Nifty" in _text(at)
     assert not any(b.key == "momentum_start" for b in at.button)
+
+
+def test_every_table_shows_empty_cells_blank_not_none(monkeypatch):
+    _stats(); _picks(PICK)
+    _tested(monkeypatch)
+    at = _app().run()
+    assert at.dataframe and all(d.proto.HasField("placeholder") and d.proto.placeholder == "" for d in at.dataframe)

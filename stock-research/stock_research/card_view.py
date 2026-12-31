@@ -191,7 +191,7 @@ def _health_block(card: dict, key: int | str = 0) -> None:
     if st.toggle("Show all the numbers", key=f"allnums_{key}"):
         st.dataframe(pd.DataFrame([{"Question": g["group"], "What it means": _plain(g).replace("**", ""), "Rating": g["word"] or "—",
                                     "As of": g["period"]} for g in card["gauges"]]),
-                     hide_index=True, width="stretch", alt="Every business number with a plain sentence, its rating and its date")
+                     placeholder="", hide_index=True, width="stretch", alt="Every business number with a plain sentence, its rating and its date")
 
 
 def clean_headline(text: str, n: int = 140) -> str:
@@ -537,7 +537,7 @@ def _checklist_block(card: dict) -> None:
                                             "Return on equity": "below zero" if r.get("negative_equity") else
                                             ("–" if r["roe"] is None else f"{r['roe']:.0%}"),
                                             "": "✓" if r["ok"] else "✗" if r["ok"] is False else "–"} for r in c["rows"]]),
-                             hide_index=True, width="stretch")
+                             placeholder="", hide_index=True, width="stretch")
             if c["pass"] is None and c.get("label") == "too new":
                 st.caption("Under 5 years of yearly results: too new to judge consistency, so it does not move the call.")
             st.caption("Uses return on equity in place of return on capital (NSE's filings before 2018 give no borrowings): the original's 15% "

@@ -115,7 +115,7 @@ def _scoreboard() -> None:
         "Plans": r["plans"], "Entered": r["triggered"], "Closed trades": r["trades"], "Win %": r["win_pct"],
         "Average R": r["avg_r"], "Worst R": r["worst_r"], "Kept to plan %": r["kept_pct"], "Result ₹": r["pnl"],
         "60-day test (avg R)": (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else None,
-        "Judge": r["judge"]} for r in board]), hide_index=True, width="stretch",
+        "Judge": r["judge"]} for r in board]), placeholder="", hide_index=True, width="stretch",
         column_config={"Win %": st.column_config.NumberColumn(format="percent"),
                        "Kept to plan %": st.column_config.NumberColumn(format="percent"),
                        "Average R": st.column_config.NumberColumn(format="%.2f"), "Worst R": st.column_config.NumberColumn(format="%.2f"),
@@ -129,7 +129,7 @@ def _scoreboard() -> None:
         with st.expander(f"Every plan so far ({len(every)})"):
             df = _rows([p for p in every if p["kind"] == kind.lower()])
             df.insert(0, "Day", [p["day"] for p in every if p["kind"] == kind.lower()])
-            st.dataframe(df, hide_index=True, width="stretch")
+            st.dataframe(df, placeholder="", hide_index=True, width="stretch")
 
 
 def _swing_record(key: str) -> float | None:
@@ -152,7 +152,7 @@ def _review() -> None:
         rows.append({"Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
                      "Verdict": practice.verdict(r, ref), "Rests on": f"{r['trades']} trades", "Average R": r["avg_r"]})
     rows.sort(key=lambda x: -(x["Average R"] if x["Average R"] is not None else -9))
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+    st.dataframe(pd.DataFrame(rows), placeholder="", hide_index=True, width="stretch",
                  column_config={"Average R": st.column_config.NumberColumn(format="%.2f")})
     st.caption("Worked sensibly: positive average R over at least 15 trades, no loss beyond its plan, and its longer test agrees "
                "(60 days for intraday, 10 years for swing). Promising: positive but fewer trades, or the longer test disagrees. "

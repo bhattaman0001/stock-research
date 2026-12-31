@@ -71,7 +71,7 @@ def _track_record() -> None:
         if card["shares"]:
             st.dataframe(pd.DataFrame([{"Time frame": horizon_label(h), "Calls checked": s["calls"], "Right": s["right_share"],
                                         "Average return after": s["avg_ret"]} for h, s in card["shares"].items()]),
-                         hide_index=True, width="stretch",
+                         placeholder="", hide_index=True, width="stretch",
                          column_config={"Right": st.column_config.NumberColumn(format="percent"),
                                         "Average return after": st.column_config.NumberColumn(format="percent")})
         if card["recent"]:
@@ -155,7 +155,7 @@ def _holdings_dialog() -> None:
                      "Tax if sold now": tx["tax"] if tx else None,
                      "Long-term in": f"{tx['days_to_long']} days" if tx and tx.get("days_to_long") else "",
                      "Signs": len(r["signs"])})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+    st.dataframe(pd.DataFrame(rows), placeholder="", hide_index=True, width="stretch",
                  column_config={"Buy": st.column_config.NumberColumn(format="₹%.2f"), "Now": st.column_config.NumberColumn(format="₹%.2f"),
                                 "Gain": st.column_config.NumberColumn(format="₹%.0f"), "Tax if sold now": st.column_config.NumberColumn(format="₹%.0f"),
                                 "Signs": st.column_config.NumberColumn(help="Warning signs: see below")})
@@ -280,7 +280,7 @@ def _copyable(df: pd.DataFrame, key: str, values: list[str], **kw) -> None:
     config = dict(kw.pop("column_config", None) or {})
     config[col] = st.column_config.ButtonColumn(col, help="Click to copy to this Mac's clipboard", type="tertiary", pinned=True,
                                                 on_click=_on_copy, args=(f"{key}_copy", values), key=f"{key}_copy")
-    st.dataframe(df, key=key, hide_index=True, width="stretch", column_config=config, **kw)
+    st.dataframe(df, key=key, placeholder="", hide_index=True, width="stretch", column_config=config, **kw)
 
 
 def _action_text(r: dict) -> str:
@@ -391,13 +391,13 @@ def _ipo_dialog() -> None:
         st.dataframe(pd.DataFrame([{"IPO": r["company"], "Symbol": r["symbol"], "Board": r["segment"], "Closed": r["end"], "Allotment": r["allotment"],
                                     "In your demat": r["credit"], "Listing": r["listing"],
                                     "Price band": f"₹{r['low']:,.0f}–₹{r['high']:,.0f}" if r["low"] else ""} for r in pick_from]),
-                     hide_index=True, width="stretch")
+                     placeholder="", hide_index=True, width="stretch")
         st.caption("Expected dates from SEBI's T+3 timetable (allotment the next working day, listing three working days after closing); the registrar "
                    "and NSE announce the actual ones.")
     else:
         st.dataframe(pd.DataFrame([{"IPO": r["company"], "Symbol": r["symbol"], "Board": r["segment"], "Opens": r["start"], "Closes": r["end"],
                                     "Price band": f"₹{r['low']:,.0f}–₹{r['high']:,.0f}" if r["low"] else "", "Subscribed": r["times"]} for r in pick_from]),
-                     hide_index=True, width="stretch", column_config={"Subscribed": st.column_config.NumberColumn(format="%.2fx")})
+                     placeholder="", hide_index=True, width="stretch", column_config={"Subscribed": st.column_config.NumberColumn(format="%.2fx")})
     pick = st.selectbox("Check one", pick_from, format_func=lambda r: f"{r['company']} ({r['segment']})", key=f"ipo_pick_{tab}")
     d = _ipo_detail(pick["symbol"], pick["series"], stamp)
     if not d:
@@ -522,7 +522,7 @@ def _ipo_recent(hist: list[dict]) -> None:
         out.append({"IPO": r["company"], "Listed": r["listing_date"], "Issue price": r.get("issue_price"), "Institutions": r.get("qib"),
                     "Listing day": r.get("list_close"), "Now vs issue": (now / r["issue_price"] - 1) if now and r.get("issue_price") else None,
                     "Next lock-in end": nxt.isoformat() if nxt else "passed"})
-    st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch",
+    st.dataframe(pd.DataFrame(out), placeholder="", hide_index=True, width="stretch",
                  column_config={"Issue price": st.column_config.NumberColumn(format="₹%.0f"), "Institutions": st.column_config.NumberColumn(format="%.1fx"),
                                 **{k: st.column_config.NumberColumn(format="percent") for k in ("Listing day", "Now vs issue")}})
     st.caption("Holding one of these? Add it in My holdings with the issue price: it then warns you before each lock-in date and if it falls "
@@ -688,7 +688,7 @@ def _schemes_tab(slab: float, gsec: float | None) -> None:
                "year on its issue price; tax-free if held to maturity.")
     st.dataframe(pd.DataFrame([{"Bond": r["symbol"], "Matures": r["matures"], "Price (1 gram)": r["price"],
                                 "Traded (₹ lakh)": r["traded"] / 1e5, "Thin": "Yes" if r["thin"] else ""} for r in sg["rows"]]),
-                 hide_index=True, width="stretch",
+                 placeholder="", hide_index=True, width="stretch",
                  column_config={"Price (1 gram)": st.column_config.NumberColumn(format="₹%.2f"),
                                 "Traded (₹ lakh)": st.column_config.NumberColumn(format="%.2f")})
 

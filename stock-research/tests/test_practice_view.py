@@ -101,3 +101,9 @@ def test_swing_caption_explains_rsi2():
     _book()
     t = _text(_app().run())
     assert "RSI(2) pullback" in t and "bought at the close the signal fired" in t
+
+
+def test_every_practice_table_shows_empty_cells_blank_not_none():
+    _book()
+    at = _app().run()
+    assert at.dataframe and all(d.proto.HasField("placeholder") and d.proto.placeholder == "" for d in at.dataframe)

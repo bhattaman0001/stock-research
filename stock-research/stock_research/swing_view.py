@@ -207,7 +207,7 @@ def _paper_tab() -> None:
     for col in ("Buy", "Sell", "Costs", "Profit"):          # numbers, so a blank is empty, not the word None
         df[col] = pd.to_numeric(df[col])
     st.dataframe(df,
-                 hide_index=True, width="stretch",
+                 placeholder="", hide_index=True, width="stretch",
                  column_config={"Buy": money, "Stop": money, "Target": money, "Sell": money, "Costs": money, "Profit": money})
 
 
@@ -242,7 +242,7 @@ def _report_tab() -> None:
             rows.append({"Strategy": ss.NAMES[key], "Closed": len(ts), "Won": sum(t["pnl"] > 0 for t in ts) / len(ts),
                          "Average profit": sum(t["pnl"] for t in ts) / len(ts), "Total profit": sum(t["pnl"] for t in ts),
                          "Judge": "too few trades to judge" if len(ts) < swing.MIN_TRADES else "enough to judge"})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+    st.dataframe(pd.DataFrame(rows), placeholder="", hide_index=True, width="stretch",
                  column_config={"Won": st.column_config.NumberColumn(format="percent"),
                                 "Average profit": st.column_config.NumberColumn(format="₹%.0f"),
                                 "Total profit": st.column_config.NumberColumn(format="₹%.0f")})
@@ -302,7 +302,7 @@ def _tested_tab() -> None:
             st.rerun()
     if rec:
         pct = st.column_config.NumberColumn(format="percent")
-        st.dataframe(pd.DataFrame(_tested_rows(rec)), hide_index=True, width="stretch",
+        st.dataframe(pd.DataFrame(_tested_rows(rec)), placeholder="", hide_index=True, width="stretch",
                      column_config={"Won": pct, "Result": pct, "Nifty, same days": pct, "Worst fall": pct})
         for key in ("rsi2", "momentum"):
             ok = (rec.get(key) or {}).get("passed")
@@ -343,7 +343,7 @@ def _momentum(frames: dict, nifty: pd.Series) -> None:
                 f"₹{status['cash']:,.0f} is cash (whole shares only).")
     st.dataframe(pd.DataFrame([{"Share": h["symbol"], "Quantity": h["qty"], "Bought at": h["price"], "Bought on": h["day"],
                                 "Last close": h["last"], "Gain": h["gain"]} for h in status["holdings"]]),
-                 hide_index=True, width="stretch",
+                 placeholder="", hide_index=True, width="stretch",
                  column_config={"Bought at": st.column_config.NumberColumn(format="₹%.2f"),
                                 "Last close": st.column_config.NumberColumn(format="₹%.2f"),
                                 "Gain": st.column_config.NumberColumn(format="percent")})
