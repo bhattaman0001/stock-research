@@ -33,7 +33,7 @@ def test_plan_button_once_a_day():
     assert any(b.key == "plan_trade" for b in at.button)
     at.button(key="plan_trade").click().run()
     assert not at.exception
-    assert len(practice.plans(DAY)) == 36
+    assert len(practice.plans(DAY)) == 21
     assert not any(b.key == "plan_trade" for b in _app().run().button)
 
 
@@ -44,7 +44,7 @@ def test_today_shows_every_plan_and_status():
     assert not at.exception
     intra, swing = at.dataframe[0].value, at.dataframe[1].value
     assert {"Share", "Strategy", "Entry rule", "Stop", "Target", "Quantity", "Status", "Result ₹", "R"} <= set(intra.columns)
-    assert len(intra) == 18 and len(swing) == 18
+    assert len(intra) == 18 and len(swing) == 3 and set(swing["Strategy"]) == {"RSI(2) pullback"}
     assert "Target hit" in set(intra["Status"]) or "Sold at 3:15" in set(intra["Status"])
 
 
@@ -93,4 +93,11 @@ def test_planned_buy_price_shows_before_the_open():
     pdh = df[df["Strategy"] == "Yesterday's high breakout"]
     assert pdh["Entry"].notna().all() and pdh["Quantity"].notna().all()
     swing = df.iloc[18:]
+    assert len(swing) == 3
     assert swing["Entry"].notna().all() and swing["Quantity"].notna().all()
+
+
+def test_swing_caption_explains_rsi2():
+    _book()
+    t = _text(_app().run())
+    assert "RSI(2) pullback" in t and "bought at the close the signal fired" in t

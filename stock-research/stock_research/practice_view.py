@@ -1,4 +1,4 @@
-"""The practice page: Plan a trade each morning (3 intraday + 3 swing shares, every strategy's plan, locked), the app paper-trades
+"""The practice page: Plan a trade each day (3 intraday shares with every strategy's plan, and every RSI(2) pullback signal, locked), the app paper-trades
 every plan by itself, then the Scoreboard and the Month review. Practice only; not your real holdings; never places orders."""
 
 from datetime import datetime
@@ -10,7 +10,11 @@ from stock_research import intraday, practice, swing_jobs, swing_setups as ss
 
 STATUS = {"waiting": "Waiting", "no_data": "Waiting for prices", "no_prices": "No prices that day", "open": "Bought, holding", "not_triggered": "Entry never came",
           "no_setup": "No setup today", "target": "Target hit", "stop": "Stopped out", "time": "Sold at 3:15",
-          "gap_skip": "Skipped: opened past a level"}
+          "gap_skip": "Skipped: opened past a level",
+          "rule_exit": "Sold: closed above its 5-day average", "too_dear": "Too dear for 10% of the account"}
+
+
+RSI2_RULE = "Bought at the close when above its 200-day average with 2-day RSI under 5; sold at the first close above its 5-day average"
 
 
 def _now() -> datetime:
@@ -30,16 +34,17 @@ def _rows(ps: list[dict]) -> pd.DataFrame:
     for p in ps:
         pl, res = p["plan"], p["result"] or {}
         intra = p["kind"] == "intraday"
-        rule = intraday.RULES[p["strategy"]] if intra else f"Buy at the open; hold up to {pl.get('hold', 10)} trading days"
+        rule = (intraday.RULES[p["strategy"]] if intra else RSI2_RULE if p["strategy"] == "rsi2"
+                else f"Buy at the open; hold up to {pl.get('hold', 10)} trading days")
         out.append({"Share": p["symbol"],
-                    "Strategy": (intraday.NAMES if intra else ss.NAMES)[p["strategy"]],
+                    "Strategy": practice.strategy_name(p["kind"], p["strategy"]),
                     "Entry rule": rule,
                     "Stop": res.get("stop") or pl.get("stop"), "Target": res.get("target") or pl.get("target"),
                     "Quantity": res.get("qty") or pl.get("qty") or pl.get("quantity"),
                     "Status": STATUS.get(p["status"], p["status"]),
                     "Exit": res.get("exit"),
                     "Entry": res.get("entry") or pl.get("level") or pl.get("entry_ref"),     # the planned buy price until bought
-                    "Result ₹": res.get("pnl") if p["status"] in ("target", "stop", "time") else None,
+                    "Result ₹": res.get("pnl") if p["status"] in practice.CLOSED else None,
                     "R": res.get("r"),
                     "Latest": f"{res['last']:,.2f} at {res['last_time']}" if res.get("last") else "–"})
     df = pd.DataFrame(out)
@@ -63,7 +68,8 @@ def _settle(now: datetime) -> dict:
 
 
 def _plans_tables(ps: list[dict], where: str) -> None:
-    for kind, title in (("intraday", "Intraday: bought and sold the same day"), ("swing", "Swing: held up to 10 days")):
+    for kind, title in (("intraday", "Intraday: bought and sold the same day"),
+                        ("swing", "Swing: RSI(2) pullback, held until it closes above its 5-day average")):
         st.markdown(f"#### {title}")
         _table([p for p in ps if p["kind"] == kind], f"practice_{where}_{kind}")
 
@@ -78,12 +84,12 @@ def _today() -> None:
         st.markdown(f"**Plans for {day:%a %d %b}** · checked every 10 seconds while the app is open in market hours; "
                     "if it was closed, the day's prices are replayed when you open it.")
         _plans_tables(ps, "next")
-        st.caption("Entry is the planned buy price until the plan buys, then the real price paid. Swing plans buy at the next "
-                   "open, so their Entry is yesterday's close as a guide. Opening range, VWAP and gap-and-go get their numbers "
+        st.caption("Entry is the planned buy price until the plan buys, then the real price paid. RSI(2) plans are bought at the "
+                   "close the signal fired, with 10% of the account and no stop (R counts ₹1 per 1% of the account). Opening range, VWAP and gap-and-go get their numbers "
                    "from the day's own prices, after 9:30 or 10:00.")
     else:
         st.markdown(f"**Plan for {day:%a %d %b}.** One click records the last day's results in the scoreboard, then picks 3 "
-                    "shares for intraday and 3 for swing and locks every strategy's plan. The app paper-trades them by itself.")
+                    "shares for intraday and every Nifty 200 share whose RSI(2) pullback fired (there may be none), and locks every plan. The app paper-trades them by itself.")
         if now.date() == day and now.time() >= practice.OPEN:
             st.warning("The market has opened: plans made now are marked late, and the morning's moves still count.")
         if st.button("Plan a trade", icon=":material/event_available:", key="plan_trade", type="primary"):
@@ -105,7 +111,7 @@ def _today() -> None:
 def _scoreboard() -> None:
     board, replay = practice.scoreboard(), practice.replay_record()
     st.dataframe(pd.DataFrame([{
-        "Type": r["kind"].title(), "Strategy": (intraday.NAMES if r["kind"] == "intraday" else ss.NAMES)[r["strategy"]],
+        "Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
         "Plans": r["plans"], "Entered": r["triggered"], "Closed trades": r["trades"], "Win %": r["win_pct"],
         "Average R": r["avg_r"], "Worst R": r["worst_r"], "Kept to plan %": r["kept_pct"], "Result ₹": r["pnl"],
         "60-day test (avg R)": (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else None,
@@ -127,6 +133,9 @@ def _scoreboard() -> None:
 
 
 def _swing_record(key: str) -> float | None:
+    if key == "rsi2":                                     # its 10-year test on Nifty 200 shares
+        from stock_research import tested
+        return ((tested.record().get("rsi2") or {}).get("periods", {}).get("2023–today") or {}).get("mean")
     for r in swing_jobs.stats_rows():
         if r["key"] == f"setup:{key}|{ss.HOLD}":
             return ((r["stats"].get("periods") or {}).get("2023–today") or {}).get("mean")
@@ -140,7 +149,7 @@ def _review() -> None:
     rows = []
     for r in practice.scoreboard():
         ref = (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else _swing_record(r["strategy"])
-        rows.append({"Type": r["kind"].title(), "Strategy": (intraday.NAMES if r["kind"] == "intraday" else ss.NAMES)[r["strategy"]],
+        rows.append({"Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
                      "Verdict": practice.verdict(r, ref), "Rests on": f"{r['trades']} trades", "Average R": r["avg_r"]})
     rows.sort(key=lambda x: -(x["Average R"] if x["Average R"] is not None else -9))
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",

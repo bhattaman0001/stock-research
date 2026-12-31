@@ -33,11 +33,6 @@ def test_a_setup_forming_comes_first():
     assert it.pick(frames, {"A": "x", "B": "y"}, n=1, now=datetime(2026, 12, 31, 9, 0)) == ["B"]
 
 
-def test_swing_picks_top_three_by_strength_one_per_sector():
-    picks = [{"symbol": s, "rs": rs, "strategy": "nr7"} for s, rs in [("A", 0.99), ("B", 0.98), ("C", 0.95), ("D", 0.9), ("A", 0.99)]]
-    assert practice.swing_pick(picks, {"A": "Banks", "B": "Banks", "C": "IT", "D": "Power"}, n=3) == ["A", "C", "D"]
-
-
 def test_picks_use_the_last_finished_session():
     frames = {"OLD": _daily(1, turnover=9, end="2026-12-24"), "NEW": _daily(2, turnover=5)}
     assert "OLD" not in it.pick(frames, {"OLD": "x", "NEW": "y"}, n=3, now=datetime(2026, 12, 31, 9, 0))
@@ -52,22 +47,28 @@ from tests.test_swing_setups import _frame
 DAY = date(2026, 12, 31)
 
 
-def _book(capital=1_000_000):
-    daily = {s: _frame(seed=i) for i, s in enumerate(["I1", "I2", "I3", "S1", "S2", "S3"])}
+def _rsi2_frame(scale=1.0, after=(197, 210)):
+    """A long rise and a sharp three-day fall to 30 Dec (RSI(2) fires at 195), then the closes after it."""
+    from tests.test_tested import RISE, _prices
+    return _prices([x * scale for x in RISE + [206, 203, 195] + list(after)], end=pd.bdate_range("2026-12-30", periods=len(after) + 1)[-1])
+
+
+def _book(capital=1_000_000, swing_scale=1.0):
+    daily = {s: _frame(seed=i) for i, s in enumerate(["I1", "I2", "I3"])}
     for d in daily.values():
         d.index = pd.bdate_range(end="2026-12-30", periods=len(d))
+    daily |= {s: _rsi2_frame(swing_scale) for s in ("S1", "S2", "S3")}
     return practice.plan_day(DAY, ["I1", "I2", "I3"], ["S1", "S2", "S3"], daily_fn=lambda s: daily[s], capital=capital,
                              now=datetime(2026, 12, 31, 9, 0)), daily
 
 
-def test_plan_a_trade_saves_3_plus_3_shares_with_every_strategy():
-    from stock_research import swing_setups as ss
+def test_plan_a_trade_saves_every_intraday_strategy_and_one_rsi2_trade_per_swing_share():
     _book()
     plans = practice.plans(DAY)
     intra = {(p["symbol"], p["strategy"]) for p in plans if p["kind"] == "intraday"}
     swing = {(p["symbol"], p["strategy"]) for p in plans if p["kind"] == "swing"}
     assert intra == {(s, k) for s in ("I1", "I2", "I3") for k in it.STRATEGIES}
-    assert swing == {(s, k) for s in ("S1", "S2", "S3") for k in ss.STRATEGIES}
+    assert swing == {(s, "rsi2") for s in ("S1", "S2", "S3")}
 
 
 def test_plans_are_locked():
@@ -227,5 +228,54 @@ def test_planning_after_the_open_targets_today():
 def test_swing_plans_show_the_latest_price_during_the_day():
     _, daily = _book()
     practice.settle(now=datetime(2026, 12, 31, 11, 0, 30), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
-    sw = [p for p in practice.plans(DAY) if p["kind"] == "swing" and p["status"] == "waiting"]
+    sw = [p for p in practice.plans(DAY) if p["kind"] == "swing" and p["status"] == "open"]
     assert sw and all(p["result"]["last_time"] == "10:59" and p["result"]["last"] for p in sw)
+
+
+# ---- RSI(2) pullback in practice
+
+def test_rsi2_practice_buys_at_the_signal_close_and_sells_above_the_5_day_average():
+    from stock_research import paper
+    _, daily = _book(capital=100_000)
+    s1 = next(p for p in practice.plans(DAY) if p["symbol"] == "S1")
+    assert s1["status"] == "open" and s1["plan"]["quantity"] == int(10_000 // (195 * (1 + paper.SLIPPAGE)))
+    kw = dict(bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), **kw)                           # 197: still below its 5-day average
+    assert next(p for p in practice.plans(DAY) if p["symbol"] == "S1")["status"] == "open"
+    practice.settle(now=datetime(2027, 1, 1, 18, 0), **kw)                             # 210: above it, sold at the close
+    res = next(p for p in practice.plans(DAY) if p["symbol"] == "S1")
+    r = res["result"]
+    assert res["status"] == "rule_exit" and r["entry"] == pytest.approx(195 * (1 + paper.SLIPPAGE))
+    assert r["exit"] == pytest.approx(210 * (1 - paper.SLIPPAGE)) and r["r"] == pytest.approx(r["pnl"] / 1_000)
+    assert r["worst"] <= 0 and r["kept_plan"] is True
+
+
+def test_rsi2_practice_skips_a_share_dearer_than_a_tenth_of_the_account():
+    _book(capital=100_000, swing_scale=100)                                            # ₹19,500 a share
+    assert {p["status"] for p in practice.plans(DAY) if p["kind"] == "swing"} == {"too_dear"}
+    assert "too_dear" in practice.FINAL and "rule_exit" in practice.FINAL
+
+
+def test_a_share_already_held_in_rsi2_practice_is_not_bought_again():
+    _, daily = _book()
+    practice.plan_day(date(2027, 1, 1), [], ["S1", "NEW"], daily_fn=lambda s: daily.get(s, daily["S2"]), capital=100_000,
+                      now=datetime(2026, 12, 31, 18, 0))
+    assert [p["symbol"] for p in practice.plans(date(2027, 1, 1))] == ["NEW"]
+
+
+def test_rsi2_pick_lists_every_share_that_fired_on_the_last_close():
+    from tests.test_tested import RISE, _prices
+    frames = {"A": _prices(RISE + [206, 203, 195]), "B": _prices(RISE + [206, 203]), "C": _prices(RISE)}
+    assert practice.rsi2_pick(frames) == ["A"]
+
+
+def test_old_swing_strategies_keep_their_names():
+    assert practice.strategy_name("swing", "high52") == "52-week-high breakout"
+    assert practice.strategy_name("swing", "rsi2") == "RSI(2) pullback"
+    assert practice.strategy_name("intraday", "orb") == it.NAMES["orb"]
+
+
+def test_scoreboard_shows_rsi2_and_hides_old_swing_strategies_without_plans():
+    _book()
+    keys = {(r["kind"], r["strategy"]) for r in practice.scoreboard()}
+    assert ("swing", "rsi2") in keys and ("swing", "high52") not in keys

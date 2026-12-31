@@ -1,21 +1,5 @@
 """The daily practice plan: each morning 3 intraday and 3 swing shares with every strategy's plan, paper-traded by the app
-itself, scored after the close, and a 20-30 day scoreboard and month review. Practice only; never places orders."""
-
-
-def swing_pick(picks: list[dict], sectors: dict[str, str], n: int = 3) -> list[str]:
-    """The n strongest Swing Setups shares (by 12-month strength), at most one per sector."""
-    best: dict[str, float] = {}
-    for p in picks:
-        best[p["symbol"]] = max(best.get(p["symbol"], -1.0), p.get("rs") or 0.0)
-    out, seen = [], set()
-    for sym in sorted(best, key=lambda s: -best[s]):
-        sector = sectors.get(sym) or sym
-        if sector not in seen:
-            seen.add(sector)
-            out.append(sym)
-        if len(out) == n:
-            break
-    return out
+itself (the swing part: RSI(2) pullback signals), scored after the close, and a 20-30 day scoreboard and month review. Practice only; never places orders."""
 
 
 import json
@@ -29,7 +13,8 @@ from stock_research import intraday, storage
 OPEN, CLOSE = time(9, 15), time(15, 30)
 MONTH_DAYS, MIN_JUDGE, SENSIBLE_TRADES = 30, 20, 15
 KEPT_MIN = 0.95                  # under 95% of trades sold at their stop or better: losses beyond plan (gaps through the stop)
-FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup", "no_prices")
+FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup", "no_prices", "rule_exit", "too_dear")
+CLOSED = ("target", "stop", "time", "rule_exit")      # trades that were bought and sold
 NO_PRICES_AFTER = 2              # days: a day still without 1-minute prices after this (a holiday, a Yahoo gap) is given up
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS practice_days (day TEXT PRIMARY KEY, made_at TEXT, shares TEXT);
@@ -57,22 +42,45 @@ def plan_day(day: date, intraday_syms: list[str], swing_syms: list[str], daily_f
     for sym in intraday_syms:
         for p in intraday.plans(sym, _before(daily_fn(sym), day), capital):
             rows.append(("intraday", sym, p["strategy"], p))
+    held = {p["symbol"] for p in plans() if p["kind"] == "swing" and p["strategy"] == "rsi2" and p["status"] not in FINAL}
     for sym in swing_syms:
-        ind = ss.prepare(_before(daily_fn(sym), day))
-        last = ind.iloc[-1]
-        for key, rule in ss.STRATEGIES.items():
-            fired = bool(rule(ind).fillna(False).iloc[-1])
-            rows.append(("swing", sym, key, ss.plan(last, key, capital) | {"no_setup": not fired, "prev_close": float(last["close"]),
-                                                                          "capital": capital}))
+        if sym not in held:
+            rows.append(("swing", sym, "rsi2", _rsi2_plan(_before(daily_fn(sym), day), capital)))
     with closing(_connect()) as conn, conn:
         if conn.execute("SELECT 1 FROM practice_days WHERE day = ?", (day.isoformat(),)).fetchone():
             raise ValueError("This day is already planned: plans are locked.")
         conn.execute("INSERT INTO practice_days VALUES (?, ?, ?)", (day.isoformat(), now.isoformat(timespec="seconds"),
                                                                      json.dumps({"intraday": intraday_syms, "swing": swing_syms})))
         conn.executemany("INSERT INTO practice_plans (day, kind, symbol, strategy, plan, status) VALUES (?, ?, ?, ?, ?, ?)",
-                         [(day.isoformat(), k, s, st, json.dumps(p, default=float), "no_setup" if p.get("no_setup") else "waiting")
-                          for k, s, st, p in rows])
+                         [(day.isoformat(), k, s, st, json.dumps(p, default=float), _first_status(p)) for k, s, st, p in rows])
     return {"day": day.isoformat(), "plans": len(rows)}
+
+
+def _rsi2_plan(daily: pd.DataFrame, capital: float) -> dict:
+    """RSI(2) pullback: bought at the close the signal fired, 10% of the account, no stop and no target."""
+    from stock_research import paper, tested
+    close = float(daily["close"].iat[-1])
+    return {"entry_ref": close, "signal_day": daily.index[-1].date().isoformat(), "prev_close": close, "capital": capital,
+            "quantity": int(capital * tested.RSI2_SHARE // (close * (1 + paper.SLIPPAGE)))}
+
+
+def _first_status(plan: dict) -> str:
+    if plan.get("no_setup"):
+        return "no_setup"
+    if "signal_day" in plan:
+        return "open" if plan["quantity"] > 0 else "too_dear"
+    return "waiting"
+
+
+def rsi2_pick(frames: dict[str, pd.DataFrame]) -> list[str]:
+    """Every share whose last close fired the RSI(2) pullback signal."""
+    from stock_research import tested
+    return sorted(s for s, df in frames.items() if len(df) and bool(tested.rsi2_signals(df).iat[-1]))
+
+
+def strategy_name(kind: str, key: str) -> str:
+    from stock_research import swing_setups as ss
+    return intraday.NAMES[key] if kind == "intraday" else "RSI(2) pullback" if key == "rsi2" else ss.NAMES[key]
 
 
 def plans(day: date | None = None) -> list[dict]:
@@ -95,6 +103,8 @@ def _swing(plan: dict, day: date, daily: pd.DataFrame, now: datetime) -> dict:
     """A swing plan with the paper-trading rules on daily bars from its day: fill at that day's open (0.05% worse), GAP_SKIP if
     the open is past a level, then stop first, target, or the close of the 10th day; delivery charges."""
     from stock_research import paper, technicals
+    if "signal_day" in plan:
+        return _rsi2(plan, daily, now)
     d = daily[(daily.index.date >= day) & ((daily.index.date < now.date()) | (now.time() >= CLOSE))]
     if d.empty:
         return {"status": "waiting"}
@@ -112,6 +122,30 @@ def _swing(plan: dict, day: date, daily: pd.DataFrame, now: datetime) -> dict:
     r = pnl / (q * (fill - plan["stop"])) if fill > plan["stop"] and q else None
     return base | {"status": ex["reason"].lower(), "exit": ex["exit_price"], "exit_day": ex["exit_day"], "costs": c, "pnl": pnl, "r": r,
                    "kept_plan": ex["reason"] != "STOP" or ex["exit_price"] >= plan["stop"] * (1 - paper.SLIPPAGE) - 1e-9}
+
+
+def _rsi2(plan: dict, daily: pd.DataFrame, now: datetime) -> dict:
+    """Held from the signal close until the first finished day that closes above its 5-day average, sold at that close."""
+    from stock_research import paper, technicals, tested
+    if plan["quantity"] <= 0:
+        return {"status": "too_dear", "entry": None, "pnl": 0.0, "costs": 0.0, "r": None}
+    q, fill = plan["quantity"], plan["entry_ref"] * (1 + paper.SLIPPAGE)
+    c = daily["close"].astype(float)
+    above = c > c.rolling(5, min_periods=5).mean()
+    done = (daily.index.date < now.date()) | ((daily.index.date == now.date()) & (now.time() >= CLOSE))
+    after = (daily.index.date > date.fromisoformat(plan["signal_day"])) & done
+    base = {"entry": fill, "entry_day": plan["signal_day"], "qty": q}
+    sold = c[after & above]
+    held = c[after]
+    if sold.empty:
+        return base | {"status": "open", "worst": float(min(held.min(), plan["entry_ref"]) / fill - 1) if len(held) else plan["entry_ref"] / fill - 1}
+    day = sold.index[0]
+    exit_ = float(sold.iat[0]) * (1 - paper.SLIPPAGE)
+    cost = technicals.charges_rupees(q * fill, q * exit_)
+    pnl = q * (exit_ - fill) - cost
+    return base | {"status": "rule_exit", "exit": exit_, "exit_day": day.date().isoformat(), "costs": cost, "pnl": pnl,
+                   "r": pnl / (plan["capital"] * 0.01), "worst": float(min(held[held.index <= day].min(), plan["entry_ref"]) / fill - 1),
+                   "kept_plan": True}
 
 
 def settle(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict:
@@ -156,10 +190,13 @@ def scoreboard() -> list[dict]:
     """Per kind and strategy: plans, triggered, closed trades, win %, average and worst R, kept-to-plan %, total profit."""
     from stock_research import swing_setups as ss
     out = []
-    for kind, keys in (("intraday", intraday.STRATEGIES), ("swing", tuple(ss.STRATEGIES))):
+    every = plans()
+    for kind, keys in (("intraday", intraday.STRATEGIES), ("swing", ("rsi2",) + tuple(ss.STRATEGIES))):
         for key in keys:
-            ps = [p for p in plans() if p["kind"] == kind and p["strategy"] == key]
-            closed = [p["result"] for p in ps if p["status"] in ("target", "stop", "time")]
+            ps = [p for p in every if p["kind"] == kind and p["strategy"] == key]
+            if kind == "swing" and key != "rsi2" and not ps:
+                continue                                 # the old six show only where they have practice history
+            closed = [p["result"] for p in ps if p["status"] in CLOSED]
             rs = [r["r"] for r in closed if r.get("r") is not None]
             out.append({"kind": kind, "strategy": key, "plans": len(ps),
                         "triggered": sum(1 for p in ps if (p["result"] or {}).get("entry") is not None),
@@ -294,21 +331,21 @@ def plan_today(now: datetime, late_ok: bool = False) -> dict:
     """Bring the Nifty 100's daily prices up to date, pick 3 intraday shares and the 3 strongest swing setups, and lock every
     strategy's plan for the next session."""
     from concurrent.futures import ThreadPoolExecutor
-    from stock_research import market_data, paper, scanner, swing_jobs
-    members = {m["symbol"]: m["industry"] for m in scanner.members("nifty100")}
+    from stock_research import market_data, paper, scanner
+    members = {m["symbol"]: m["industry"] for m in scanner.members("nifty200")}
+    top100 = {m["symbol"] for m in scanner.members("nifty100")}
     with ThreadPoolExecutor(6) as ex:
         list(ex.map(lambda s: _quiet(market_data.update_prices, s), members))
     frames = {s: market_data.load_prices(s) for s in members}
     frames = {s: d.set_axis(pd.to_datetime(d.index)) for s, d in frames.items() if d is not None and not d.empty}
-    intra = intraday.pick(frames, members, n=3, now=now)
-    swing = swing_pick(swing_jobs.picks(), swing_jobs._members(), n=3)
-    for s in swing:
-        _quiet(market_data.update_prices, s)
+    day = next_session(now)
+    intra = intraday.pick({s: d for s, d in frames.items() if s in top100}, members, n=3, now=now)
+    swing = rsi2_pick({s: _before(d, day) for s, d in frames.items()})
 
     def daily(s):
         d = market_data.load_prices(s)
         return d.set_axis(pd.to_datetime(d.index))
-    return plan_day(next_session(now), intra, swing, daily_fn=daily, capital=paper.account()["start"], now=now, late_ok=late_ok)
+    return plan_day(day, intra, swing, daily_fn=daily, capital=paper.account()["start"], now=now, late_ok=late_ok)
 
 
 def _quiet(fn, *a):
