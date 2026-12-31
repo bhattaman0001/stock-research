@@ -353,3 +353,31 @@ def test_better_but_still_losing_is_not_called_passed():
     assert practice._judge(less_bad, base) == "better than today's rules, still losing"
     half = less_bad | {"first": {"trades": 20, "avg_r": 0.05}}                          # positive in one half only
     assert practice._judge(half, base) == "better than today's rules, still losing"
+
+
+# ---- the daily 5-minute collector
+
+def test_collector_runs_once_after_the_close_for_every_member():
+    seen = []
+    kw = dict(members_fn=lambda: ["A", "B"], save_fn=lambda s: seen.append(s) or 1)
+    assert practice.collect_5m(datetime(2026, 12, 31, 15, 0), **kw)["day"] == "2026-12-30"  # still open: yesterday's day
+    assert practice.collect_5m(datetime(2026, 12, 31, 15, 10), **kw) is None
+    assert practice.collect_5m(datetime(2026, 12, 31, 16, 0), **kw) == {"day": "2026-12-31", "saved": 2, "failed": []}
+    assert practice.collect_5m(datetime(2026, 12, 31, 18, 0), **kw) is None              # already done today
+    assert seen == ["A", "B", "A", "B"]
+
+
+def test_collector_catches_up_the_next_morning_and_at_the_weekend():
+    seen = []
+    kw = dict(members_fn=lambda: ["A"], save_fn=lambda s: seen.append(s) or 1)
+    assert practice.collect_5m(datetime(2027, 1, 2, 10, 0), **kw)["day"] == "2027-01-01"  # Saturday: Friday's bars
+    assert practice.collect_5m(datetime(2027, 1, 3, 10, 0), **kw) is None
+
+
+def test_one_share_failing_does_not_stop_the_collector():
+    def save(s):
+        if s == "BAD":
+            raise ConnectionError("no")
+        return 1
+    out = practice.collect_5m(datetime(2026, 12, 31, 16, 0), members_fn=lambda: ["BAD", "A"], save_fn=save)
+    assert out["saved"] == 1 and out["failed"] == ["BAD"]

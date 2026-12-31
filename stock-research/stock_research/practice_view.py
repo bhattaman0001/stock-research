@@ -145,11 +145,11 @@ REMIND_DAYS = 30
 def _course() -> None:
     """The course-ideas test: a run button, a monthly reminder, and the results of the seven runs."""
     from stock_research import swing_jobs
-    st.markdown("#### 60-day test of the course's ideas")
+    st.markdown("#### Test of the course's ideas")
     rec = practice.course_record()
     job = swing_jobs.status()
     if job["running"] and job["kind"] == "course":
-        st.info("Running the course-ideas test: downloading 60 days of 5-minute prices for the Nifty 100 (a few minutes). "
+        st.info("Running the course-ideas test on the saved 5-minute prices of the Nifty 100, plus Yahoo's latest (a few minutes). "
                 "Reopen to see it.", icon=":material/hourglass_top:")
     else:
         if job.get("error") and job["kind"] == "course":
@@ -172,16 +172,17 @@ def _course() -> None:
         for k in intraday.STRATEGIES:
             r = rec["runs"][run][k]
             rows.append({"Run": RUN_NAMES[run], "Strategy": intraday.NAMES[short_of[k] if run == "shorts" else k],
-                         "Trades": r["trades"], "Average R (first 30 days)": r["first"]["avg_r"],
-                         "Average R (last 30 days)": r["second"]["avg_r"], "Average R": r["avg_r"], "Worst R": r["worst_r"],
+                         "Trades": r["trades"], "Average R (first half)": r["first"]["avg_r"],
+                         "Average R (second half)": r["second"]["avg_r"], "Average R": r["avg_r"], "Worst R": r["worst_r"],
                          "Verdict": "baseline" if run == "baseline" else rec["verdict"][run][k]})
     num = st.column_config.NumberColumn(format="%.2f")
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", placeholder="",
-                 column_config={c: num for c in ("Average R (first 30 days)", "Average R (last 30 days)", "Average R", "Worst R")})
-    st.caption(f"Tested {rec['at'][:10]} on Yahoo's last 60 days of 5-minute prices ({rec['days']} trading days, split at "
+                 column_config={c: num for c in ("Average R (first half)", "Average R (second half)", "Average R", "Worst R")})
+    st.caption(f"Tested {rec['at'][:10]} on the saved 5-minute prices ({rec['days']} trading days, from Yahoo; the app saves every day "
+               f"after the close so this grows past Yahoo's 60), split in two halves at "
                f"{rec['split_day']}). Passed: at least {practice.MIN_COURSE_TRADES} trades, an average R above today's rules in "
                "both halves (shorts: no baseline), and above zero in both halves, so it makes money after charges. 'Still "
-               "losing': less bad than today's rules but still losing money. Rules were fixed before the test. Limits: 60 days is a short "
+               "losing': less bad than today's rules but still losing money. Rules were fixed before the test. Limits: a few months is a short "
                "sample; Yahoo's volume can be missing; the test assumes every short can be placed (brokers may not lend every "
                "share); today's Nifty 100 members only. Practice plans do not change unless you choose. This is research, not "
                "advice: I am not a licensed advisor.")

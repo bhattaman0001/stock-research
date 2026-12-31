@@ -147,10 +147,10 @@ def test_course_results_table_with_both_halves_and_limits():
     _course_saved()
     at = _app().run()
     df = next(d.value for d in at.dataframe if "Verdict" in d.value.columns)
-    assert {"Run", "Strategy", "Trades", "Average R (first 30 days)", "Average R (last 30 days)", "Average R", "Worst R"} <= set(df.columns)
+    assert {"Run", "Strategy", "Trades", "Average R (first half)", "Average R (second half)", "Average R", "Worst R"} <= set(df.columns)
     assert len(df) == len(practice.RUNS) * 6 and "Opening range breakdown (short)" in set(df["Strategy"])
     t = _text(at)
-    for words in ("Yahoo", "60 days", "both halves", "assumes every short can be placed", "not a licensed advisor"):
+    for words in ("saved 5-minute", "60 trading days", "both halves", "assumes every short can be placed", "not a licensed advisor"):
         assert words in t, words
     assert all(d.proto.placeholder == "" and d.proto.HasField("placeholder") for d in at.dataframe)
 

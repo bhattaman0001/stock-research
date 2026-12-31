@@ -249,8 +249,50 @@ def wait_seconds(now: datetime) -> int:
     return CHECK_OPEN if now.weekday() < 5 and OPEN <= now.time() < CLOSE else CHECK_CLOSED
 
 
+COLLECT_AFTER = time(15, 45)     # Yahoo has the whole day's 5-minute bars by then
+
+
+def _collect_day(now: datetime) -> date:
+    """The session whose bars should be saved: today after 15:45 on a weekday, else the last weekday before."""
+    from datetime import timedelta
+    d = now.date() if now.weekday() < 5 and now.time() >= COLLECT_AFTER else now.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def collect_5m(now: datetime, members_fn=None, save_fn=None) -> dict | None:
+    """Once per session: save the Nifty 100's complete 5-minute days (Yahoo's 60-day window fills any days missed while the app
+    was closed). None when already done. {'day', 'saved', 'failed'}."""
+    from stock_research import scanner
+    day = _collect_day(now).isoformat()
+    with closing(storage.connect(_COLLECT_SCHEMA)) as conn:
+        if conn.execute("SELECT 1 FROM bars_5m_runs WHERE day = ?", (day,)).fetchone():
+            return None
+    members_fn = members_fn or (lambda: [m["symbol"] for m in scanner.members("nifty100")])
+    save_fn = save_fn or intraday.save_5m
+    saved, failed = 0, []
+    for sym in members_fn():
+        try:
+            saved += 1 if save_fn(sym) else 0
+        except Exception:
+            failed.append(sym)
+    with closing(storage.connect(_COLLECT_SCHEMA)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO bars_5m_runs VALUES (?, ?, ?)", (day, now.isoformat(timespec="seconds"), saved))
+    return {"day": day, "saved": saved, "failed": failed}
+
+
+_COLLECT_SCHEMA = "CREATE TABLE IF NOT EXISTS bars_5m_runs (day TEXT PRIMARY KEY, at TEXT, saved INTEGER)"
+
+
+def _collect_daily(now: datetime) -> None:
+    _quiet(collect_5m, now)
+
+
 def checker_tick(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict | None:
-    """Settle the unfinished plans, if any. Intraday bars are fetched fresh until the day is complete, then read from the saved copy."""
+    """Save the Nifty 100's 5-minute day once after the close, then settle the unfinished plans, if any. Intraday bars are
+    fetched fresh until the day is complete, then read from the saved copy."""
+    _collect_daily(now or datetime.now())
     if any(p["status"] not in FINAL for p in plans()):
         return settle(now, bars_fn, daily_fn)
     return None
@@ -280,12 +322,8 @@ _REPLAY_SCHEMA = "CREATE TABLE IF NOT EXISTS practice_replay (strategy TEXT PRIM
 
 
 def _yahoo_5m(symbol: str) -> pd.DataFrame:
-    import yfinance as yf
-    d = yf.Ticker(f"{symbol}.NS").history(interval="5m", period="60d")
-    if d.empty:
-        return d
-    d.index = d.index.tz_convert("Asia/Kolkata").tz_localize(None)
-    return d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]
+    """Every saved 5-minute day plus whatever Yahoo has now (saved as it is read)."""
+    return intraday.history_5m(symbol)
 
 
 def replay_test(symbols: list[str], bars_fn=None, daily_fn=None, capital: float | None = None) -> dict:

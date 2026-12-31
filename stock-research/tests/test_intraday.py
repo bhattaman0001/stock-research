@@ -308,3 +308,39 @@ def test_volume_filter_enters_at_the_close_of_the_confirming_bar_no_peeking():
     fade = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.4)])                          # broke out but closed back inside
     fade.iloc[15, fade.columns.get_loc("volume")] = 5000.0
     assert it.replay(_plan("orb"), fade, prev_close=100.0, vol_ok=it.volume_ok(fade))["status"] != "time"
+
+
+# ---- our own 5-minute history (saved every day, so tests can go past Yahoo's 60 days)
+
+def _five(days, end="2026-12-30", last="15:25"):
+    parts = []
+    for d in pd.bdate_range(end=end, periods=days):
+        idx = pd.date_range(f"{d.date()} 09:15", f"{d.date()} {last}", freq="5min")
+        parts.append(pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0}, index=idx))
+    return pd.concat(parts)
+
+
+def test_complete_5_minute_days_are_saved_once():
+    assert it.save_5m("ABC", get=lambda s: _five(3)) == 3
+    assert it.save_5m("ABC", get=lambda s: _five(4)) == 1                          # only the new day
+    assert len(set(it.load_5m("ABC").index.date)) == 4
+
+
+def test_a_day_still_trading_is_not_saved():
+    full = _five(2)
+    part = _five(1, end="2026-12-31", last="11:00")
+    assert it.save_5m("ABC", get=lambda s: pd.concat([full, part])) == 2
+    assert max(it.load_5m("ABC").index.date).isoformat() == "2026-12-30"
+
+
+def test_history_grows_past_yahoos_window():
+    it.save_5m("ABC", get=lambda s: _five(5, end="2026-11-30"))                      # saved weeks ago
+    h = it.history_5m("ABC", get=lambda s: _five(3))                                 # Yahoo now has only recent days
+    assert len(set(h.index.date)) == 8 and h.index.is_monotonic_increasing
+
+
+def test_a_failed_download_still_returns_the_saved_history():
+    it.save_5m("ABC", get=lambda s: _five(2))
+    def boom(s):
+        raise ConnectionError("no")
+    assert len(set(it.history_5m("ABC", get=boom).index.date)) == 2

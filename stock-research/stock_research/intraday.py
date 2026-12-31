@@ -363,6 +363,56 @@ def bars(symbol: str, day: date, get=None) -> pd.DataFrame:
     return pd.DataFrame()
 
 
+# ---- our own 5-minute history: Yahoo keeps only 60 days, so every complete day is saved and the tests read all of it
+
+_SCHEMA_5M = "CREATE TABLE IF NOT EXISTS bars_5m (symbol TEXT, day TEXT, data TEXT, PRIMARY KEY (symbol, day))"
+
+
+def yahoo_5m(symbol: str) -> pd.DataFrame:
+    """Yahoo's last 60 days of 5-minute bars, in Indian time."""
+    import yfinance as yf
+    d = yf.Ticker(f"{symbol}.NS").history(interval="5m", period="60d")
+    if d.empty:
+        return d
+    d.index = d.index.tz_convert("Asia/Kolkata").tz_localize(None)
+    return d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]
+
+
+def save_5m(symbol: str, get=None) -> int:
+    """Save every complete day (last bar at 15:25 or later) not saved yet; returns the number of days added."""
+    df = (get or yahoo_5m)(symbol)
+    if df is None or df.empty:
+        return 0
+    with closing(storage.connect(_SCHEMA_5M)) as conn, conn:
+        have = {r[0] for r in conn.execute("SELECT day FROM bars_5m WHERE symbol = ?", (symbol,))}
+        added = 0
+        for day, d in df.sort_index().groupby(df.sort_index().index.date):
+            if day.isoformat() in have or d.index.max().strftime("%H:%M") < "15:25":
+                continue
+            conn.execute("INSERT INTO bars_5m VALUES (?, ?, ?)", (symbol, day.isoformat(), d.to_json(orient="split", date_format="iso")))
+            added += 1
+    return added
+
+
+def load_5m(symbol: str) -> pd.DataFrame:
+    """Every saved 5-minute day of the share, oldest first."""
+    from io import StringIO
+    with closing(storage.connect(_SCHEMA_5M)) as conn:
+        rows = conn.execute("SELECT data FROM bars_5m WHERE symbol = ? ORDER BY day", (symbol,)).fetchall()
+    if not rows:
+        return pd.DataFrame()
+    return pd.concat([pd.read_json(StringIO(r[0]), orient="split") for r in rows]).sort_index()
+
+
+def history_5m(symbol: str, get=None) -> pd.DataFrame:
+    """Save what Yahoo has now, then return everything saved (the saved copy even when Yahoo fails)."""
+    try:
+        save_5m(symbol, get)
+    except Exception:
+        pass
+    return load_5m(symbol)
+
+
 ADR_MIN, ADR_MAX = 0.015, 0.04          # average day's range as a share of price: enough to reach a target, not wild
 
 
