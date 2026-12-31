@@ -362,3 +362,101 @@ def _quiet(fn, *a):
         return fn(*a)
     except Exception:
         return None
+
+
+# ---- the course-ideas test (Plan 14): four ideas from a beginner course, judged on the same 60 days in two halves
+
+RUNS = ("baseline", "volume", "trend", "skip", "shorts", "long_all", "all")
+JUDGED = ("volume", "trend", "skip", "shorts", "long_all", "all")
+MIN_COURSE_TRADES = 30
+_BASE = {"orb_s": "orb", "pdl_s": "pdh", "vwap_s": "vwap", "gap_s": "gap", "nr7_s": "nr7", "pivot_s": "pivot"}
+_COURSE_SCHEMA = "CREATE TABLE IF NOT EXISTS practice_course_test (key TEXT PRIMARY KEY, at TEXT, stats TEXT)"
+# run -> (longs on, shorts on, volume filter, trend filter, 1:1 skip)
+_CONFIG = {"baseline": (True, False, False, False, False), "volume": (True, False, True, False, False),
+           "trend": (True, False, False, True, False), "skip": (True, False, False, False, True),
+           "shorts": (False, True, False, True, False), "long_all": (True, False, True, True, True),
+           "all": (True, True, True, True, True)}
+
+
+def _judge(run: dict, base: dict | None) -> str:
+    """Passed: at least 30 trades over the 60 days and an average R above the baseline's in both halves (shorts, which have no
+    baseline: above zero in both halves)."""
+    if run["trades"] < MIN_COURSE_TRADES:
+        return "too few to judge"
+    for half in ("first", "second"):
+        r = run[half]["avg_r"]
+        ref = 0.0 if base is None else base[half]["avg_r"]
+        if r is None or ref is None or r <= ref:
+            return "did not help"
+    return "passed"
+
+
+def _stats(rows: list[tuple], split) -> dict:
+    def part(rs):
+        return {"trades": len(rs), "avg_r": sum(rs) / len(rs) if rs else None}
+    rs = [r for _, r in rows]
+    return {"trades": len(rs), "wins": sum(r > 0 for r in rs), "avg_r": sum(rs) / len(rs) if rs else None,
+            "worst_r": min(rs) if rs else None, "first": part([r for d, r in rows if d < split]),
+            "second": part([r for d, r in rows if d >= split])}
+
+
+def course_test(symbols: list[str], bars_fn=None, daily_fn=None, nifty=None, capital: float | None = None) -> dict:
+    """The seven runs over every day in the bars, plans made from daily prices before each day, each trade's R kept per run and
+    strategy (a short counted under the strategy it mirrors), split at the middle day, judged and saved."""
+    from stock_research import market_data, paper
+    bars_fn, daily_fn = bars_fn or _yahoo_5m, daily_fn or market_data.load_prices
+    capital = capital or paper.account()["start"]
+    if nifty is None:
+        n = market_data.load_prices("^NSEI")
+        nifty = n.set_axis(pd.to_datetime(n.index))["close"]
+    nifty = nifty.sort_index()
+    found: dict[str, dict[str, list]] = {run: {k: [] for k in intraday.STRATEGIES} for run in RUNS}
+    all_days: set = set()
+    for sym in symbols:
+        b, daily = bars_fn(sym), daily_fn(sym)
+        if b is None or b.empty or daily is None or daily.empty:
+            continue
+        daily.index = pd.to_datetime(daily.index)
+        prev = None
+        for day, bars in b.groupby(b.index.date):
+            prior = _before(daily, day)
+            if len(prior) < 20:
+                prev = bars
+                continue
+            all_days.add(day)
+            tr = intraday.trend(prior, nifty[nifty.index.date < day])
+            lv, ok = intraday.levels(prior), intraday.volume_ok(bars, prev)
+            cache: dict = {}
+            for p in intraday.plans(sym, prior, capital, shorts=True):
+                short = p["side"] == "short"
+                for run, (longs, shorts, vol, trd, skip) in _CONFIG.items():
+                    if (short and not shorts) or (not short and not longs):
+                        continue
+                    if trd and tr != ("down" if short else "up"):
+                        continue
+                    key = (p["strategy"], vol, skip)
+                    if key not in cache:
+                        cache[key] = intraday.replay(p, bars, p["prev_close"], vol_ok=ok if vol else None,
+                                                     skip_levels=lv if skip else None)
+                    res = cache[key]
+                    if res["status"] in ("target", "stop", "time") and res["r"] is not None:
+                        found[run][_BASE.get(p["strategy"], p["strategy"])].append((day, res["r"]))
+            prev = bars
+    days = sorted(all_days)
+    split = days[len(days) // 2] if days else None
+    runs = {run: {k: _stats(v, split) for k, v in per.items()} for run, per in found.items()}
+    verdict = {run: {k: _judge(runs[run][k], None if run == "shorts" else runs["baseline"][k]) for k in intraday.STRATEGIES}
+               for run in JUDGED}
+    out = {"runs": runs, "verdict": verdict, "days": len(days), "split_day": split.isoformat() if split else None,
+           "symbols": len(symbols)}
+    with closing(storage.connect(_COURSE_SCHEMA)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO practice_course_test VALUES ('result', ?, ?)",
+                     (datetime.now().isoformat(timespec="seconds"), json.dumps(out, default=float)))
+    return out
+
+
+def course_record() -> dict:
+    """The saved course-ideas test with 'at', or {} before the first run."""
+    with closing(storage.connect(_COURSE_SCHEMA)) as conn:
+        row = conn.execute("SELECT at, stats FROM practice_course_test WHERE key = 'result'").fetchone()
+    return json.loads(row[1]) | {"at": row[0]} if row else {}

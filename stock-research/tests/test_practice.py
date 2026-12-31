@@ -289,3 +289,49 @@ def test_rsi2_settle_refreshes_held_prices_after_the_close_only():
     assert seen == []
     practice.settle(now=datetime(2026, 12, 31, 18, 0), **kw)
     assert sorted(seen) == ["S1", "S2", "S3"]
+
+
+# ---- the course-ideas test (Plan 14)
+
+def _course_inputs(days=6):
+    idx = pd.bdate_range(end="2026-12-30", periods=days)
+    def bars_fn(sym):
+        parts = []
+        for d in idx:
+            b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 103, 100.7, 102.9)])
+            parts.append(b.set_axis(b.index - pd.Timestamp(DAY) + pd.Timestamp(d.date())))
+        return pd.concat(parts)
+    daily = _frame(seed=1); daily.index = pd.bdate_range(end="2026-12-30", periods=len(daily))
+    nifty = daily["close"]
+    return bars_fn, (lambda s: daily.copy()), nifty
+
+
+def test_course_test_runs_every_configuration_split_in_two_halves():
+    bars_fn, daily_fn, nifty = _course_inputs()
+    out = practice.course_test(["A"], bars_fn=bars_fn, daily_fn=daily_fn, nifty=nifty, capital=100_000)
+    assert set(practice.RUNS) <= set(out["runs"]) and out["split_day"] and out["days"] == 6
+    orb = out["runs"]["baseline"]["orb"]
+    assert orb["trades"] == orb["first"]["trades"] + orb["second"]["trades"] and orb["trades"] > 0
+    assert practice.course_record()["runs"]["baseline"]["orb"]["trades"] == orb["trades"]
+
+
+def test_course_baseline_matches_the_existing_60_day_test():
+    bars_fn, daily_fn, nifty = _course_inputs()
+    out = practice.course_test(["A"], bars_fn=bars_fn, daily_fn=daily_fn, nifty=nifty, capital=100_000)
+    old = practice.replay_test(["A"], bars_fn=bars_fn, daily_fn=daily_fn, capital=100_000)
+    assert all(out["runs"]["baseline"][k]["trades"] == old[k]["trades"] for k in it.STRATEGIES)
+
+
+def test_a_filter_passes_only_if_it_beats_the_baseline_in_both_halves_with_30_trades():
+    base = {"trades": 60, "first": {"trades": 30, "avg_r": -0.2}, "second": {"trades": 30, "avg_r": -0.1}}
+    better = {"trades": 40, "first": {"trades": 20, "avg_r": 0.1}, "second": {"trades": 20, "avg_r": 0.05}}
+    assert practice._judge(better, base) == "passed"
+    assert practice._judge(better | {"second": {"trades": 20, "avg_r": -0.3}}, base) == "did not help"
+    assert practice._judge(better | {"trades": 29}, base) == "too few to judge"
+    assert practice._judge(better | {"first": {"trades": 20, "avg_r": None}}, base) == "did not help"
+
+
+def test_shorts_are_judged_on_their_own_result():
+    good = {"trades": 40, "first": {"trades": 20, "avg_r": 0.1}, "second": {"trades": 20, "avg_r": 0.2}}
+    assert practice._judge(good, None) == "passed"
+    assert practice._judge(good | {"first": {"trades": 20, "avg_r": -0.1}}, None) == "did not help"
