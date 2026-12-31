@@ -148,12 +148,46 @@ def upsert_prices(symbol: str, df: pd.DataFrame) -> int:
     return len(rows)
 
 
+# Corporate actions Yahoo never adjusted for (checked 31 Dec 2026): (ex-date, factor). Prices before the ex-date are multiplied by
+# the factor, volume divided by it, as an exchange's adjusted chart does. A bonus uses its exact ratio; a demerger uses the ex-day
+# open over the previous close. ponytail: a hand-kept list; add a line when a new unadjusted gap is found.
+GLITCH = 0.4                                       # a close 40% off the day before, then back: a bad bar
+ADJUSTMENTS: dict[str, list[tuple[str, float]]] = {
+    "MOTILALOFS": [("2024-01-01", 0.25)],          # 3:1 bonus
+    "VEDL": [("2026-04-30", 0.3742)],              # demerger
+    "TMPV": [("2025-10-14", 0.6054)],              # Tata Motors demerger of the commercial vehicle business
+}
+
+
+def _glitches(c) -> "np.ndarray":
+    """Bad bars: a run of 1-3 closes more than 40% from the close before it, after which the price comes back within 10% of that
+    close (GOLDBEES at a hundredth of its price in Dec 2019, Muhurat-session spikes). A real crash does not snap back, and the
+    newest day has nothing after it, so both are kept."""
+    import numpy as np
+    bad = np.zeros(len(c), dtype=bool)
+    i = 1
+    while i < len(c):
+        if c[i - 1] and abs(c[i] / c[i - 1] - 1) > GLITCH:
+            for n in (1, 2, 3):
+                if i + n < len(c) and abs(c[i + n] / c[i - 1] - 1) <= 0.10 and all(abs(c[k] / c[i - 1] - 1) > GLITCH for k in range(i, i + n)):
+                    bad[i:i + n] = True
+                    i += n
+                    break
+        i += 1
+    return bad
+
+
 def load_prices(symbol: str) -> pd.DataFrame:
     with closing(_connect()) as conn:
         df = pd.read_sql_query(
             "SELECT date, open, high, low, close, volume FROM prices WHERE symbol=? ORDER BY date",
             conn, params=(symbol,), parse_dates=["date"], index_col="date",
         )
+    df = df[~_glitches(df["close"].to_numpy())]
+    for ex, factor in ADJUSTMENTS.get(symbol, []):
+        before = df.index < pd.Timestamp(ex)
+        df.loc[before, ["open", "high", "low", "close"]] *= factor
+        df.loc[before, "volume"] /= factor
     return df
 
 
