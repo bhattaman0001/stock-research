@@ -37,6 +37,20 @@ RULES = {
     "nr7": "Only after a very quiet day: buy when the price goes above yesterday's high. Stop at yesterday's low, at most 1% below.",
     "pivot": "Buy a dip to support S1 (from yesterday's high, low and close) that closes back above it. Stop a quarter of a day's usual move below S1.",
 }
+VOL_BARS, TREND_EMA, LEVEL_MIN_R = 20, 50, 1.0     # course ideas, fixed before the test (Plan 14)
+SHORTS = ("orb_s", "pdl_s", "vwap_s", "gap_s", "nr7_s", "pivot_s")    # mirror images, sold first and bought back the same day
+NAMES |= {"orb_s": "Opening range breakdown (short)", "pdl_s": "Yesterday's low breakdown (short)",
+          "vwap_s": "VWAP rejection (short)", "gap_s": "Gap-down-and-go (short)", "nr7_s": "NR7 breakdown (short)",
+          "pivot_s": "Pivot rejection (R1, short)"}
+RULES |= {
+    "orb_s": "After 9:30, sell short when the price goes below the 9:15-9:30 low. Stop at the 9:15-9:30 high.",
+    "pdl_s": "Sell short when the price goes below yesterday's low. Stop at yesterday's high or half a day's usual move above, whichever is closer.",
+    "vwap_s": "After 10:00, while VWAP is falling, sell short a pop to VWAP that closes back below it. Stop at that pop's high.",
+    "gap_s": "If it opens 0.5% or more below yesterday's close and stays below it till 9:30, sell short below the 9:15-9:30 low. Stop at its high.",
+    "nr7_s": "Only after a very quiet day: sell short when the price goes below yesterday's low. Stop at yesterday's high, at most 1% above.",
+    "pivot_s": "Sell short a pop to resistance R1 (from yesterday's high, low and close) that closes back below it. Stop a quarter of a day's usual move above R1.",
+}
+_BREAKOUTS = ("orb", "gap", "above", "orb_low", "gap_down", "below")      # entry minute's stop can come after the entry: stop first
 _SCHEMA = "CREATE TABLE IF NOT EXISTS intraday_bars (symbol TEXT, day TEXT, interval TEXT, data TEXT, PRIMARY KEY (symbol, day))"
 
 
@@ -46,15 +60,15 @@ def _atr(daily: pd.DataFrame, n: int = 14) -> float:
     return float(tr.tail(n).mean())
 
 
-def plans(symbol: str, daily: pd.DataFrame, capital: float) -> list[dict]:
-    """One plan per strategy for the next session, from daily bars up to the last close."""
+def plans(symbol: str, daily: pd.DataFrame, capital: float, shorts: bool = False) -> list[dict]:
+    """One plan per strategy for the next session, from daily bars up to the last close; with shorts, the six mirror shorts too."""
     last, atr = daily.iloc[-1], _atr(daily)
     h, lo, c = float(last["high"]), float(last["low"]), float(last["close"])
     rng = daily["high"] - daily["low"]
     narrow = bool(rng.iloc[-1] < rng.iloc[-7:-1].min()) or bool(h < daily["high"].iloc[-2] and lo > daily["low"].iloc[-2])
     pp = (h + lo + c) / 3
     s1 = 2 * pp - h
-    base = {"symbol": symbol, "capital": capital, "risk": RISK, "atr": atr, "prev_close": c}
+    base = {"symbol": symbol, "capital": capital, "risk": RISK, "atr": atr, "prev_close": c, "side": "long"}
     out = [base | {"strategy": "orb", "kind": "orb", "not_before": ORB_END},
            base | {"strategy": "pdh", "kind": "above", "level": h, "stop": round(max(lo, h - 0.5 * atr), 2), "not_before": "09:15"},
            base | {"strategy": "vwap", "kind": "vwap", "not_before": VWAP_FROM},
@@ -62,11 +76,22 @@ def plans(symbol: str, daily: pd.DataFrame, capital: float) -> list[dict]:
            base | {"strategy": "nr7", "kind": "above", "level": h, "stop": round(max(lo, h * 0.99), 2), "not_before": "09:15",
                    "no_setup": not narrow},
            base | {"strategy": "pivot", "kind": "touch", "level": round(s1, 2), "stop": round(s1 - 0.25 * atr, 2), "not_before": "09:15"}]
+    if shorts:
+        r1, sb = 2 * pp - lo, base | {"side": "short"}
+        out += [sb | {"strategy": "orb_s", "kind": "orb_low", "not_before": ORB_END},
+                sb | {"strategy": "pdl_s", "kind": "below", "level": lo, "stop": round(min(h, lo + 0.5 * atr), 2), "not_before": "09:15"},
+                sb | {"strategy": "vwap_s", "kind": "vwap_down", "not_before": VWAP_FROM},
+                sb | {"strategy": "gap_s", "kind": "gap_down", "not_before": ORB_END},
+                sb | {"strategy": "nr7_s", "kind": "below", "level": lo, "stop": round(min(h, lo * 1.01), 2), "not_before": "09:15",
+                      "no_setup": not narrow},
+                sb | {"strategy": "pivot_s", "kind": "touch_down", "level": round(r1, 2), "stop": round(r1 + 0.25 * atr, 2),
+                      "not_before": "09:15"}]
     for p in out:
         p.setdefault("no_setup", False)
         if p.get("level") is not None:                  # a fixed entry: show its numbers before the open
-            risk = p["level"] - p["stop"]
-            p["target"] = round(p["level"] + RR * risk, 2) if risk > 0 else None
+            risk = abs(p["level"] - p["stop"])
+            sign = 1 if p["side"] == "long" else -1
+            p["target"] = round(p["level"] + sign * RR * risk, 2) if risk > 0 else None
             p["qty"] = _qty(p["level"], risk, capital)
     return out
 
@@ -96,13 +121,50 @@ def costs(buy_value: float, sell_value: float) -> float:
     return out
 
 
-def _entry(plan: dict, b: pd.DataFrame, prev_close: float) -> tuple | None:
-    """(bar position, entry price before slippage, stop) of the first entry, or None."""
+def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | None:
+    """(bar position, entry price before slippage, stop) of the first entry, or None. `ok` (one bool per bar) limits the bars
+    an entry may happen on (the volume filter)."""
     t = b.index.strftime("%H:%M")
     t = np.where(t < EXIT, t, "")                         # no entry at or after 3:15: those minutes never match a start time
+    if ok is not None:
+        t = np.where(np.asarray(ok, dtype=bool), t, "")
     k = plan["kind"]
+    if k in ("orb_low", "gap_down"):
+        tt = b.index.strftime("%H:%M")
+        first = b[(tt >= "09:15") & (tt < ORB_END)]
+        if first.empty:
+            return None
+        hi, lo = float(first["high"].max()), float(first["low"].min())
+        if k == "gap_down" and not (first["open"].iloc[0] <= prev_close * 0.995 and hi <= prev_close):
+            return None
+        for i in np.flatnonzero(t >= ORB_END):
+            if b["low"].iat[i] <= lo:
+                return i, min(float(b["open"].iat[i]), lo), hi
+        return None
+    if k == "below":
+        if plan.get("no_setup"):
+            return None
+        for i in np.flatnonzero(t >= plan["not_before"]):
+            if b["low"].iat[i] <= plan["level"]:
+                return i, min(float(b["open"].iat[i]), plan["level"]), plan["stop"]
+        return None
+    if k == "touch_down":
+        lv = plan["level"]
+        for i in np.flatnonzero(t >= plan["not_before"]):
+            if b["high"].iat[i] >= lv * 0.998 and b["close"].iat[i] < lv:
+                return i, float(b["close"].iat[i]), plan["stop"]
+        return None
+    if k == "vwap_down":
+        vw = vwap(b)
+        for i in np.flatnonzero(t >= VWAP_FROM):
+            back = max(0, i - 15)
+            c = float(b["close"].iat[i])
+            if vw.iat[i] < vw.iat[back] and b["high"].iat[i] >= vw.iat[i] > c:
+                return i, c, max(float(b["high"].iat[i]), c * 1.002)
+        return None
     if k in ("orb", "gap"):
-        first = b[(t >= "09:15") & (t < ORB_END)]
+        tt = b.index.strftime("%H:%M")                    # the opening range uses every bar, whatever the filter
+        first = b[(tt >= "09:15") & (tt < ORB_END)]
         if first.empty:
             return None
         hi, lo = float(first["high"].max()), float(first["low"].min())
@@ -136,7 +198,7 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float) -> tuple | None:
     return None
 
 
-def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
+def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_levels=None) -> dict:
     """What the plan did on the day: status no_data / not_triggered / open (the day is not over in the bars) / target / stop /
     time, with entry and exit times and prices, quantity, costs, profit, R (profit / planned risk) and kept_plan."""
     blank = {"status": "no_data", "entry_time": None, "entry": None, "stop": plan.get("stop"), "target": plan.get("target"),
@@ -145,21 +207,25 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
     if bars is None or bars.empty:
         return blank
     b = bars.sort_index()
-    found = _entry(plan, b, prev_close)
+    found = _entry(plan, b, prev_close, vol_ok)
     t = b.index.strftime("%H:%M")
     blank |= {"last": float(b["close"].iat[-1]), "last_time": t[-1]}               # the latest price seen, for the page
     if found is None:
         return blank | {"status": "not_triggered" if t[-1] >= EXIT else "waiting"}
     i, raw, stop = found
+    if plan.get("side", "long") == "short":
+        return _replay_short(plan, b, t, i, raw, stop, blank, skip_levels)
     stop = min(stop, raw * (1 - MIN_STOP))
     entry = raw * (1 + SLIPPAGE)
     risk = entry - stop
     qty = _qty(entry, risk, plan["capital"])
     if risk <= 0 or qty <= 0:
         return blank | {"status": "not_triggered"}
+    if skip_levels is not None and level_skip(entry, risk, "long", skip_levels):
+        return blank | {"status": "skipped_level"}
     target = entry + RR * risk
     res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
-    first = i if plan["kind"] in ("orb", "gap", "above") else i + 1  # a breakout minute's low may come after the entry: stop first
+    first = i if plan["kind"] in _BREAKOUTS else i + 1  # a breakout minute's low may come after the entry: stop first
     for j in range(first, len(b)):
         if t[j] >= EXIT:
             ex, why = float(b["open"].iat[j]) * (1 - SLIPPAGE), "time"
@@ -175,6 +241,42 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float) -> dict:
         return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": r,
                     "kept_plan": why != "stop" or ex >= stop * (1 - SLIPPAGE) - 1e-9}   # sold at its stop or better
     return res
+
+
+def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels) -> dict:
+    """The short side: sold at the entry, bought back at the stop (above), the target (2R below) or 15:15; slippage against the
+    trade both ways; STT on the sale, which for a short is the entry."""
+    stop = max(stop, raw * (1 + MIN_STOP))
+    entry = raw * (1 - SLIPPAGE)
+    risk = stop - entry
+    qty = _qty(entry, risk, plan["capital"])
+    if risk <= 0 or qty <= 0:
+        return blank | {"status": "not_triggered"}
+    if skip_levels is not None and level_skip(entry, risk, "short", skip_levels):
+        return blank | {"status": "skipped_level"}
+    target = entry - RR * risk
+    res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
+    first = i if plan["kind"] in _BREAKOUTS else i + 1
+    for j in range(first, len(b)):
+        if t[j] >= EXIT:
+            ex, why = float(b["open"].iat[j]) * (1 + SLIPPAGE), "time"
+        elif b["high"].iat[j] >= stop:
+            ex, why = (stop if j == i else max(stop, float(b["open"].iat[j]))) * (1 + SLIPPAGE), "stop"
+        elif j > i and b["low"].iat[j] <= target:
+            ex, why = min(target, float(b["open"].iat[j])), "target"
+        else:
+            continue
+        c = costs(qty * ex, qty * entry)
+        pnl = qty * (entry - ex) - c
+        return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": pnl / (qty * risk),
+                      "kept_plan": why != "stop" or ex <= stop * (1 + SLIPPAGE) + 1e-9}       # bought back at its stop or better
+    return res
+
+
+def level_skip(entry: float, risk: float, side: str, lv) -> bool:
+    """True when a known level sits between the entry and 1R in the trade's direction: the reward cannot reach 1:1 before it."""
+    lo, hi = (entry, entry + LEVEL_MIN_R * risk) if side == "long" else (entry - LEVEL_MIN_R * risk, entry)
+    return any(lo < x < hi for x in lv)
 
 
 def _yahoo(symbol: str, day: date, interval: str) -> pd.DataFrame:

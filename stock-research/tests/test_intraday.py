@@ -177,3 +177,71 @@ def test_stop_inside_the_entry_minute_counts():
 def test_a_trade_may_use_the_whole_account_but_not_more():
     assert it._qty(100.0, 0.5, 100_000) == 1000                                 # ₹500 risk / ₹0.50 = 1,000 shares = ₹1 lakh, no 20% cap
     assert it._qty(100.0, 0.1, 100_000) == 1000                                 # would be 5,000 shares: limited to what ₹1 lakh buys
+
+
+# ---- shorts (Plan 14)
+
+def _splan(key, daily=None, capital=1_000_000):
+    return next(p for p in it.plans("ABC", daily if daily is not None else _daily(), capital, shorts=True) if p["strategy"] == key)
+
+
+def test_long_plans_unchanged_without_shorts():
+    ps = it.plans("ABC", _daily(), 1_000_000)
+    assert [p["strategy"] for p in ps] == list(it.STRATEGIES) and all(p["side"] == "long" for p in ps)
+    assert [p["strategy"] for p in it.plans("ABC", _daily(), 1_000_000, shorts=True)] == list(it.STRATEGIES) + list(it.SHORTS)
+
+
+def test_short_orb_sells_below_the_opening_range_low():
+    r = it.replay(_splan("orb_s"), _bars(_flat_open() + [(99.6, 99.7, 99.1, 99.2)]), prev_close=100.0)
+    assert r["entry_time"] == "09:30" and r["entry"] == pytest.approx(99.5 * (1 - it.SLIPPAGE)) and r["stop"] > r["entry"]
+
+
+def test_short_target_is_two_r_below_and_pays_when_price_falls():
+    path = _flat_open() + [(99.6, 99.7, 99.1, 99.2), (99.0, 99.0, 95.0, 95.5)]
+    r = it.replay(_splan("orb_s"), _bars(path), prev_close=100.0)
+    assert r["status"] == "target" and r["pnl"] > 0 and r["r"] > 1.5
+
+
+def test_short_stop_first_when_a_bar_touches_both():
+    path = _flat_open() + [(99.6, 99.7, 99.1, 99.2), (99.2, 200, 1, 99)]
+    assert it.replay(_splan("orb_s"), _bars(path), prev_close=100.0)["status"] == "stop"
+
+
+def test_short_costs_put_stt_on_the_entry_sale():
+    r = it.replay(_splan("orb_s"), _bars(_flat_open() + [(99.6, 99.7, 99.1, 99.2)]), prev_close=100.0)
+    assert r["status"] == "time" and r["costs"] == pytest.approx(it.costs(r["qty"] * r["exit"], r["qty"] * r["entry"]))
+    assert r["pnl"] == pytest.approx(r["qty"] * (r["entry"] - r["exit"]) - r["costs"])
+
+
+def test_short_below_yesterdays_low():
+    p = _splan("pdl_s", _daily(last={"low": 97.0}))
+    assert p["level"] == 97.0 and p["stop"] > 97.0 and p["target"] < 97.0
+    r = it.replay(p, _bars(_flat_open() + [(97.2, 97.3, 96.7, 96.8)]), prev_close=100.0)
+    assert r["entry"] == pytest.approx(97.0 * (1 - it.SLIPPAGE))
+
+
+def test_short_gap_down_needs_a_gap_that_holds():
+    gap = [(99.0, 99.2, 98.4, 98.8)] * 15 + [(98.6, 98.7, 98.1, 98.2)]
+    assert it.replay(_splan("gap_s"), _bars(gap), prev_close=100.0)["status"] != "not_triggered"
+    small = [(99.8, 99.9, 99.4, 99.7)] * 15 + [(99.5, 99.6, 99.0, 99.1)]
+    assert it.replay(_splan("gap_s"), _bars(small), prev_close=100.0)["status"] == "not_triggered"
+
+
+def test_short_nr7_only_after_a_narrow_day():
+    assert _splan("nr7_s")["no_setup"]
+    p = _splan("nr7_s", _daily(last={"high": 100.5, "low": 99.8}))
+    assert not p["no_setup"] and p["level"] == 99.8
+
+
+def test_short_pivot_rejection_at_r1():
+    p = _splan("pivot_s")
+    r1 = p["level"]
+    r = it.replay(p, _bars(_flat_open() + [(r1 - 0.3, r1 + 0.02, r1 - 0.4, r1 - 0.2)]), prev_close=100.0)
+    assert r["status"] != "not_triggered" and r["entry"] == pytest.approx((r1 - 0.2) * (1 - it.SLIPPAGE))
+
+
+def test_short_vwap_rejection_only_after_10_while_vwap_falls():
+    down = [(100 - i * 0.05, 100.1 - i * 0.05, 99.8 - i * 0.05, 99.9 - i * 0.05) for i in range(45)]
+    vw = it.vwap(_bars(down)).iloc[44]
+    r = it.replay(_splan("vwap_s"), _bars(down + [(vw - 0.2, vw + 0.05, vw - 0.3, vw - 0.1)]), prev_close=100.0)
+    assert r["entry_time"] == "10:00" and r["stop"] > r["entry"]
