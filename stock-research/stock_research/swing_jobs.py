@@ -182,3 +182,9 @@ def stats_rows() -> list[dict]:
     return out
 
 
+
+
+def tested_start() -> bool:
+    """The one 10-year test of the two published strategies, in the background."""
+    from stock_research import tested
+    return _start("tested", lambda **k: tested.run_test())

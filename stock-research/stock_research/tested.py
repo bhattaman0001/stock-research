@@ -140,10 +140,79 @@ def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital
                 book, cash = rebalance(book, cash, row.dropna().to_dict(), list(scores.index[:MOM_TOP]))
         if book:
             values[day] = cash + sum(q * row[s] for s, q in book.items())
-    value = pd.Series(values, dtype=float)
+    value = pd.Series(values, index=pd.DatetimeIndex(list(values)), dtype=float)        # empty when under 30 shares could be scored
     nifty = nifty.sort_index()
     cut = pd.Timestamp(swing.SPLIT_YEAR + 1, 1, 1)
     early, late = value[value.index < cut], value[value.index >= (value.index[value.index < cut][-1] if (value.index < cut).any() else cut)]
     periods = {"2016–2022": _period_stats(early, nifty), "2023–today": _period_stats(late, nifty)}
     passed = all(p["ret"] is not None and p["ret"] > p["nifty"] for p in periods.values())
     return {"periods": periods, "passed": bool(passed), "holdings": len(book), "value": value}
+
+
+# ---------------------------------------------------------------- the one 10-year run, saved
+
+_SCHEMA = "CREATE TABLE IF NOT EXISTS tested_stats (key TEXT PRIMARY KEY, at TEXT, stats TEXT);"
+
+
+def _connect():
+    from stock_research import storage
+    return storage.connect(_SCHEMA)
+
+
+def _rsi2_passed(rec: dict) -> bool:
+    """A positive average trade after costs in both periods, and better than the Nifty over the same days."""
+    return all(p.get("mean") is not None and p.get("nifty_mean") is not None and p["mean"] > 0 and p["mean"] > p["nifty_mean"]
+               for p in rec["periods"].values())
+
+
+def _load_universe() -> tuple[dict, pd.Series]:
+    from concurrent.futures import ThreadPoolExecutor
+    from stock_research import market_data, scanner
+    syms = [m["symbol"] for m in scanner.members("nifty200")]
+    quiet = lambda s: (lambda: market_data.update_prices(s))
+    with ThreadPoolExecutor(6) as ex:
+        list(ex.map(lambda s: _try(quiet(s)), syms + ["^NSEI"]))
+    frames = {}
+    for s in syms:
+        df = market_data.load_prices(s)
+        if df is not None and not df.empty:
+            frames[s] = df.set_axis(pd.to_datetime(df.index))
+    nifty = market_data.load_prices("^NSEI")
+    return frames, nifty.set_axis(pd.to_datetime(nifty.index))["close"]
+
+
+def _try(fn):
+    try:
+        return fn()
+    except Exception:
+        return None
+
+
+def run_test(frames: dict | None = None, nifty: pd.Series | None = None) -> dict:
+    """Both strategies on every Nifty 200 share's saved prices, once, saved as 'rsi2' and 'momentum'."""
+    import json
+    from contextlib import closing
+    from datetime import datetime
+    from stock_research import swing
+    if frames is None or nifty is None:
+        frames, nifty = _load_universe()
+    trades = [t for df in frames.values() for t in rsi2_trades(df)]
+    rsi = swing.stats(trades, nifty) | {"worst": min((t["worst"] for t in trades), default=None),
+                                         "median_days": float(np.median([t["days"] for t in trades])) if trades else None}
+    rsi["passed"] = _rsi2_passed(rsi)
+    mom = momentum_backtest(frames, nifty)
+    v = mom.pop("value")
+    mom["value"] = {d.date().isoformat(): float(x) for d, x in v.resample("ME").last().dropna().items()}
+    at = datetime.now().isoformat(timespec="seconds")
+    with closing(_connect()) as conn, conn:
+        conn.executemany("INSERT OR REPLACE INTO tested_stats VALUES (?, ?, ?)",
+                         [(k, at, json.dumps(r, default=float)) for k, r in (("rsi2", rsi), ("momentum", mom))])
+    return {"rsi2": rsi, "momentum": mom}
+
+
+def record() -> dict:
+    """The saved 10-year results, {'rsi2': {...}, 'momentum': {...}}, each with 'at'; {} before the first run."""
+    import json
+    from contextlib import closing
+    with closing(_connect()) as conn:
+        return {k: json.loads(s) | {"at": at} for k, at, s in conn.execute("SELECT key, at, stats FROM tested_stats")}

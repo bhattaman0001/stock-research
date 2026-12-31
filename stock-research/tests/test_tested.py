@@ -103,3 +103,31 @@ def test_momentum_backtest_holds_30_and_compares_with_the_nifty():
 def test_rebalance_keeps_stayers_and_spends_leavers_money_on_entrants():
     book, cash = tested.rebalance({"A": 10, "B": 10}, 0.0, {"A": 100.0, "B": 100.0, "C": 50.0}, ["A", "C"])
     assert book["A"] == 10 and "B" not in book and 19 <= book["C"] <= 20 and cash >= 0
+
+
+# ---- the one 10-year run
+
+def test_run_test_saves_both_records_and_reads_them_back():
+    frames = {f"S{i}": _trend(0.0005 * (i % 7), vol=0.01, seed=i, start="2016-12-26") for i in range(35)}
+    assert tested.record() == {}
+    tested.run_test(frames, _trend(0.0003, vol=0.008, start="2016-12-26", seed=99)["close"])
+    rec = tested.record()
+    assert set(rec) == {"rsi2", "momentum"} and "passed" in rec["rsi2"] and "passed" in rec["momentum"]
+    assert set(rec["rsi2"]["periods"]) == {"2016–2022", "2023–today"} and "at" in rec["rsi2"]
+    assert rec["momentum"]["value"] and "worst" in rec["rsi2"]
+
+
+def test_the_old_swing_backtest_does_not_wipe_the_tested_record():
+    from stock_research import swing_jobs
+    tested.run_test({"S0": _trend(0.001, vol=0.01, start="2016-12-26")}, _trend(0.0003, vol=0.008, start="2016-12-26")["close"])
+    with swing_jobs._connect() as conn:
+        conn.execute("DELETE FROM swing_stats")
+    assert set(tested.record()) == {"rsi2", "momentum"}
+
+
+def test_rsi2_passes_only_with_a_positive_average_trade_beating_the_nifty_in_both_periods():
+    good = {"2016–2022": {"mean": 0.004, "nifty_mean": 0.001}, "2023–today": {"mean": 0.003, "nifty_mean": 0.001}}
+    assert tested._rsi2_passed({"periods": good})
+    assert not tested._rsi2_passed({"periods": good | {"2023–today": {"mean": -0.001, "nifty_mean": -0.002}}})
+    assert not tested._rsi2_passed({"periods": good | {"2023–today": {"mean": 0.001, "nifty_mean": 0.002}}})
+    assert not tested._rsi2_passed({"periods": good | {"2023–today": {"mean": None, "nifty_mean": None}}})
