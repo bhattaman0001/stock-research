@@ -160,3 +160,11 @@ def test_monthly_reminder_after_30_days():
     assert "over 30 days ago" in _text(_app().run())
     _course_saved(at="2026-12-20T18:00:00")
     assert "over 30 days ago" not in _text(_app().run())
+
+
+def test_a_failed_course_test_says_so(monkeypatch):
+    from stock_research import swing_jobs
+    monkeypatch.setattr(swing_jobs, "status", lambda: {"running": False, "kind": "course", "error": "ConnectionError: Yahoo said no",
+                                                       "done": 0, "total": 0, "current": ""})
+    at = _app().run()
+    assert any("could not finish" in e.body and "Yahoo said no" in e.body for e in at.error)

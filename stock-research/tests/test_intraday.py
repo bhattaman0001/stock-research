@@ -296,3 +296,15 @@ def test_a_skipped_trade_is_no_trade():
 def test_replay_called_the_old_way_is_unchanged():
     p, b = _plan("orb"), _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8), (100.8, 103, 100.7, 102.9)])
     assert it.replay(p, b, prev_close=100.0) == it.replay(p, b, prev_close=100.0, vol_ok=None, skip_levels=None)
+
+
+def test_volume_filter_enters_at_the_close_of_the_confirming_bar_no_peeking():
+    """A bar's volume is known only when it closes: with the filter on, a breakout buys at that bar's close, and only if the
+    close is still above the level."""
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8)])
+    b.iloc[15, b.columns.get_loc("volume")] = 5000.0
+    r = it.replay(_plan("orb"), b, prev_close=100.0, vol_ok=it.volume_ok(b))
+    assert r["entry_time"] == "09:30" and r["entry"] == pytest.approx(100.8 * (1 + it.SLIPPAGE))
+    fade = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.4)])                          # broke out but closed back inside
+    fade.iloc[15, fade.columns.get_loc("volume")] = 5000.0
+    assert it.replay(_plan("orb"), fade, prev_close=100.0, vol_ok=it.volume_ok(fade))["status"] != "time"

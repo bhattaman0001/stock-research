@@ -335,3 +335,13 @@ def test_shorts_are_judged_on_their_own_result():
     good = {"trades": 40, "first": {"trades": 20, "avg_r": 0.1}, "second": {"trades": 20, "avg_r": 0.2}}
     assert practice._judge(good, None) == "passed"
     assert practice._judge(good | {"first": {"trades": 20, "avg_r": -0.1}}, None) == "did not help"
+
+
+def test_one_share_failing_to_download_does_not_stop_the_course_test():
+    bars_fn, daily_fn, nifty = _course_inputs()
+    def flaky(sym):
+        if sym == "BAD":
+            raise ConnectionError("Yahoo said no")
+        return bars_fn(sym)
+    out = practice.course_test(["BAD", "A"], bars_fn=flaky, daily_fn=daily_fn, nifty=nifty, capital=100_000)
+    assert out["runs"]["baseline"]["orb"]["trades"] > 0 and out["failed"] == ["BAD"]

@@ -152,6 +152,8 @@ def _course() -> None:
         st.info("Running the course-ideas test: downloading 60 days of 5-minute prices for the Nifty 100 (a few minutes). "
                 "Reopen to see it.", icon=":material/hourglass_top:")
     else:
+        if job.get("error") and job["kind"] == "course":
+            st.error(f"The course-ideas test could not finish: {job['error']}. Try again later.", icon=":material/error:")
         if rec:
             age = (_now() - datetime.fromisoformat(rec["at"])).days
             if age > REMIND_DAYS:

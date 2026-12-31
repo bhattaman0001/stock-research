@@ -412,8 +412,13 @@ def course_test(symbols: list[str], bars_fn=None, daily_fn=None, nifty=None, cap
     nifty = nifty.sort_index()
     found: dict[str, dict[str, list]] = {run: {k: [] for k in intraday.STRATEGIES} for run in RUNS}
     all_days: set = set()
+    failed = []
     for sym in symbols:
-        b, daily = bars_fn(sym), daily_fn(sym)
+        try:
+            b, daily = bars_fn(sym), daily_fn(sym)
+        except Exception:                             # one share Yahoo won't serve must not lose the others' work
+            failed.append(sym)
+            continue
         if b is None or b.empty or daily is None or daily.empty:
             continue
         daily.index = pd.to_datetime(daily.index)
@@ -448,7 +453,7 @@ def course_test(symbols: list[str], bars_fn=None, daily_fn=None, nifty=None, cap
     verdict = {run: {k: _judge(runs[run][k], None if run == "shorts" else runs["baseline"][k]) for k in intraday.STRATEGIES}
                for run in JUDGED}
     out = {"runs": runs, "verdict": verdict, "days": len(days), "split_day": split.isoformat() if split else None,
-           "symbols": len(symbols)}
+           "symbols": len(symbols), "failed": failed}
     with closing(storage.connect(_COURSE_SCHEMA)) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO practice_course_test VALUES ('result', ?, ?)",
                      (datetime.now().isoformat(timespec="seconds"), json.dumps(out, default=float)))

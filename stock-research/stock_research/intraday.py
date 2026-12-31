@@ -126,9 +126,22 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
     an entry may happen on (the volume filter)."""
     t = b.index.strftime("%H:%M")
     t = np.where(t < EXIT, t, "")                         # no entry at or after 3:15: those minutes never match a start time
-    if ok is not None:
+    at_close = ok is not None          # volume is known only when the bar closes: a confirmed breakout fills at that close
+    if at_close:
         t = np.where(np.asarray(ok, dtype=bool), t, "")
     k = plan["kind"]
+
+    def up(i, lv):                     # (crossed, fill before slippage) for a break above lv on bar i
+        if at_close:
+            c = float(b["close"].iat[i])
+            return c > lv, c
+        return b["high"].iat[i] >= lv, max(float(b["open"].iat[i]), lv)
+
+    def down(i, lv):
+        if at_close:
+            c = float(b["close"].iat[i])
+            return c < lv, c
+        return b["low"].iat[i] <= lv, min(float(b["open"].iat[i]), lv)
     if k in ("orb_low", "gap_down"):
         tt = b.index.strftime("%H:%M")
         first = b[(tt >= "09:15") & (tt < ORB_END)]
@@ -138,15 +151,17 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
         if k == "gap_down" and not (first["open"].iloc[0] <= prev_close * 0.995 and hi <= prev_close):
             return None
         for i in np.flatnonzero(t >= ORB_END):
-            if b["low"].iat[i] <= lo:
-                return i, min(float(b["open"].iat[i]), lo), hi
+            hit, px = down(i, lo)
+            if hit:
+                return i, px, hi
         return None
     if k == "below":
         if plan.get("no_setup"):
             return None
         for i in np.flatnonzero(t >= plan["not_before"]):
-            if b["low"].iat[i] <= plan["level"]:
-                return i, min(float(b["open"].iat[i]), plan["level"]), plan["stop"]
+            hit, px = down(i, plan["level"])
+            if hit:
+                return i, px, plan["stop"]
         return None
     if k == "touch_down":
         lv = plan["level"]
@@ -171,15 +186,17 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
         if k == "gap" and not (first["open"].iloc[0] >= prev_close * 1.005 and lo >= prev_close):
             return None
         for i in np.flatnonzero(t >= ORB_END):
-            if b["high"].iat[i] >= hi:
-                return i, max(float(b["open"].iat[i]), hi), lo
+            hit, px = up(i, hi)
+            if hit:
+                return i, px, lo
         return None
     if k == "above":
         if plan.get("no_setup"):
             return None
         for i in np.flatnonzero(t >= plan["not_before"]):
-            if b["high"].iat[i] >= plan["level"]:
-                return i, max(float(b["open"].iat[i]), plan["level"]), plan["stop"]
+            hit, px = up(i, plan["level"])
+            if hit:
+                return i, px, plan["stop"]
         return None
     if k == "touch":
         lv = plan["level"]
@@ -214,7 +231,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
         return blank | {"status": "not_triggered" if t[-1] >= EXIT else "waiting"}
     i, raw, stop = found
     if plan.get("side", "long") == "short":
-        return _replay_short(plan, b, t, i, raw, stop, blank, skip_levels)
+        return _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, vol_ok is not None)
     stop = min(stop, raw * (1 - MIN_STOP))
     entry = raw * (1 + SLIPPAGE)
     risk = entry - stop
@@ -225,7 +242,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
         return blank | {"status": "skipped_level"}
     target = entry + RR * risk
     res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
-    first = i if plan["kind"] in _BREAKOUTS else i + 1  # a breakout minute's low may come after the entry: stop first
+    first = i if plan["kind"] in _BREAKOUTS and vol_ok is None else i + 1  # a breakout minute's low may come after the entry
     for j in range(first, len(b)):
         if t[j] >= EXIT:
             ex, why = float(b["open"].iat[j]) * (1 - SLIPPAGE), "time"
@@ -243,7 +260,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
     return res
 
 
-def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels) -> dict:
+def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, at_close=False) -> dict:
     """The short side: sold at the entry, bought back at the stop (above), the target (2R below) or 15:15; slippage against the
     trade both ways; STT on the sale, which for a short is the entry."""
     stop = max(stop, raw * (1 + MIN_STOP))
@@ -256,7 +273,7 @@ def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels) -> dict:
         return blank | {"status": "skipped_level"}
     target = entry - RR * risk
     res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
-    first = i if plan["kind"] in _BREAKOUTS else i + 1
+    first = i if plan["kind"] in _BREAKOUTS and not at_close else i + 1     # filled at a close: the bar is over
     for j in range(first, len(b)):
         if t[j] >= EXIT:
             ex, why = float(b["open"].iat[j]) * (1 + SLIPPAGE), "time"
