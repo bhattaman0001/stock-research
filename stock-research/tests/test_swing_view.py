@@ -63,11 +63,19 @@ def test_setups_table_has_the_full_plan_and_copy():
     assert df["Share"].iloc[0] == "ITC" and df["Strategy"].iloc[0] == ss.NAMES["nr7"]
 
 
-def test_opening_the_page_records_todays_picks_once():
+def test_the_old_six_no_longer_add_paper_trades_but_old_ones_still_settle(monkeypatch):
     _stats(); _picks(PICK, PICK | {"symbol": "TCS"})
-    _app().run()
-    _app().run()
-    assert sorted((t["symbol"], t["strategy"]) for t in paper.trades()) == [("ITC", "nr7"), ("TCS", "nr7")]
+    paper.record([PICK | {"day": "2026-12-29"}], now=datetime(2026, 12, 29, 18, 0))       # a trade from before the stop
+    at = _app().run()
+    assert [(t["symbol"], t["day"]) for t in paper.trades()] == [("ITC", "2026-12-29")]
+    assert "no longer saved as paper trades" in _text(at)
+
+
+def test_find_todays_setups_saves_no_paper_trades(monkeypatch):
+    from tests.test_swing_setups import _frame, _nr7_last
+    monkeypatch.setattr(paper, "record", lambda *a, **k: pytest.fail("the old six must not add paper trades"))
+    swing_jobs.setups_backtest(frames={"AAA": _nr7_last(_frame()), "BBB": _frame(step=0.1, seed=3)}, nifty=_frame(seed=9)["close"])
+    assert swing_jobs.picks()                                                       # today's setups are still found and shown
 
 
 def test_paper_tab_is_marked_and_separate_from_holdings():
@@ -127,8 +135,9 @@ def test_the_record_shown_is_for_the_picks_own_time_limit():
 
 def test_blank_paper_cells_are_empty_not_the_word_none():
     _stats(); _picks(PICK)
+    paper.record([PICK | {"day": "2026-12-29"}], now=datetime(2026, 12, 29, 18, 0))   # an open trade: no sell price yet
     at = _app().run()
-    df = at.dataframe[1].value
+    df = next(d.value for d in at.dataframe if "Sell" in d.value.columns)
     assert not (df.astype(str) == "None").any().any()
 
 

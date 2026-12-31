@@ -55,11 +55,10 @@ def _start_settle(now: datetime) -> None:
     threading.Thread(target=_settle_job, args=(now,), name="paper-settle", daemon=True).start()
 
 
-def _settle_and_record(picks: list[dict]) -> None:
-    """Save today's picks as paper trades (once, and only from the latest finished session), and once a day after the close
-    start settling in the background, so the page opens at once."""
+def _settle_daily() -> None:
+    """Once a day after the close, settle the paper trades still open in the background, so the page opens at once. New picks
+    are no longer saved as paper trades: the old six lost money in the 10-year test (31 Dec 2026)."""
     now = _now()
-    paper.record(picks, now=now)
     if (now.time() >= paper.CLOSE or now.weekday() >= 5) and st.session_state.get("paper_settled") != now.date().isoformat():
         _start_settle(now)
         st.session_state["paper_settled"] = now.date().isoformat()
@@ -93,7 +92,7 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
         st.caption("No setups saved yet: press Find today's setups after the close.")
         return
     st.markdown(f"**{len(picks)} setup{'s' if len(picks) != 1 else ''} on {picks[0]['day']}** among Nifty 500 leaders (strong uptrend, "
-                "top 30% by 12-month return). Each is saved as a paper trade.")
+                "top 30% by 12-month return), shown for comparison only.")
     rows = []
     for p in picks:
         rec = records.get(f"setup:{p['strategy']}|{p['hold']}", {})
@@ -120,8 +119,8 @@ def _setups_tab(picks: list[dict], records: dict) -> None:
     st.caption("Entry is the last close: an order placed after the close fills at the next open. Quantity risks 1% of the paper "
                "account at the stop, with at most the whole account in one trade. The record is each strategy on 10 years of Nifty 500 leaders "
                "with the paper-trading rules and costs; Edge means its average trade since 2023 beat Nifty's over the same days.")
-    st.caption("These six are signals from traders, our own exit rule, lost money in our 10-year test: kept for comparison "
-               "until you decide to remove them. See Tested strategies for published rules.")
+    st.caption("These six are signals from traders, our own exit rule, lost money in our 10-year test. Their picks are no longer "
+               "saved as paper trades; the ones already open finish by their own rules. See Tested strategies for published rules.")
     st.caption("Limits: only today's Nifty 500 shares were tested (companies that left the index are missing); daily prices cannot "
                "show whether the stop or the target came first on a day that touched both (the stop is counted). Not advice.")
 
@@ -352,7 +351,7 @@ def _momentum(frames: dict, nifty: pd.Series) -> None:
 def render_swing() -> None:
     """The whole page."""
     picks = swing_jobs.picks()
-    _settle_and_record(picks)
+    _settle_daily()
     _build_line()
     records = _records()
     t_tested, t_setups, t_learn, t_paper, t_report = st.tabs(["Tested strategies", "Setups", "Strategies", "Paper trades",
