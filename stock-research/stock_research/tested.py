@@ -151,7 +151,12 @@ def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital
 
 # ---------------------------------------------------------------- the one 10-year run, saved
 
-_SCHEMA = "CREATE TABLE IF NOT EXISTS tested_stats (key TEXT PRIMARY KEY, at TEXT, stats TEXT);"
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tested_stats (key TEXT PRIMARY KEY, at TEXT, stats TEXT);
+CREATE TABLE IF NOT EXISTS momentum_book (symbol TEXT PRIMARY KEY, qty INTEGER, price REAL, day TEXT);
+CREATE TABLE IF NOT EXISTS momentum_meta (id INTEGER PRIMARY KEY CHECK (id = 1), started TEXT, capital REAL, cash REAL,
+    last_rebalance TEXT);
+"""
 
 
 def _connect():
@@ -216,3 +221,84 @@ def record() -> dict:
     from contextlib import closing
     with closing(_connect()) as conn:
         return {k: json.loads(s) | {"at": at} for k, at, s in conn.execute("SELECT key, at, stats FROM tested_stats")}
+
+
+# ---------------------------------------------------------------- the momentum paper portfolio (practice, never orders)
+
+def _closes(frames: dict[str, pd.DataFrame], now) -> pd.DataFrame:
+    """Each share's finished daily closes: today's only after 3:30 pm."""
+    from datetime import time
+    closes = pd.DataFrame({s: df["close"] for s, df in frames.items()}).sort_index()
+    cut = pd.Timestamp(now.date()) + (pd.Timedelta(days=1) if now.time() >= time(15, 30) else pd.Timedelta(0))
+    return closes[closes.index < cut]
+
+
+def _save(conn, book: dict[str, int], prices: dict[str, float], day: str, cash: float, keep: dict) -> None:
+    conn.execute("DELETE FROM momentum_book WHERE symbol NOT IN (%s)" % ",".join("?" * len(book)), list(book))
+    for s, q in book.items():
+        if s not in keep:
+            conn.execute("INSERT OR REPLACE INTO momentum_book VALUES (?, ?, ?, ?)", (s, q, prices[s] * (1 + paper.SLIPPAGE), day))
+    conn.execute("UPDATE momentum_meta SET cash = ?, last_rebalance = ? WHERE id = 1", (cash, day))
+
+
+def _book() -> tuple[dict, dict]:
+    from contextlib import closing
+    with closing(_connect()) as conn:
+        meta = conn.execute("SELECT started, capital, cash, last_rebalance FROM momentum_meta WHERE id = 1").fetchone()
+        rows = conn.execute("SELECT symbol, qty, price, day FROM momentum_book ORDER BY symbol").fetchall()
+    if not meta:
+        return {}, {}
+    return dict(zip(("started", "capital", "cash", "last_rebalance"), meta)), {s: {"qty": q, "price": p, "day": d} for s, q, p, d in rows}
+
+
+def momentum_start(frames: dict[str, pd.DataFrame], now, capital: float = 100_000.0) -> dict:
+    """Buy the 30 best-scored shares equally at the last finished close. Refused if the portfolio is already running."""
+    from contextlib import closing
+    if _book()[0]:
+        raise ValueError("The momentum portfolio is already running.")
+    closes = _closes(frames, now)
+    day = closes.index[-1]
+    target = list(momentum_scores(frames, day + pd.Timedelta(days=1)).index[:MOM_TOP])
+    prices = closes.iloc[-1].dropna().to_dict()
+    book, cash = rebalance({}, capital, prices, target)
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT INTO momentum_meta VALUES (1, ?, ?, ?, ?)", (day.date().isoformat(), capital, cash, day.date().isoformat()))
+        _save(conn, book, prices, day.date().isoformat(), cash, {})
+    return {"started": day.date().isoformat(), "holdings": len(book)}
+
+
+def momentum_check(frames: dict[str, pd.DataFrame], now) -> dict:
+    """Rebalance once, at the close of the first trading day of June or December, when that day has passed since the last one."""
+    from contextlib import closing
+    meta, held = _book()
+    if not meta:
+        return {"rebalanced": None}
+    closes = _closes(frames, now)
+    due = [d for d in rebalance_days(closes.index) if d.date().isoformat() > meta["last_rebalance"]]
+    if not due:
+        return {"rebalanced": None}
+    day = due[-1]
+    prices = closes.loc[:day].ffill().iloc[-1].dropna().to_dict()
+    target = list(momentum_scores(frames, day).index[:MOM_TOP])
+    book, cash = rebalance({s: h["qty"] for s, h in held.items()}, meta["cash"], prices, target)
+    with closing(_connect()) as conn, conn:
+        _save(conn, book, prices, day.date().isoformat(), cash, held)
+    return {"rebalanced": day.date().isoformat()}
+
+
+def momentum_status(frames: dict[str, pd.DataFrame], nifty: pd.Series) -> dict:
+    """{'started', 'holdings': [{symbol, qty, price, day, last, gain}], 'cash', 'value', 'ret', 'nifty_ret', 'next_rebalance'};
+    {} before the start."""
+    meta, held = _book()
+    if not meta:
+        return {}
+    last = {s: float(frames[s]["close"].dropna().iat[-1]) for s in held if s in frames and len(frames[s])}
+    rows = [{"symbol": s, **h, "last": last.get(s, h["price"]), "gain": last.get(s, h["price"]) / h["price"] - 1} for s, h in held.items()]
+    value = meta["cash"] + sum(r["qty"] * r["last"] for r in rows)
+    n = nifty.sort_index()
+    n0 = n.asof(pd.Timestamp(meta["started"]))
+    ends = [df.index[-1] for df in frames.values() if len(df)]
+    end = max(ends) if ends else pd.Timestamp(meta["started"])
+    nxt = next(d for d in (pd.Timestamp(y, m, 1) for y in (end.year, end.year + 1) for m in (6, 12)) if d > end)
+    return {"started": meta["started"], "holdings": rows, "cash": meta["cash"], "value": value, "ret": value / meta["capital"] - 1,
+            "nifty_ret": float(n.iat[-1] / n0 - 1) if pd.notna(n0) and len(n) else None, "next_rebalance": nxt.date().isoformat()}

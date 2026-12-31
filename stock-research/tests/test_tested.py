@@ -131,3 +131,43 @@ def test_rsi2_passes_only_with_a_positive_average_trade_beating_the_nifty_in_bot
     assert not tested._rsi2_passed({"periods": good | {"2023–today": {"mean": -0.001, "nifty_mean": -0.002}}})
     assert not tested._rsi2_passed({"periods": good | {"2023–today": {"mean": 0.001, "nifty_mean": 0.002}}})
     assert not tested._rsi2_passed({"periods": good | {"2023–today": {"mean": None, "nifty_mean": None}}})
+
+
+# ---- the momentum paper portfolio
+
+from datetime import datetime
+
+
+def _universe(end="2026-12-30"):
+    return {f"S{i}": _trend(0.0004 * (i % 9), vol=0.01, seed=i, start="2024-01-01", end=end) for i in range(40)}
+
+
+def test_momentum_start_buys_the_top_30_equally_and_keeps_the_rest_as_cash():
+    frames = _universe()
+    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    st = tested.momentum_status(frames, _trend(0.0003, vol=0.008, start="2024-01-01")["close"])
+    assert len(st["holdings"]) == 30 and st["cash"] >= 0             # whole shares only: some cash is left over
+    top = set(tested.momentum_scores(frames, pd.Timestamp("2026-12-31")).index[:30])
+    assert {h["symbol"] for h in st["holdings"]} == top
+    assert st["value"] == pytest.approx(100_000, rel=0.01) and st["next_rebalance"] == "2027-06-01"
+    with pytest.raises(ValueError):
+        tested.momentum_start(frames, datetime(2026, 12, 31, 18, 0))
+
+
+def test_momentum_check_waits_for_june_then_rebalances():
+    frames = _universe()
+    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    before = {h["symbol"]: h["qty"] for h in tested.momentum_status(frames, frames["S0"]["close"])["holdings"]}
+    later = _universe(end="2027-06-04")
+    later["S0"] = _trend(0.0, vol=0.01, seed=0, start="2024-01-01", end="2027-06-04")
+    later["S0"].loc["2026-12-31":, "close"] *= np.exp(np.arange(len(later["S0"].loc["2026-12-31":])) * 0.006)   # S0 flies after the start
+    assert tested.momentum_check(later, datetime(2027, 5, 31, 18, 0)) == {"rebalanced": None}
+    out = tested.momentum_check(later, datetime(2027, 6, 4, 18, 0))
+    assert out["rebalanced"] == "2027-06-01"
+    after = {h["symbol"]: h["qty"] for h in tested.momentum_status(later, later["S0"]["close"])["holdings"]}
+    assert "S0" in after and all(after[s] == q for s, q in before.items() if s in after)       # stayers keep their quantity
+    assert tested.momentum_check(later, datetime(2027, 6, 4, 19, 0)) == {"rebalanced": None}  # once per half-year
+
+
+def test_momentum_status_before_start_is_empty():
+    assert tested.momentum_status(_universe(), _trend(0.0003, vol=0.008)["close"]) == {}
