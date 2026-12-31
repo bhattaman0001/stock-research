@@ -148,14 +148,27 @@ def upsert_prices(symbol: str, df: pd.DataFrame) -> int:
     return len(rows)
 
 
-# Corporate actions Yahoo never adjusted for (checked 31 Dec 2026): (ex-date, factor). Prices before the ex-date are multiplied by
-# the factor, volume divided by it, as an exchange's adjusted chart does. A bonus uses its exact ratio; a demerger uses the ex-day
-# open over the previous close. ponytail: a hand-kept list; add a line when a new unadjusted gap is found.
+# Breaks in Yahoo's history (checked 31 Dec 2026 against company and exchange filings): (break date, factor). Prices before the
+# break are multiplied by the factor, volume divided by it, as an exchange's adjusted chart does. Splits and bonuses: Yahoo often
+# applies the ratio from the wrong day (1 Jan of the year), so the break is set where Yahoo's prices jump, and the exact ratio is
+# used. Demergers, which Yahoo never adjusts: the ex-day open over the previous close. Real falls are not listed (PB Fintech
+# 24 Sep 2026, Yes Bank Mar 2020, Ruchi Soya/Patanjali Jan 2020). Unexplained and left alone: J&KBANK Feb 2017, IRBINVIT May 2022.
+# ponytail: a hand-kept list; add a line when a new break is found (tests/test_market_data lists the scan).
 GLITCH = 0.4                                       # a close 40% off the day before, then back: a bad bar
 ADJUSTMENTS: dict[str, list[tuple[str, float]]] = {
-    "MOTILALOFS": [("2024-01-01", 0.25)],          # 3:1 bonus
-    "VEDL": [("2026-04-30", 0.3742)],              # demerger
-    "TMPV": [("2025-10-14", 0.6054)],              # Tata Motors demerger of the commercial vehicle business
+    "MOTILALOFS": [("2024-01-01", 0.25)],          # 3:1 bonus (ex 10 Jun 2024)
+    "CGCL": [("2024-01-01", 0.25)],                # 1:2 split + 1:1 bonus (ex 5 Mar 2024)
+    "GPIL": [("2024-01-01", 0.2)],                 # 1:5 split (ex 4 Oct 2024)
+    "PARAS": [("2025-01-01", 0.5)],                # 1:2 split (ex 4 Jul 2025)
+    "BANSALWIRE": [("2026-10-06", 0.2)],           # 1:5 split
+    "CDSL": [("2017-07-03", 0.5)],                 # listing-day row left out of Yahoo's 1:1 bonus adjustment (2024)
+    "ABREL": [("2019-10-11", 0.4421)],             # Century Textiles: cement demerged into UltraTech
+    "TMPV": [("2025-10-14", 0.6054)],              # Tata Motors: commercial vehicles demerged
+    "QUESS": [("2025-04-15", 0.4695)],             # demerger of Digitide and Bluspring
+    "SHANKARA": [("2025-09-24", 0.2574)],          # demerger of Shankara Buildpro
+    "VEDL": [("2026-04-30", 0.3742)],              # demerger into five companies
+    "HEGAM": [("2026-09-07", 0.357)],              # HEG: graphite business demerged
+    "VERANDA": [("2026-10-06", 0.1335)],           # demerger of J.K. Shah Commerce Education
 }
 
 

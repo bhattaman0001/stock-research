@@ -87,3 +87,4 @@ def test_a_crash_that_partly_recovers_and_the_newest_day_are_kept():
     assert 16.15 in market_data.load_prices("TEST")["close"].tolist()
     market_data.upsert_prices("CUP", _bars([300.0] * 10 + [198.0]))                       # a big move on the last day
     assert market_data.load_prices("CUP")["close"].iat[-1] == 198.0
+
