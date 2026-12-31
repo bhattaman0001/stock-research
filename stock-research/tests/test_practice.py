@@ -222,3 +222,10 @@ def test_replay_uses_the_practice_account_size(monkeypatch):
 
 def test_planning_after_the_open_targets_today():
     assert practice.next_session(datetime(2026, 12, 31, 11, 0)) == DAY
+
+
+def test_swing_plans_show_the_latest_price_during_the_day():
+    _, daily = _book()
+    practice.settle(now=datetime(2026, 12, 31, 11, 0, 30), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    sw = [p for p in practice.plans(DAY) if p["kind"] == "swing" and p["status"] == "waiting"]
+    assert sw and all(p["result"]["last_time"] == "10:59" and p["result"]["last"] for p in sw)

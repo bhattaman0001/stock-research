@@ -139,6 +139,12 @@ def settle(now: datetime | None = None, bars_fn=None, daily_fn=None) -> dict:
             df = daily_fn(p["symbol"])
             df.index = pd.to_datetime(df.index)
             res = _swing(p["plan"], day, df, now)
+            if res["status"] in ("waiting", "open") and now.weekday() < 5 and OPEN <= now.time() < CLOSE:
+                b = bars_fn(p["symbol"], now.date())                         # today's latest price, for the page only
+                if b is not None and not b.empty:
+                    b = b[b.index + pd.Timedelta(minutes=1) <= pd.Timestamp(now)]
+                if b is not None and not b.empty:
+                    res |= {"last": float(b["close"].iat[-1]), "last_time": b.index[-1].strftime("%H:%M")}
         done["checked"] += 1
         done["finished"] += res["status"] in FINAL
         with closing(_connect()) as conn, conn:
