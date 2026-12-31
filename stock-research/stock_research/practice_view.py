@@ -179,8 +179,9 @@ def _course() -> None:
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", placeholder="",
                  column_config={c: num for c in ("Average R (first 30 days)", "Average R (last 30 days)", "Average R", "Worst R")})
     st.caption(f"Tested {rec['at'][:10]} on Yahoo's last 60 days of 5-minute prices ({rec['days']} trading days, split at "
-               f"{rec['split_day']}). Passed: at least {practice.MIN_COURSE_TRADES} trades and an average R above today's rules in "
-               "both halves (shorts: above zero in both halves). Rules were fixed before the test. Limits: 60 days is a short "
+               f"{rec['split_day']}). Passed: at least {practice.MIN_COURSE_TRADES} trades, an average R above today's rules in "
+               "both halves (shorts: no baseline), and above zero in both halves, so it makes money after charges. 'Still "
+               "losing': less bad than today's rules but still losing money. Rules were fixed before the test. Limits: 60 days is a short "
                "sample; Yahoo's volume can be missing; the test assumes every short can be placed (brokers may not lend every "
                "share); today's Nifty 100 members only. Practice plans do not change unless you choose. This is research, not "
                "advice: I am not a licensed advisor.")

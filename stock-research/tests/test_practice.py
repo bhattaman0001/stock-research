@@ -345,3 +345,11 @@ def test_one_share_failing_to_download_does_not_stop_the_course_test():
         return bars_fn(sym)
     out = practice.course_test(["BAD", "A"], bars_fn=flaky, daily_fn=daily_fn, nifty=nifty, capital=100_000)
     assert out["runs"]["baseline"]["orb"]["trades"] > 0 and out["failed"] == ["BAD"]
+
+
+def test_better_but_still_losing_is_not_called_passed():
+    base = {"trades": 60, "first": {"trades": 30, "avg_r": -0.3}, "second": {"trades": 30, "avg_r": -0.3}}
+    less_bad = {"trades": 40, "avg_r": -0.05, "first": {"trades": 20, "avg_r": -0.02}, "second": {"trades": 20, "avg_r": -0.08}}
+    assert practice._judge(less_bad, base) == "better than today's rules, still losing"
+    half = less_bad | {"first": {"trades": 20, "avg_r": 0.05}}                          # positive in one half only
+    assert practice._judge(half, base) == "better than today's rules, still losing"

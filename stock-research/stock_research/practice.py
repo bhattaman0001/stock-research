@@ -379,8 +379,9 @@ _CONFIG = {"baseline": (True, False, False, False, False), "volume": (True, Fals
 
 
 def _judge(run: dict, base: dict | None) -> str:
-    """Passed: at least 30 trades over the 60 days and an average R above the baseline's in both halves (shorts, which have no
-    baseline: above zero in both halves)."""
+    """Passed: at least 30 trades over the 60 days, an average R above the baseline's in both halves (shorts, which have no
+    baseline: above zero) and above zero in both halves. Better than the baseline but still below zero in a half: 'better than
+    today's rules, still losing'."""
     if run["trades"] < MIN_COURSE_TRADES:
         return "too few to judge"
     for half in ("first", "second"):
@@ -388,6 +389,8 @@ def _judge(run: dict, base: dict | None) -> str:
         ref = 0.0 if base is None else base[half]["avg_r"]
         if r is None or ref is None or r <= ref:
             return "did not help"
+    if any(run[half]["avg_r"] <= 0 for half in ("first", "second")):
+        return "better than today's rules, still losing"     # less bad is not good: still loses money after charges
     return "passed"
 
 
