@@ -218,7 +218,7 @@ def test_tested_tab_shows_both_records_with_the_nifty_and_a_verdict(monkeypatch)
     at = _app().run()
     t = _text(at)
     df = next(d.value for d in at.dataframe if "Nifty, same days" in d.value.columns and "Period" in d.value.columns)
-    assert set(df["Strategy"]) == {"RSI(2) pullback", "Momentum (Nifty200 Momentum 30 rules)"} and len(df) == 4
+    assert "RSI(2) pullback" in set(df["Strategy"]) and len(df) == 6
     verdicts = " ".join([x.body for x in at.success] + [x.body for x in at.warning])
     assert verdicts.count("Passed") + verdicts.count("Did not survive Indian costs") == 2
     assert "Connors" in t and "Jegadeesh" in t
@@ -246,3 +246,45 @@ def test_every_table_shows_empty_cells_blank_not_none(monkeypatch):
     _tested(monkeypatch)
     at = _app().run()
     assert at.dataframe and all(d.proto.HasField("placeholder") and d.proto.placeholder == "" for d in at.dataframe)
+
+
+# ---- momentum with the members of each date (Plan 15)
+
+def _pit_saved(monkeypatch, members_fn=None, official=None):
+    from stock_research import tested
+    frames, nifty = _tested(monkeypatch)
+    fr = {k: v for k, v in list(frames.items())[:35]}
+    tested.run_test(fr, nifty, pit_frames=fr, members_fn=members_fn or (lambda d: set(fr)),
+                    official=official if official is not None else {2025: 0.9, 2026: 0.0})
+
+
+def test_momentum_shows_the_corrected_and_the_biased_result(monkeypatch):
+    _pit_saved(monkeypatch)
+    at = _app().run()
+    df = next(d.value for d in at.dataframe if "Period" in d.value.columns)
+    names = set(df["Strategy"])
+    assert any("members of each date" in n for n in names) and any("today's members (biased)" in n for n in names)
+
+
+def test_yearly_table_against_the_official_index(monkeypatch):
+    _pit_saved(monkeypatch)
+    at = _app().run()
+    df = next(d.value for d in at.dataframe if "Official index" in d.value.columns)
+    assert {"Year", "Ours", "Official index", "Gap", "Check"} <= set(df.columns)
+    assert "check the test" in set(df["Check"])                                          # 2025 official 90% is far off
+
+
+def test_unreliable_period_is_said_plainly(monkeypatch):
+    _pit_saved(monkeypatch, members_fn=lambda d: {f"GONE{i}" for i in range(10)} | {f"S{i}" for i in range(35)})
+    t = " ".join([m.value for m in _app().run().markdown] + [c.value for c in _app().run().caption])
+    assert "unreliable: prices missing for some members" in t
+
+
+def test_pass_or_fail_uses_the_corrected_result(monkeypatch):
+    from stock_research import tested
+    _pit_saved(monkeypatch)
+    rec = tested.record()
+    at = _app().run()
+    verdicts = " ".join([x.body for x in at.success] + [x.body for x in at.warning])
+    word = "Passed" if rec["momentum_pit"]["passed"] else "Did not survive"
+    assert f"Momentum (Nifty200 Momentum 30 rules, members of each date): {word}" in verdicts

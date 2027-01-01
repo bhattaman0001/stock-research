@@ -254,7 +254,9 @@ SOURCES = {"rsi2": "Larry Connors & Cesar Alvarez, Short Term Trading Strategies
                    "short falls bouncing back, is replicated (Jegadeesh 1990, Lehmann 1990); the exact rules come from a course seller.",
            "momentum": "NSE's Nifty200 Momentum 30 index method, followed by real ETFs since 2020; momentum itself is the best-replicated "
                        "effect in markets (Jegadeesh & Titman 1993)."}
-TESTED_NAMES = {"rsi2": "RSI(2) pullback", "momentum": "Momentum (Nifty200 Momentum 30 rules)"}
+TESTED_NAMES = {"rsi2": "RSI(2) pullback", "momentum_pit": "Momentum (Nifty200 Momentum 30 rules, members of each date)",
+                "momentum": "Momentum (Nifty200 Momentum 30 rules, today's members (biased))"}
+UNRELIABLE = " (unreliable: prices missing for some members)"
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -277,19 +279,35 @@ def _tested_rows(rec: dict) -> list[dict]:
         rows.append({"Strategy": TESTED_NAMES["rsi2"], "Period": period, "Trades": r.get("n"), "Won": r.get("win"),
                      "Result": r.get("mean"), "Nifty, same days": r.get("nifty_mean"), "Worst fall": (rec.get("rsi2") or {}).get("worst"),
                      "Measured as": "average trade after charges"})
-    for period in ("2016–2022", "2023–today"):
-        m = (rec.get("momentum") or {}).get("periods", {}).get(period) or {}
-        rows.append({"Strategy": TESTED_NAMES["momentum"], "Period": period, "Trades": None, "Won": None, "Result": m.get("cagr"),
-                     "Nifty, same days": m.get("nifty_cagr"), "Worst fall": m.get("worst"), "Measured as": "yearly return after charges"})
+    for key in ("momentum_pit", "momentum"):
+        for period in ("2016–2022", "2023–today"):
+            m = (rec.get(key) or {}).get("periods", {}).get(period)
+            if m is None:
+                continue
+            rows.append({"Strategy": TESTED_NAMES[key], "Period": period + (UNRELIABLE if m.get("unreliable") else ""),
+                         "Trades": None, "Won": None, "Result": m.get("cagr"), "Nifty, same days": m.get("nifty_cagr"),
+                         "Worst fall": m.get("worst"), "Measured as": "yearly return after charges"})
     return rows
+
+
+def _official_table(rec: dict) -> None:
+    years = (rec.get("momentum_official") or {}).get("years") or []
+    if not years:
+        return
+    st.markdown("**Momentum, year by year, against the official Nifty200 Momentum 30 index** (total return, no charges, free-float "
+                "weights; ours has charges and equal weights, so some gap is expected)")
+    pct = st.column_config.NumberColumn(format="percent")
+    st.dataframe(pd.DataFrame([{"Year": y["year"], "Ours": y["ours"], "Official index": y["official"], "Gap": y["gap"],
+                                "Check": "check the test" if y["flag"] else ""} for y in years]),
+                 placeholder="", hide_index=True, width="stretch", column_config={"Ours": pct, "Official index": pct, "Gap": pct})
 
 
 def _tested_tab() -> None:
     from stock_research import tested
     st.markdown("Two **published** strategies, copied rule for rule with no tuning, and tested **once** on 10 years of Nifty 200 "
                 "prices with Indian charges. Our test answers one question: do they survive Indian shares and costs?")
-    for key in ("rsi2", "momentum"):
-        st.caption(f"**{TESTED_NAMES[key]}** · {SOURCES[key]}")
+    for key, name in (("rsi2", TESTED_NAMES["rsi2"]), ("momentum", "Momentum (Nifty200 Momentum 30 rules)")):
+        st.caption(f"**{name}** · {SOURCES[key]}")
     rec = tested.record()
     job = swing_jobs.status()
     if job["running"] and job["kind"] == "tested":
@@ -303,21 +321,27 @@ def _tested_tab() -> None:
         pct = st.column_config.NumberColumn(format="percent")
         st.dataframe(pd.DataFrame(_tested_rows(rec)), placeholder="", hide_index=True, width="stretch",
                      column_config={"Won": pct, "Result": pct, "Nifty, same days": pct, "Worst fall": pct})
-        for key in ("rsi2", "momentum"):
+        for key in ("rsi2", "momentum_pit" if rec.get("momentum_pit") else "momentum"):
             ok = (rec.get(key) or {}).get("passed")
             (st.success if ok else st.warning)(f"{TESTED_NAMES[key]}: " + ("Passed: beat the Nifty after charges in both periods."
                                                if ok else "Did not survive Indian costs: it did not beat the Nifty in both periods."))
         st.caption(f"Tested {rec['rsi2']['at'][:10]}. RSI(2): pass needs a positive average trade that beats the Nifty over the same "
                    "days in both periods; its worst fall is the deepest drop of any trade while held. Momentum: pass needs a higher "
-                   "return than the Nifty in both periods.")
+                   "return than the Nifty in both periods, judged on the members of each date; the biased row is shown only to see "
+                   "how big the bias was.")
+        pit = rec.get("momentum_pit") or {}
+        if pit.get("missing") or any(p.get("unreliable") for p in (pit.get("periods") or {}).values()):
+            st.caption(f"Momentum, members of each date: {len(pit.get('missing') or [])} past members have no prices on Yahoo; a period "
+                       "where over 5% of a rebalance's members lack prices is marked unreliable: prices missing for some members.")
+        _official_table(rec)
     frames, nifty = _tested_frames()
     st.markdown("#### RSI(2) pullback signals on the last close")
     fired = sorted(s for s, df in frames.items() if len(df) >= tested.RSI2_MIN_DAYS and bool(tested.rsi2_signals(df).iat[-1]))
     st.markdown(", ".join(fired) if fired else "None on the last close.")
     st.markdown("#### Momentum paper portfolio")
     _momentum(frames, nifty)
-    st.caption("Limits: only today's index members were tested (companies that left the index, often the losers, are missing), so "
-               "results look somewhat better than reality. Momentum here uses equal weight, not NSE's free-float weights, and can "
+    st.caption("Limits: RSI(2) was tested on today's index members only (companies that left the index, often the losers, are missing), so "
+               "it looks somewhat better than reality; momentum is tested on the members of each date. Momentum here uses equal weight, not NSE's free-float weights, and can "
                "crash when markets rebound sharply. RSI(2) has no stop, so a rare loss can be large. Results are before tax. This is "
                "research, not advice: I am not a licensed advisor.")
 
