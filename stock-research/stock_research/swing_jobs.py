@@ -81,6 +81,18 @@ def _delivery(symbol: str) -> pd.Series:
     return pd.Series(df["deliv_pct"].to_numpy(), index=pd.to_datetime(df["day"]), dtype=float)
 
 
+_EMPTY_DELIVERY = pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+
+
+def _delivery_all() -> dict[str, pd.Series]:
+    """Every share's delivery %, read in one query (the table has no index on symbol, so one query per share scans it ~500
+    times); each Series is exactly what _delivery(symbol) returns."""
+    with closing(_connect()) as conn:
+        df = pd.read_sql_query("SELECT symbol, day, deliv_pct FROM nse_bhav ORDER BY symbol, day", conn)
+    return {sym: pd.Series(g["deliv_pct"].to_numpy(), index=pd.to_datetime(g["day"]), dtype=float)
+            for sym, g in df.groupby("symbol", sort=False)}
+
+
 def _members() -> dict[str, str]:
     """Nifty 500 member -> its industry, from the saved index list."""
     from stock_research import storage
@@ -97,7 +109,10 @@ def setups_backtest(frames: dict | None = None, nifty: pd.Series | None = None, 
     from stock_research import market_data, swing_setups as ss
     if frames is None:
         backfill(days=RECENT_DELIVERY_DAYS)            # keep delivery % current for the delivery-surge strategy
-        prices_fn, delivery_fn = prices_fn or market_data.load_prices, delivery_fn or _delivery
+        prices_fn = prices_fn or market_data.load_prices
+        if delivery_fn is None:
+            every = _delivery_all()
+            delivery_fn = lambda s: every.get(s, _EMPTY_DELIVERY)
         frames = {}
         for sym in _members():
             df = prices_fn(sym)

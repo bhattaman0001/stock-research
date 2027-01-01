@@ -256,10 +256,11 @@ def official_compare(value: pd.Series, official: dict[int, float]) -> list[dict]
 def _pit_universe(symbols: set[str], load=None) -> tuple[dict, list[str]]:
     """Prices of every share that was ever a member (current names); shares Yahoo cannot serve are listed, not fatal."""
     from stock_research import market_data
-    def default(sym):
-        _try(lambda: market_data.update_prices(sym))
-        return market_data.load_prices(sym)
-    load = load or default
+    if load is None:                                   # update every share's prices 6 at a time, then read them in order
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(6) as ex:
+            list(ex.map(lambda s: _try(lambda: market_data.update_prices(s)), sorted(symbols)))
+        load = market_data.load_prices
     frames, missing = {}, []
     for sym in sorted(symbols):
         try:

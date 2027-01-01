@@ -364,7 +364,7 @@ def test_collector_runs_once_after_the_close_for_every_member():
     assert practice.collect_5m(datetime(2026, 12, 31, 15, 10), **kw) is None
     assert practice.collect_5m(datetime(2026, 12, 31, 16, 0), **kw) == {"day": "2026-12-31", "saved": 3, "failed": []}
     assert practice.collect_5m(datetime(2026, 12, 31, 18, 0), **kw) is None              # already done today
-    assert seen == ["A", "B", "^NSEI", "A", "B", "^NSEI"]
+    assert sorted(seen) == sorted(["A", "B", "^NSEI"] * 2)                              # downloads run in parallel: any order
 
 
 def test_collector_catches_up_the_next_morning_and_at_the_weekend():
@@ -388,7 +388,7 @@ def test_collector_saves_the_nifty_index_too(monkeypatch):
     monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": "A"}])
     seen = []
     practice.collect_5m(datetime(2026, 12, 31, 16, 0), save_fn=lambda s: seen.append(s) or 1)
-    assert seen == ["A", "^NSEI"]
+    assert sorted(seen) == ["A", "^NSEI"]
 
 
 def test_checker_also_follows_option_trades(monkeypatch):

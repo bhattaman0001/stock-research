@@ -312,7 +312,8 @@ def wait_seconds(now: datetime) -> int:
     return CHECK_OPEN if now.weekday() < 5 and OPEN <= now.time() < CLOSE else CHECK_CLOSED
 
 
-COLLECT_AFTER = time(15, 45)     # Yahoo has the whole day's 5-minute bars by then
+COLLECT_AFTER = time(15, 45)
+DOWNLOADS = 6                    # parallel Yahoo downloads (the same as the price updates in Plan a trade)     # Yahoo has the whole day's 5-minute bars by then
 
 
 def _collect_day(now: datetime) -> date:
@@ -335,12 +336,17 @@ def collect_5m(now: datetime, members_fn=None, save_fn=None) -> dict | None:
     members_fn = members_fn or (lambda: [m["symbol"] for m in scanner.members("nifty100")])
     names = list(members_fn()) + ["^NSEI"]                        # the Nifty index too, for the options test
     save_fn = save_fn or intraday.save_5m
-    saved, failed = 0, []
-    for sym in names:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(sym):
         try:
-            saved += 1 if save_fn(sym) else 0
-        except Exception:
-            failed.append(sym)
+            return bool(save_fn(sym)), None
+        except Exception as e:
+            return False, e
+    with ThreadPoolExecutor(DOWNLOADS) as ex:                  # Yahoo downloads 6 at a time; results kept in the names' order
+        results = list(ex.map(one, names))
+    saved = sum(ok for ok, _ in results)
+    failed = [sym for sym, (_, err) in zip(names, results) if err is not None]
     with closing(storage.connect(_COLLECT_SCHEMA)) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO bars_5m_runs VALUES (?, ?, ?)", (day, now.isoformat(timespec="seconds"), saved))
     return {"day": day, "saved": saved, "failed": failed}
@@ -533,12 +539,20 @@ def course_test(symbols: list[str], bars_fn=None, daily_fn=None, nifty=None, cap
     found: dict[str, dict[str, list]] = {run: {k: [] for k in intraday.STRATEGIES} for run in RUNS}
     all_days: set = set()
     failed = []
-    for sym in symbols:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def fetch(sym):
         try:
-            b, daily = bars_fn(sym), daily_fn(sym)
-        except Exception:                             # one share Yahoo won't serve must not lose the others' work
+            return bars_fn(sym), daily_fn(sym)
+        except Exception:
+            return None
+    with ThreadPoolExecutor(DOWNLOADS) as ex:                  # download first, 6 at a time; replay below in the same order
+        fetched = list(ex.map(fetch, symbols))
+    for sym, got in zip(symbols, fetched):
+        if got is None:                               # one share Yahoo won't serve must not lose the others' work
             failed.append(sym)
             continue
+        b, daily = got
         if b is None or b.empty or daily is None or daily.empty:
             continue
         daily.index = pd.to_datetime(daily.index)
