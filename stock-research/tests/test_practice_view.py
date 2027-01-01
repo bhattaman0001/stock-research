@@ -217,3 +217,58 @@ def test_experiments_show_in_their_own_table_and_scoreboard_rows():
     boards = [d.value for d in at.dataframe if "Type" in d.value.columns]
     assert all("Experiment" not in set(b["Type"]) for b in boards)                     # main scoreboard and month review
     assert any("Filter" in d.value.columns for d in at.dataframe)                       # experiments scored in their own table
+
+
+# ---- Picker test (Plan 17)
+
+def _picker_saved(at="2026-12-30T18:00:00", verdict="no better than random", hurts=("setup",)):
+    import json
+    from contextlib import closing
+    from stock_research import picker_test
+    g = {"avg_r": 0.05, "trades": 150, "win_rate": 0.4}
+    rec = {"groups": {k: g for k in ("picker", "random", "all", "off_range", "off_setup", "off_turnover", "off_sector")},
+           "beats": 0.72, "verdict": verdict, "days": 61, "draws": 200, "split_day": "2026-11-17", "at": at,
+           "hurts": list(hurts), "halves": {"first": {"picker": 0.1, "median": 0.0}, "second": {"picker": 0.0, "median": 0.0}}}
+    with closing(practice._connect()) as conn, conn:
+        conn.execute(picker_test._SCHEMA)
+        conn.execute("INSERT OR REPLACE INTO picker_test VALUES ('last', ?, ?)", (at, json.dumps(rec)))
+
+
+def test_picker_section_with_a_run_button(monkeypatch):
+    from stock_research import swing_jobs
+    started = []
+    monkeypatch.setattr(swing_jobs, "picker_start", lambda: started.append(1) or True)
+    at = _app().run()
+    assert "Is the picker any good?" in _text(at)
+    at.button(key="picker_run").click().run()
+    assert not at.exception and started
+
+
+def test_picker_results_tables_rank_and_verdict():
+    _picker_saved()
+    at = _app().run()
+    main = next(d.value for d in at.dataframe if "Group" in d.value.columns)
+    assert list(main["Group"]) == ["Picker", "Random (median of 200)", "All shares"]
+    assert {"Avg R", "Trades", "Win rate"} <= set(main.columns)
+    off = next(d.value for d in at.dataframe if "Rule switched off" in d.value.columns)
+    assert "this rule hurts" in set(off["Note"])
+    t = _text(at)
+    for words in ("better than 72% of random picks", "no better than random", "not a licensed advisor"):
+        assert words in t, words
+
+
+def test_picker_not_enough_days_yet():
+    _picker_saved(verdict="not enough days yet")
+    assert "not enough days yet (61 days" in _text(_app().run())
+
+
+def test_picker_monthly_reminder():
+    _picker_saved(at="2026-11-20T18:00:00")
+    assert "picker was last tested on 2026-11-20" in _text(_app().run())
+
+
+def test_picker_running_note(monkeypatch):
+    from stock_research import swing_jobs
+    monkeypatch.setattr(swing_jobs, "status", lambda: {"running": True, "kind": "picker", "error": None,
+                                                       "done": 0, "total": 0, "current": ""})
+    assert "Running the picker test" in _text(_app().run())

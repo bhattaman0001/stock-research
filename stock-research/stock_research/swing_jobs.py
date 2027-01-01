@@ -210,6 +210,14 @@ def course_start() -> bool:
     return _start("course", lambda **k: practice.course_test([m["symbol"] for m in scanner.members("nifty100")]))
 
 
+def picker_start() -> bool:
+    """The intraday picker test on the Nifty 100's saved 5-minute prices, in the background."""
+    from stock_research import picker_test, scanner
+    members = scanner.members("nifty100")
+    return _start("picker", lambda **k: picker_test.run([m["symbol"] for m in members],
+                                                        {m["symbol"]: m["industry"] for m in members}))
+
+
 def options_start() -> bool:
     """The estimated options test on the saved Nifty bars, in the background."""
     from stock_research import options

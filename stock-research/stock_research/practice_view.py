@@ -156,12 +156,63 @@ def _scoreboard() -> None:
             df = _rows([p for p in every if p["kind"] == kind.lower()])
             df.insert(0, "Day", [p["day"] for p in every if p["kind"] == kind.lower()])
             st.dataframe(df, placeholder="", hide_index=True, width="stretch")
+    _picker()
     _course()
 
 
 RUN_NAMES = {"baseline": "Today's rules", "volume": "+ volume", "trend": "+ trend", "skip": "+ skip under 1:1",
              "shorts": "Shorts (down-trend days)", "long_all": "All three filters", "all": "All filters, longs and shorts"}
 REMIND_DAYS = 30
+
+
+GROUP_NAMES = {"picker": "Picker", "random": "Random (median of 200)", "all": "All shares"}
+RULE_NAMES = {"range": "1.5–4% daily range", "setup": "Setup forming first", "turnover": "Most rupees traded",
+              "sector": "One per sector"}
+
+
+def _picker() -> None:
+    """Is the picker any good? A run button, a monthly reminder, the groups, its rank among random picks, one rule off."""
+    from stock_research import picker_test
+    st.markdown("#### Is the picker any good?")
+    rec = picker_test.record()
+    job = swing_jobs.status()
+    if job["running"] and job["kind"] == "picker":
+        st.info("Running the picker test on the saved 5-minute prices of the Nifty 100 (a few minutes). Reopen to see it.",
+                icon=":material/hourglass_top:")
+    else:
+        if job.get("error") and job["kind"] == "picker":
+            st.error(f"The picker test could not finish: {job['error']}. Try again later.", icon=":material/error:")
+        if rec and (_now() - datetime.fromisoformat(rec["at"])).days > REMIND_DAYS:
+            st.info(f"The picker was last tested on {rec['at'][:10]}, over 30 days ago: enough new days for a fresh check.",
+                    icon=":material/event_repeat:")
+        if st.button("Test the picker" if not rec else "Run it again", icon=":material/science:", key="picker_run"):
+            swing_jobs.picker_start()
+            st.rerun()
+    if not rec:
+        st.caption("Compares the 3 shares picked each morning with 200 random draws of 3 Nifty 100 shares, with all shares, and "
+                   "with each of the picker's rules switched off, using the same intraday rules.")
+        return
+    num = st.column_config.NumberColumn(format="%.2f")
+    pct = st.column_config.NumberColumn(format="percent")
+    g = rec["groups"]
+    st.dataframe(pd.DataFrame([{"Group": GROUP_NAMES[k], "Avg R": g[k]["avg_r"], "Trades": g[k]["trades"],
+                                "Win rate": g[k]["win_rate"]} for k in GROUP_NAMES]),
+                 hide_index=True, width="stretch", placeholder="", column_config={"Avg R": num, "Win rate": pct})
+    verdict = rec["verdict"]
+    if verdict == "not enough days yet":
+        st.markdown(f"**Verdict: not enough days yet ({rec['days']} days; needs 40 days and 100 picker trades).**")
+    else:
+        st.markdown(f"**Verdict: {verdict}.** The picker did better than {rec['beats']:.0%} of random picks.")
+    st.dataframe(pd.DataFrame([{"Rule switched off": RULE_NAMES[r], "Avg R": g[f"off_{r}"]["avg_r"],
+                                "Trades": g[f"off_{r}"]["trades"], "Note": "this rule hurts" if r in rec["hurts"] else ""}
+                               for r in RULE_NAMES]),
+                 hide_index=True, width="stretch", placeholder="", column_config={"Avg R": num})
+    st.caption(f"Tested {rec['at'][:10]} on {rec['days']} days of saved 5-minute prices, split in two halves at "
+               f"{rec['split_day']}, with the 6 live long rules, charges and slippage. Passed: 40+ days and 100+ trades, above "
+               "the median random pick in both halves and better than 80% of random picks. 'This rule hurts': switching it off "
+               "raised the average by more than 0.02 R. Limits: a few months is a short sample; today's Nifty 100 list is used for "
+               "every day; all groups share the same market days. The live picker does not change from this test. This is "
+               "research, not advice: I am not a licensed advisor.")
 
 
 def _course() -> None:
