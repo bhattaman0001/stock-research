@@ -165,11 +165,21 @@ def test_rsi2_list_and_model_check_are_not_redone_on_every_click(monkeypatch):
     monkeypatch.setattr(assistant, "chat_models", lambda: counts.__setitem__("models", counts["models"] + 1) or ["m"])
     from tests.test_tested import RISE, _prices
     monkeypatch.setattr(swing_view, "_tested_frames", lambda: ({"DIP": _prices(RISE + [206, 203, 195])}, pd.Series(dtype=float)))
-    swing_view._fired.clear()
-    first = swing_view._fired()
-    again = swing_view._fired()
+    first = swing_view._fired_now()
+    again = swing_view._fired_now()
     assert first == again == ["DIP"] and counts["rsi"] == 1
     from stock_research import app
     app._models_cached.clear()
     app._models_cached(); app._models_cached()
     assert counts["models"] == 1
+
+
+def test_rsi2_list_always_matches_the_prices_on_the_page(monkeypatch):
+    from stock_research import swing_view
+    from tests.test_tested import RISE, _prices
+    fired_day = {"DIP": _prices(RISE + [206, 203, 195])}                              # fires on the last close
+    next_day = {"DIP": _prices(RISE + [206, 203, 195, 210], end="2026-12-31")}        # new prices: no longer fires
+    monkeypatch.setattr(swing_view, "_tested_frames", lambda: (fired_day, pd.Series(dtype=float)))
+    assert swing_view._fired_now() == ["DIP"]
+    monkeypatch.setattr(swing_view, "_tested_frames", lambda: (next_day, pd.Series(dtype=float)))
+    assert swing_view._fired_now() == []                                              # refreshed with the prices, not 10 min later

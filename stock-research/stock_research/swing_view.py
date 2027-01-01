@@ -269,12 +269,20 @@ def _tested_frames() -> tuple[dict, pd.Series]:
     return frames, (n.set_axis(pd.to_datetime(n.index))["close"] if n is not None and not n.empty else pd.Series(dtype=float))
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def _fired() -> list[str]:
-    """Shares whose RSI(2) pullback fired on the last close (computed once per 10 minutes, not on every click)."""
+@st.cache_data(max_entries=4, show_spinner=False)
+def _fired(stamp: tuple) -> list[str]:
+    """Shares whose RSI(2) pullback fired on the last close, worked out once per set of prices (`stamp`), not on every click."""
     from stock_research import tested
     frames, _ = _tested_frames()
     return sorted(s for s, df in frames.items() if len(df) >= tested.RSI2_MIN_DAYS and bool(tested.rsi2_signals(df).iat[-1]))
+
+
+def _fired_now() -> list[str]:
+    """_fired for exactly the prices the page shows now: new prices give a new stamp, so the list is never older than them."""
+    frames, _ = _tested_frames()
+    stamp = (len(frames), max((df.index[-1] for df in frames.values() if len(df)), default=None),
+             sum(len(df) for df in frames.values()))
+    return _fired(stamp)
 
 
 def _tested_rows(rec: dict) -> list[dict]:
@@ -341,7 +349,7 @@ def _tested_tab() -> None:
         _official_table(rec)
     frames, nifty = _tested_frames()
     st.markdown("#### RSI(2) pullback signals on the last close")
-    fired = _fired()
+    fired = _fired_now()
     st.markdown(", ".join(fired) if fired else "None on the last close.")
     st.markdown("#### Momentum paper portfolio")
     _momentum(frames, nifty)
