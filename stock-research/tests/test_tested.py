@@ -110,19 +110,22 @@ def test_rebalance_keeps_stayers_and_spends_leavers_money_on_entrants():
 def test_run_test_saves_both_records_and_reads_them_back():
     frames = {f"S{i}": _trend(0.0005 * (i % 7), vol=0.01, seed=i, start="2016-12-26") for i in range(35)}
     assert tested.record() == {}
-    tested.run_test(frames, _trend(0.0003, vol=0.008, start="2016-12-26", seed=99)["close"])
+    tested.run_test(frames, _trend(0.0003, vol=0.008, start="2016-12-26", seed=99)["close"], pit_frames=frames,
+                    members_fn=lambda d: set(frames), official={})
     rec = tested.record()
-    assert set(rec) == {"rsi2", "momentum"} and "passed" in rec["rsi2"] and "passed" in rec["momentum"]
+    assert {"rsi2", "momentum", "momentum_pit"} <= set(rec) and "passed" in rec["rsi2"] and "passed" in rec["momentum"]
     assert set(rec["rsi2"]["periods"]) == {"2016–2022", "2023–today"} and "at" in rec["rsi2"]
     assert rec["momentum"]["value"] and "worst" in rec["rsi2"]
 
 
 def test_the_old_swing_backtest_does_not_wipe_the_tested_record():
     from stock_research import swing_jobs
-    tested.run_test({"S0": _trend(0.001, vol=0.01, start="2016-12-26")}, _trend(0.0003, vol=0.008, start="2016-12-26")["close"])
+    one = {"S0": _trend(0.001, vol=0.01, start="2016-12-26")}
+    tested.run_test(one, _trend(0.0003, vol=0.008, start="2016-12-26")["close"], pit_frames=one, members_fn=lambda d: {"S0"},
+                    official={})
     with swing_jobs._connect() as conn:
         conn.execute("DELETE FROM swing_stats")
-    assert set(tested.record()) == {"rsi2", "momentum"}
+    assert {"rsi2", "momentum", "momentum_pit"} <= set(tested.record())
 
 
 def test_rsi2_passes_only_with_a_positive_average_trade_beating_the_nifty_in_both_periods():
@@ -224,3 +227,30 @@ def test_coverage_marks_a_period_unreliable_above_5_percent_missing():
     c = r["coverage"][0]
     assert c["members"] == len(fr) + 4 and c["priced"] == len(fr) and r["periods"]["2016–2022"]["unreliable"]
     assert not tested.momentum_backtest(fr, fr["S1"]["close"], members_on=lambda d: set(fr))["periods"]["2016–2022"]["unreliable"]
+
+
+def test_run_test_saves_the_biased_and_the_corrected_momentum():
+    fr = _pit_frames()
+    nifty = _trend(0.0003, vol=0.008, start="2016-12-26", seed=99)["close"]
+    tested.run_test(fr, nifty, pit_frames=fr, members_fn=lambda d: set(fr) - {"STAR"}, official={2020: 0.1, 2021: 0.2})
+    rec = tested.record()
+    assert {"momentum", "momentum_pit", "momentum_official"} <= set(rec)
+    assert "STAR" in rec["momentum"]["held_ever"] and "STAR" not in rec["momentum_pit"]["held_ever"]
+    assert {r["year"] for r in rec["momentum_official"]["years"]} == {2020, 2021}
+
+
+def test_official_comparison_flags_a_gap_over_10_points():
+    idx = pd.to_datetime(["2020-01-01", "2020-12-31", "2021-12-31"])
+    value = pd.Series([100.0, 130.0, 143.0], index=idx)                                  # +30% in 2020, +10% in 2021
+    rows = {r["year"]: r for r in tested.official_compare(value, {2020: 0.19, 2021: 0.01})}
+    assert rows[2020]["flag"] and rows[2020]["gap"] == pytest.approx(0.11)
+    assert not rows[2021]["flag"]
+
+
+def test_an_old_member_yahoo_cannot_serve_is_skipped_not_fatal():
+    def load(sym):
+        if sym == "GONE":
+            raise ConnectionError("no")
+        return _trend(0.0, vol=0.01, start="2016-12-26")
+    fr, missing = tested._pit_universe({"A", "GONE"}, load=load)
+    assert set(fr) == {"A"} and missing == ["GONE"]

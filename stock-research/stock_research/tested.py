@@ -220,12 +220,62 @@ def _try(fn):
         return None
 
 
-def run_test(frames: dict | None = None, nifty: pd.Series | None = None) -> dict:
-    """Both strategies on every Nifty 200 share's saved prices, once, saved as 'rsi2' and 'momentum'."""
+OFFICIAL_GAP = 0.10            # a year more than 10 percentage points from the official index is flagged
+
+
+def official_compare(value: pd.Series, official: dict[int, float]) -> list[dict]:
+    """Our portfolio's calendar-year return beside the official Nifty200 Momentum 30 total return, for years both cover in full."""
+    out = []
+    for year, off in sorted(official.items()):
+        prev = value[value.index < pd.Timestamp(year, 1, 1)]
+        this = value[(value.index >= pd.Timestamp(year, 1, 1)) & (value.index < pd.Timestamp(year + 1, 1, 1))]
+        start = prev.iat[-1] if len(prev) else (this.iat[0] if len(this) and this.index[0].month == 1 and this.index[0].day <= 7 else None)
+        if start is None or this.empty or this.index[-1].month != 12:
+            continue
+        ours = float(this.iat[-1] / start - 1)
+        gap = ours - off
+        out.append({"year": year, "ours": ours, "official": off, "gap": gap, "flag": abs(gap) > OFFICIAL_GAP})
+    return out
+
+
+def _pit_universe(symbols: set[str], load=None) -> tuple[dict, list[str]]:
+    """Prices of every share that was ever a member (current names); shares Yahoo cannot serve are listed, not fatal."""
+    from stock_research import market_data
+    def default(sym):
+        _try(lambda: market_data.update_prices(sym))
+        return market_data.load_prices(sym)
+    load = load or default
+    frames, missing = {}, []
+    for sym in sorted(symbols):
+        try:
+            df = load(sym)
+        except Exception:
+            df = None
+        if df is None or df.empty:
+            missing.append(sym)
+            continue
+        frames[sym] = df.set_axis(pd.to_datetime(df.index))
+    return frames, missing
+
+
+def _official() -> dict[int, float]:
+    from stock_research import members
+    df = pd.read_csv(members.REF / "momentum30_official.csv")
+    return {int(y): float(r) for y, r in zip(df["year"], df["total_return"])}
+
+
+def _month_values(v: pd.Series) -> dict:
+    return {d.date().isoformat(): float(x) for d, x in v.resample("ME").last().dropna().items()}
+
+
+def run_test(frames: dict | None = None, nifty: pd.Series | None = None, pit_frames: dict | None = None, members_fn=None,
+             official: dict | None = None) -> dict:
+    """Both strategies on every Nifty 200 share's saved prices, once. Saved as 'rsi2', 'momentum' (today's members: biased),
+    'momentum_pit' (the members of each date) and 'momentum_official' (ours beside the official index, year by year)."""
     import json
     from contextlib import closing
     from datetime import datetime
-    from stock_research import swing
+    from stock_research import members, swing
     if frames is None or nifty is None:
         frames, nifty = _load_universe()
     trades = [t for df in frames.values() for t in rsi2_trades(df)]
@@ -233,13 +283,25 @@ def run_test(frames: dict | None = None, nifty: pd.Series | None = None) -> dict
                                          "median_days": float(np.median([t["days"] for t in trades])) if trades else None}
     rsi["passed"] = _rsi2_passed(rsi)
     mom = momentum_backtest(frames, nifty)
-    v = mom.pop("value")
-    mom["value"] = {d.date().isoformat(): float(x) for d, x in v.resample("ME").last().dropna().items()}
+    mom["value"] = _month_values(mom.pop("value"))
+    missing = []
+    if members_fn is None:
+        today = set(frames)
+        ever = today | {members.renames().get(s, s) for s in members.changes()["symbol"]}
+        members_fn = lambda d: members.members_on(d, today)
+        if pit_frames is None:
+            extra, missing = _pit_universe(ever - set(frames))
+            pit_frames = frames | extra
+    pit = momentum_backtest(pit_frames if pit_frames is not None else frames, nifty, members_on=members_fn)
+    pit_value = pit.pop("value")
+    pit |= {"value": _month_values(pit_value), "missing": missing}
+    off = {"years": official_compare(pit_value, official if official is not None else _official())}
     at = datetime.now().isoformat(timespec="seconds")
+    saved = {"rsi2": rsi, "momentum": mom, "momentum_pit": pit, "momentum_official": off}
     with closing(_connect()) as conn, conn:
         conn.executemany("INSERT OR REPLACE INTO tested_stats VALUES (?, ?, ?)",
-                         [(k, at, json.dumps(r, default=float)) for k, r in (("rsi2", rsi), ("momentum", mom))])
-    return {"rsi2": rsi, "momentum": mom}
+                         [(k, at, json.dumps(r, default=float)) for k, r in saved.items()])
+    return saved
 
 
 def record() -> dict:

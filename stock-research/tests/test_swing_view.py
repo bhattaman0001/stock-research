@@ -213,7 +213,8 @@ def test_tested_tab_comes_first_and_offers_the_10_year_test(monkeypatch):
 def test_tested_tab_shows_both_records_with_the_nifty_and_a_verdict(monkeypatch):
     from stock_research import tested
     frames, nifty = _tested(monkeypatch)
-    tested.run_test({k: v for k, v in list(frames.items())[:35]}, nifty)
+    fr = {k: v for k, v in list(frames.items())[:35]}
+    tested.run_test(fr, nifty, pit_frames=fr, members_fn=lambda d: set(fr), official={})
     at = _app().run()
     t = _text(at)
     df = next(d.value for d in at.dataframe if "Nifty, same days" in d.value.columns and "Period" in d.value.columns)
