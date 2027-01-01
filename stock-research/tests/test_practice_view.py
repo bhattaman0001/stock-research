@@ -33,7 +33,7 @@ def test_plan_button_once_a_day():
     assert any(b.key == "plan_trade" for b in at.button)
     at.button(key="plan_trade").click().run()
     assert not at.exception
-    assert len(practice.plans(DAY)) == 21
+    assert len([p for p in practice.plans(DAY) if p["kind"] != "experiment"]) == 21
     assert not any(b.key == "plan_trade" for b in _app().run().button)
 
 
@@ -89,7 +89,7 @@ def test_evening_click_records_the_day_and_plans_the_next(monkeypatch):
 def test_planned_buy_price_shows_before_the_open():
     from stock_research import practice_view
     _book()
-    df = practice_view._rows(practice.plans(DAY))
+    df = practice_view._rows([p for p in practice.plans(DAY) if p["kind"] != "experiment"])
     pdh = df[df["Strategy"] == "Yesterday's high breakout"]
     assert pdh["Entry"].notna().all() and pdh["Quantity"].notna().all()
     swing = df.iloc[18:]
@@ -199,3 +199,20 @@ def test_options_tab_with_a_saved_estimate_and_live_trades():
              "second": {"trades": 20, "avg_r": -0.3}, "days": 60, "split_day": "2026-11-18", "skipped": 2, "sample": []}),))
     t = _options_text(_app().run())
     assert "estimated, not real option prices" in t and "did not help" in t and "live practice is off" in t.lower()
+
+
+
+# ---- experiments (tested, still losing), kept apart
+
+def test_experiments_show_in_their_own_table_and_scoreboard_rows():
+    _, daily = _book()
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    at = _app().run()
+    assert not at.exception
+    assert any("Experiments" in e.label and "tested: still losing" in e.label for e in at.expander)
+    assert "do not change the plans or the scores above" in _text(at)
+    exp = next(d.value for d in at.dataframe if "Strategy" in d.value.columns and
+               d.value["Strategy"].astype(str).str.contains("volume filter").any())
+    assert len(exp) == 3 * 24
+    board = next(d.value for d in at.dataframe if "Type" in d.value.columns)
+    assert "Experiment" in set(board["Type"]) and "Intraday" in set(board["Type"])

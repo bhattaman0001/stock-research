@@ -13,7 +13,10 @@ from stock_research import intraday, storage
 OPEN, CLOSE = time(9, 15), time(15, 30)
 MONTH_DAYS, MIN_JUDGE, SENSIBLE_TRADES = 30, 20, 15
 KEPT_MIN = 0.95                  # under 95% of trades sold at their stop or better: losses beyond plan (gaps through the stop)
-FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup", "no_prices", "rule_exit", "too_dear")
+FINAL = ("target", "stop", "time", "not_triggered", "gap_skip", "no_setup", "no_prices", "rule_exit", "too_dear", "skipped_level")
+# Experiments: the course ideas that lost money in their 60-day test, practised live as paper trades, kept apart from the main plans
+EXPERIMENTS = tuple(f"{b}+{f}" for b in intraday.STRATEGIES for f in ("vol", "trend", "skip")) + intraday.SHORTS
+EXP_LABEL = {"vol": "volume filter", "trend": "trend filter", "skip": "skip under 1:1"}
 CLOSED = ("target", "stop", "time", "rule_exit")      # trades that were bought and sold
 NO_PRICES_AFTER = 2              # days: a day still without 1-minute prices after this (a holiday, a Yahoo gap) is given up
 _SCHEMA = """
@@ -39,9 +42,15 @@ def plan_day(day: date, intraday_syms: list[str], swing_syms: list[str], daily_f
     if now.date() == day and now.time() >= OPEN and not late_ok:
         raise ValueError("The market has opened: plans are made before 9:15.")
     rows = []
+    try:
+        nifty = _before(daily_fn("^NSEI"), day)["close"]
+    except Exception:
+        nifty = pd.Series(dtype=float)                     # no Nifty prices: the trend is 'mixed', trend experiments sit out
     for sym in intraday_syms:
-        for p in intraday.plans(sym, _before(daily_fn(sym), day), capital):
+        prior = _before(daily_fn(sym), day)
+        for p in intraday.plans(sym, prior, capital):
             rows.append(("intraday", sym, p["strategy"], p))
+        rows += [("experiment", sym, key, p) for key, p in _experiments(sym, prior, nifty, capital)]
     held = {p["symbol"] for p in plans() if p["kind"] == "swing" and p["strategy"] == "rsi2" and p["status"] not in FINAL}
     for sym in swing_syms:
         if sym not in held:
@@ -54,6 +63,26 @@ def plan_day(day: date, intraday_syms: list[str], swing_syms: list[str], daily_f
         conn.executemany("INSERT INTO practice_plans (day, kind, symbol, strategy, plan, status) VALUES (?, ?, ?, ?, ?, ?)",
                          [(day.isoformat(), k, s, st, json.dumps(p, default=float), _first_status(p)) for k, s, st, p in rows])
     return {"day": day.isoformat(), "plans": len(rows)}
+
+
+def _experiments(sym: str, prior: pd.DataFrame, nifty: pd.Series, capital: float) -> list[tuple[str, dict]]:
+    """The 24 experiment plans for one share: each buy strategy with the volume filter, the trend filter or the 1:1 skip, and
+    the six shorts on down-trend days, with exactly the rules of the course-ideas test."""
+    tr, lv = intraday.trend(prior, nifty), intraday.levels(prior)
+    all_plans = {p["strategy"]: p for p in intraday.plans(sym, prior, capital, shorts=True)}
+    out = []
+    for base in intraday.STRATEGIES:
+        for f in ("vol", "trend", "skip"):
+            p = all_plans[base] | {"exp": f, "levels": lv, "trend": tr}
+            if f == "trend" and tr != "up":
+                p = p | {"no_setup": True}
+            out.append((f"{base}+{f}", p))
+    for key in intraday.SHORTS:
+        p = all_plans[key] | {"exp": "short", "levels": lv, "trend": tr}
+        if tr != "down":
+            p = p | {"no_setup": True}
+        out.append((key, p))
+    return out
 
 
 def _rsi2_plan(daily: pd.DataFrame, capital: float) -> dict:
@@ -80,6 +109,9 @@ def rsi2_pick(frames: dict[str, pd.DataFrame]) -> list[str]:
 
 def strategy_name(kind: str, key: str) -> str:
     from stock_research import swing_setups as ss
+    if kind == "experiment":
+        base, _, f = key.partition("+")
+        return f"{intraday.NAMES[base]} · {EXP_LABEL[f]}" if f else intraday.NAMES[key]
     return intraday.NAMES[key] if kind == "intraday" else "RSI(2) pullback" if key == "rsi2" else ss.NAMES[key]
 
 
@@ -171,11 +203,14 @@ def settle(now: datetime | None = None, bars_fn=None, daily_fn=None, refresh_fn=
         day = date.fromisoformat(p["day"])
         if day > now.date() or (day == now.date() and now.time() < OPEN):
             continue
-        if p["kind"] == "intraday":
+        if p["kind"] in ("intraday", "experiment"):
             b = bars_fn(p["symbol"], day)
             if day == now.date() and b is not None and not b.empty:      # the current minute is still forming: leave it out
                 b = b[b.index + pd.Timedelta(minutes=1) <= pd.Timestamp(now)]
-            res = intraday.replay(p["plan"], b, p["plan"]["prev_close"])
+            if p["kind"] == "experiment":
+                res = _replay_experiment(p, b, day, bars_fn)
+            else:
+                res = intraday.replay(p["plan"], b, p["plan"]["prev_close"])
             if res["status"] == "no_data" and (now.date() - day).days > NO_PRICES_AFTER:
                 res["status"] = "no_prices"
         else:
@@ -195,15 +230,34 @@ def settle(now: datetime | None = None, bars_fn=None, daily_fn=None, refresh_fn=
     return done
 
 
+def _replay_experiment(p: dict, b: pd.DataFrame, day: date, bars_fn) -> dict:
+    """An experiment plan on its day's bars with its filter: volume (yesterday's bars start the average) or the 1:1 skip."""
+    from datetime import timedelta
+    pl = p["plan"]
+    if pl.get("no_setup") or b is None or b.empty:
+        return intraday.replay(pl, b, pl["prev_close"])
+    ok = None
+    if pl["exp"] == "vol":
+        prev = day - timedelta(days=1)
+        while prev.weekday() >= 5:
+            prev -= timedelta(days=1)
+        try:
+            hist = bars_fn(p["symbol"], prev)
+        except Exception:
+            hist = None
+        ok = intraday.volume_ok(b, hist if hist is not None and not hist.empty else None)
+    return intraday.replay(pl, b, pl["prev_close"], vol_ok=ok, skip_levels=pl["levels"] if pl["exp"] == "skip" else None)
+
+
 def scoreboard() -> list[dict]:
     """Per kind and strategy: plans, triggered, closed trades, win %, average and worst R, kept-to-plan %, total profit."""
     from stock_research import swing_setups as ss
     out = []
     every = plans()
-    for kind, keys in (("intraday", intraday.STRATEGIES), ("swing", ("rsi2",) + tuple(ss.STRATEGIES))):
+    for kind, keys in (("intraday", intraday.STRATEGIES), ("swing", ("rsi2",) + tuple(ss.STRATEGIES)), ("experiment", EXPERIMENTS)):
         for key in keys:
             ps = [p for p in every if p["kind"] == kind and p["strategy"] == key]
-            if kind == "swing" and key != "rsi2" and not ps:
+            if (kind == "swing" and key != "rsi2" or kind == "experiment") and not ps:
                 continue                                 # the old six show only where they have practice history
             closed = [p["result"] for p in ps if p["status"] in CLOSED]
             rs = [r["r"] for r in closed if r.get("r") is not None]

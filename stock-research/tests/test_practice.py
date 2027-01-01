@@ -406,3 +406,38 @@ def test_planning_the_day_also_plans_options(monkeypatch):
     monkeypatch.setattr(practice, "_plan_inputs", lambda now: ([], [], lambda s: None))
     practice.plan_today(datetime(2026, 12, 31, 18, 0))
     assert seen == [date(2027, 1, 1)]
+
+
+# ---- experiments in daily practice (tested, still losing): kept apart from the main plans
+
+def test_experiments_are_planned_separately_and_main_plans_are_unchanged():
+    _book()
+    ps = practice.plans(DAY)
+    main = [p for p in ps if p["kind"] == "intraday"]
+    exp = [p for p in ps if p["kind"] == "experiment"]
+    assert {p["strategy"] for p in main} == set(it.STRATEGIES) and len(main) == 18
+    assert {p["strategy"] for p in exp} == set(practice.EXPERIMENTS) and len(exp) == 3 * len(practice.EXPERIMENTS)
+    assert len(practice.EXPERIMENTS) == 24
+
+
+def test_trend_experiments_and_shorts_wait_for_the_right_trend():
+    _book()                                                                             # no Nifty data in this book: trend is mixed
+    exp = {p["strategy"]: p for p in practice.plans(DAY) if p["kind"] == "experiment" and p["symbol"] == "I1"}
+    assert exp["orb+trend"]["status"] == "no_setup" and exp["orb_s"]["status"] == "no_setup"
+    assert exp["orb+vol"]["status"] == "waiting" and exp["orb+skip"]["status"] == "waiting"
+
+
+def test_experiments_settle_with_their_filter_and_score_apart():
+    _, daily = _book()
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    rows = {(r["kind"], r["strategy"]): r for r in practice.scoreboard()}
+    assert ("intraday", "orb") in rows and ("experiment", "orb+skip") in rows
+    assert rows[("intraday", "orb")]["plans"] == 3                                      # the main row counts only main plans
+    exp = [p for p in practice.plans(DAY) if p["kind"] == "experiment" and p["strategy"] == "orb+skip"]
+    assert all(p["status"] in practice.FINAL for p in exp)
+
+
+def test_experiment_names():
+    assert practice.strategy_name("experiment", "orb+vol") == "Opening range breakout · volume filter"
+    assert practice.strategy_name("experiment", "pdh+skip") == "Yesterday's high breakout · skip under 1:1"
+    assert practice.strategy_name("experiment", "orb_s") == "Opening range breakdown (short)"

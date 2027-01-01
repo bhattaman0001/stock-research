@@ -33,9 +33,10 @@ def _rows(ps: list[dict]) -> pd.DataFrame:
     out = []
     for p in ps:
         pl, res = p["plan"], p["result"] or {}
-        intra = p["kind"] == "intraday"
-        rule = (intraday.RULES[p["strategy"]] if intra else RSI2_RULE if p["strategy"] == "rsi2"
-                else f"Buy at the open; hold up to {pl.get('hold', 10)} trading days")
+        intra = p["kind"] in ("intraday", "experiment")
+        base, _, f = p["strategy"].partition("+")
+        rule = (intraday.RULES[base] + (f" With the {practice.EXP_LABEL[f]}." if f else "") if intra
+                else RSI2_RULE if p["strategy"] == "rsi2" else f"Buy at the open; hold up to {pl.get('hold', 10)} trading days")
         out.append({"Share": p["symbol"],
                     "Strategy": practice.strategy_name(p["kind"], p["strategy"]),
                     "Entry rule": rule,
@@ -76,6 +77,13 @@ def _plans_tables(ps: list[dict], where: str) -> None:
             st.caption("No RSI(2) signal on the last close, so no swing trade for this day.")
         else:
             _table(rows, f"practice_{where}_{kind}")
+    exp = [p for p in ps if p["kind"] == "experiment"]
+    if exp:
+        with st.expander(f"Experiments ({len(exp)} paper plans, tested: still losing)"):
+            st.caption("The course's ideas that lost money in their 60-day test, practised live to see how they behave: each buy "
+                       "strategy with the volume filter, the trend filter or the skip under 1:1, and the six shorts on down-trend "
+                       "days. Kept apart: they do not change the plans or the scores above.")
+            _table(exp, f"practice_{where}_experiment")
 
 
 @st.fragment(run_every=10)
