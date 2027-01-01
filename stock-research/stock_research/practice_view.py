@@ -219,12 +219,56 @@ def _review() -> None:
             "lose money (2023). This is practice, not advice: I am not a licensed advisor.")
 
 
+def _options_tab() -> None:
+    """Nifty options, only buying: the estimated test, then (only if it passed) live paper trades at NSE's real prices."""
+    from stock_research import options, swing_jobs
+    S = options.SETTINGS
+    st.markdown("**Nifty options, only buying.** Up signal: buy the at-the-money call. Down signal: buy the put. One lot "
+                f"({S['LOT']} units), sold the same day by 3:15 pm, at most {S['MAX_TRADES']} trades a day and ₹{S['MAX_PREMIUM']:,.0f} "
+                f"per trade, in a separate ₹{S['ACCOUNT']:,.0f} paper account. The most a trade can lose is the premium paid.")
+    job = swing_jobs.status()
+    if job["running"] and job["kind"] == "options":
+        st.info("Running the estimated test on the saved Nifty prices (a minute or two). Reopen to see it.",
+                icon=":material/hourglass_top:")
+    elif job.get("error") and job["kind"] == "options":
+        st.error(f"The estimated test could not finish: {job['error']}.", icon=":material/error:")
+    est = options.estimated_record()
+    if st.button("Run the estimated test" if not est else "Run it again", icon=":material/science:", key="options_test"):
+        swing_jobs.options_start()
+        st.rerun()
+    if est:
+        st.markdown(f"**Estimated test (estimated, not real option prices):** {est.get('trades', 0)} trades over {est.get('days')} "
+                    f"days, average {(est.get('avg_r') or 0):+.2f} R (first half {((est.get('first') or {}).get('avg_r') or 0):+.2f}, "
+                    f"second half {((est.get('second') or {}).get('avg_r') or 0):+.2f}); {est.get('skipped', 0)} skipped as too dear. "
+                    f"Verdict: **{est.get('verdict')}**.")
+    if est.get("verdict") != "passed":
+        st.caption("Live practice is off: it starts only when the estimated test passes (at least 30 trades, average R above zero "
+                   "in both halves).")
+    else:
+        a = options.account()
+        st.markdown(f"**Live paper account:** ₹{a['value']:,.0f} ({a['closed']} closed, {a['open']} open).")
+        rows = [{"Day": t["day"], "Signal": t["strategy"], "Option": f"{t['strike']} {t['kind']}", "Expiry": t["expiry"],
+                 "Bought": t["premium_in"], "Sold": t["premium_out"], "Result ₹": t["pnl"], "R": t["r"], "Status": t["status"]}
+                for t in reversed(options.trades())]
+        if rows:
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", placeholder="")
+        sb = options.scoreboard()
+        st.caption(f"Live verdict after {sb['trades']} closed trades: {sb['verdict']} (needs 30).")
+    st.caption("Estimated prices use the standard Black–Scholes formula with India VIX; real premiums can differ, especially "
+               "around news. Live prices come from NSE's public option chain and are saved as they are read; when NSE can't be "
+               "read, a trade waits rather than use a made-up price. Only buying: options are never sold (written). Most option "
+               "buyers lose, because an option loses value every day the market doesn't move enough; SEBI found about 9 in 10 "
+               "individual F&O traders lost money. This is practice, not advice: I am not a licensed advisor.")
+
+
 def render_practice() -> None:
     st.caption("PRACTICE ONLY: paper trades, not your real holdings. The app never places orders.")
-    today, board, review = st.tabs(["Today", "Scoreboard", "Month review"])
+    today, board, review, opts = st.tabs(["Today", "Scoreboard", "Month review", "Nifty options"])
     with today:
         _today()
     with board:
         _scoreboard()
     with review:
         _review()
+    with opts:
+        _options_tab()

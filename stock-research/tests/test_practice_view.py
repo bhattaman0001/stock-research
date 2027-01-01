@@ -168,3 +168,34 @@ def test_a_failed_course_test_says_so(monkeypatch):
                                                        "done": 0, "total": 0, "current": ""})
     at = _app().run()
     assert any("could not finish" in e.body and "Yahoo said no" in e.body for e in at.error)
+
+
+# ---- Nifty options (Plan 16)
+
+def _options_text(at):
+    return _text(at) + " " + " ".join(e.body for e in at.error)
+
+
+def test_options_tab_shows_the_estimated_test_and_why_live_is_off(monkeypatch):
+    from stock_research import swing_jobs
+    started = []
+    monkeypatch.setattr(swing_jobs, "options_start", lambda: started.append(1) or True)
+    at = _app().run()
+    assert "Nifty options" in [t.label for t in at.tabs]
+    t = _options_text(at)
+    for words in ("only buying", "most a trade can lose is the premium", "9 in 10", "not a licensed advisor"):
+        assert words in t, words
+    at.button(key="options_test").click().run()
+    assert started
+
+
+def test_options_tab_with_a_saved_estimate_and_live_trades():
+    import json
+    from contextlib import closing
+    from stock_research import options, storage
+    with closing(storage.connect(options._SCHEMA)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO options_stats VALUES ('estimated', '2027-01-06T18:00', ?)", (json.dumps(
+            {"verdict": "did not help", "trades": 40, "avg_r": -0.2, "first": {"trades": 20, "avg_r": -0.1},
+             "second": {"trades": 20, "avg_r": -0.3}, "days": 60, "split_day": "2026-11-18", "skipped": 2, "sample": []}),))
+    t = _options_text(_app().run())
+    assert "estimated, not real option prices" in t and "did not help" in t and "live practice is off" in t.lower()

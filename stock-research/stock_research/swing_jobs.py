@@ -193,3 +193,9 @@ def course_start() -> bool:
     """The course-ideas intraday test on the Nifty 100, in the background."""
     from stock_research import practice, scanner
     return _start("course", lambda **k: practice.course_test([m["symbol"] for m in scanner.members("nifty100")]))
+
+
+def options_start() -> bool:
+    """The estimated options test on the saved Nifty bars, in the background."""
+    from stock_research import options
+    return _start("options", lambda **k: options.estimated_test())
