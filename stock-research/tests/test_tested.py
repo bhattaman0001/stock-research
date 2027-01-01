@@ -191,3 +191,36 @@ def test_momentum_paper_portfolio_starts_with_10_lakh():
     tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
     st = tested.momentum_status(frames, frames["S1"]["close"])
     assert tested.MOM_CAPITAL == 1_000_000 and st["value"] == pytest.approx(1_000_000, rel=0.01)
+
+
+# ---- momentum with the members of each date (Plan 15)
+
+def _pit_frames():
+    fr = {f"S{i}": _trend(0.0004 * (i % 9), vol=0.01, seed=i, start="2016-12-26") for i in range(40)}
+    fr["STAR"] = _trend(0.004, vol=0.01, seed=77, start="2016-12-26")                   # ranks first every time
+    return fr
+
+
+def test_only_that_dates_members_can_be_bought():
+    fr = _pit_frames()
+    everyone = set(fr)
+    r = tested.momentum_backtest(fr, fr["S1"]["close"], members_on=lambda d: everyone - {"STAR"})
+    assert "STAR" not in r["held_ever"]
+    assert "STAR" in tested.momentum_backtest(fr, fr["S1"]["close"])["held_ever"]
+
+
+def test_a_share_that_stops_trading_is_sold_at_its_last_price():
+    fr = _pit_frames()
+    fr["STAR"] = fr["STAR"].loc[:"2020-03-31"]                                          # delisted at the end of March 2020
+    r = tested.momentum_backtest(fr, fr["S1"]["close"])
+    sale = next(s for s in r["forced_sales"] if s["symbol"] == "STAR")
+    assert sale["day"] > "2020-03-31" and sale["price"] == pytest.approx(float(fr["STAR"]["close"].iat[-1]))
+
+
+def test_coverage_marks_a_period_unreliable_above_5_percent_missing():
+    fr = _pit_frames()
+    ghosts = {f"GONE{i}" for i in range(4)}                                             # members Yahoo has no prices for
+    r = tested.momentum_backtest(fr, fr["S1"]["close"], members_on=lambda d: set(fr) | ghosts)
+    c = r["coverage"][0]
+    assert c["members"] == len(fr) + 4 and c["priced"] == len(fr) and r["periods"]["2016–2022"]["unreliable"]
+    assert not tested.momentum_backtest(fr, fr["S1"]["close"], members_on=lambda d: set(fr))["periods"]["2016–2022"]["unreliable"]

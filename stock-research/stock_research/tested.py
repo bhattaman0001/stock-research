@@ -126,19 +126,41 @@ def _period_stats(value: pd.Series, nifty: pd.Series) -> dict:
             "worst": float((v / v.cummax() - 1).min()), "start": v.index[0].date().isoformat(), "end": v.index[-1].date().isoformat()}
 
 
-def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital: float = 100_000.0) -> dict:
+STOPPED_AFTER = 5              # trading days without a price before a held share counts as delisted (short Yahoo gaps are not)
+COVERAGE_MIN = 0.95            # under 95% of a date's members priced: that period's result is unreliable
+
+
+def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital: float = 100_000.0, members_on=None) -> dict:
     """The 30-share portfolio rebalanced every June and December from the first day a full year of prices allows, valued daily.
-    {'periods': {'2016–2022': {ret, nifty, cagr, nifty_cagr, worst}, '2023–today': {...}}, 'passed', 'holdings', 'value'}."""
+    With `members_on(day) -> set`, each rebalance scores only that date's index members (no hindsight about who stayed in the
+    index). A held share whose prices stop is sold at its last close once STOPPED_AFTER trading days pass without one.
+    {'periods': {'2016–2022': {ret, nifty, cagr, nifty_cagr, worst, unreliable}, '2023–today': {...}}, 'passed', 'holdings',
+    'value', 'coverage', 'held_ever', 'forced_sales'}."""
     from stock_research import swing
-    closes = pd.DataFrame({s: df["close"] for s, df in frames.items()}).sort_index().ffill()
-    book, cash, values = {}, capital, {}
+    raw = pd.DataFrame({s: df["close"] for s, df in frames.items()}).sort_index()
+    closes = raw.ffill()
+    last_seen = {s: raw[s].last_valid_index() for s in raw}
+    pos = {d: i for i, d in enumerate(closes.index)}
+    book, cash, values, coverage, held, forced = {}, capital, {}, [], set(), []
     todo = rebalance_days(closes.index)
     for day, row in closes.iterrows():
+        for sym in [s for s in book if last_seen[s] is not None and pos[day] - pos[last_seen[s]] >= STOPPED_AFTER]:
+            price = float(raw[sym].loc[last_seen[sym]])
+            forced.append({"symbol": sym, "day": day.date().isoformat(), "price": price})
+            book, cash = rebalance(book, cash, {sym: price}, [s for s in book if s != sym])
         if todo and day >= todo[0]:
             todo.pop(0)
-            scores = momentum_scores(frames, day)
+            pool = frames
+            if members_on is not None:
+                names = members_on(day.date())
+                pool = {s: f for s, f in frames.items() if s in names}
+                priced = sum(1 for s in names if s in frames and last_seen.get(s) is not None and last_seen[s] >= day)
+                coverage.append({"date": day.date().isoformat(), "members": len(names), "priced": priced})
+            pool = {s: f for s, f in pool.items() if last_seen.get(s) is not None and last_seen[s] >= day}   # still trading
+            scores = momentum_scores(pool, day)
             if len(scores) >= MOM_TOP:
                 book, cash = rebalance(book, cash, row.dropna().to_dict(), list(scores.index[:MOM_TOP]))
+                held |= set(book)
         if book:
             values[day] = cash + sum(q * row[s] for s, q in book.items())
     value = pd.Series(values, index=pd.DatetimeIndex(list(values)), dtype=float)        # empty when under 30 shares could be scored
@@ -146,8 +168,12 @@ def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital
     cut = pd.Timestamp(swing.SPLIT_YEAR + 1, 1, 1)
     early, late = value[value.index < cut], value[value.index >= (value.index[value.index < cut][-1] if (value.index < cut).any() else cut)]
     periods = {"2016–2022": _period_stats(early, nifty), "2023–today": _period_stats(late, nifty)}
+    for name, keep in (("2016–2022", lambda d: d < "2023-01-01"), ("2023–today", lambda d: d >= "2023-01-01")):
+        periods[name]["unreliable"] = any(c["members"] and c["priced"] / c["members"] < COVERAGE_MIN
+                                          for c in coverage if keep(c["date"]))
     passed = all(p["ret"] is not None and p["ret"] > p["nifty"] for p in periods.values())
-    return {"periods": periods, "passed": bool(passed), "holdings": len(book), "value": value}
+    return {"periods": periods, "passed": bool(passed), "holdings": len(book), "value": value, "coverage": coverage,
+            "held_ever": sorted(held), "forced_sales": forced}
 
 
 # ---------------------------------------------------------------- the one 10-year run, saved
