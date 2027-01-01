@@ -121,7 +121,7 @@ def costs(buy_value: float, sell_value: float) -> float:
     return out
 
 
-def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | None:
+def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None, allow=None) -> tuple | None:
     """(bar position, entry price before slippage, stop) of the first entry, or None. `ok` (one bool per bar) limits the bars
     an entry may happen on (the volume filter)."""
     t = b.index.strftime("%H:%M")
@@ -129,6 +129,8 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
     at_close = ok is not None          # volume is known only when the bar closes: a confirmed breakout fills at that close
     if at_close:
         t = np.where(np.asarray(ok, dtype=bool), t, "")
+    if allow is not None:              # the rules search's entry limits (a time limit, the Nifty's direction)
+        t = np.where(allow, t, "")
     k = plan["kind"]
     bar_o, bar_h, bar_l, bar_c = (b[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))   # read once, not per bar
 
@@ -216,7 +218,19 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
     return None
 
 
-def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_levels=None) -> dict:
+def _allow(b: pd.DataFrame, tweak: dict | None):
+    """The entry mask a tweak asks for (no entry at or after last_entry, and only where `ok`), or None for no limit."""
+    if not tweak or (tweak.get("last_entry") is None and tweak.get("ok") is None):
+        return None
+    allow = np.ones(len(b), dtype=bool)
+    if tweak.get("last_entry") is not None:
+        allow &= b.index.strftime("%H:%M") < tweak["last_entry"]
+    if tweak.get("ok") is not None:
+        allow &= np.asarray(tweak["ok"], dtype=bool)
+    return allow
+
+
+def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_levels=None, tweak: dict | None = None) -> dict:
     """What the plan did on the day: status no_data / not_triggered / open (the day is not over in the bars) / target / stop /
     time, with entry and exit times and prices, quantity, costs, profit, R (profit / planned risk) and kept_plan."""
     blank = {"status": "no_data", "entry_time": None, "entry": None, "stop": plan.get("stop"), "target": plan.get("target"),
@@ -226,14 +240,15 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
         return blank
     b = bars.sort_index()
     bar_o, bar_h, bar_l, bar_c = (b[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))   # read once, not per bar
-    found = _entry(plan, b, prev_close, vol_ok)
+    tweak = tweak or {}
+    found = _entry(plan, b, prev_close, vol_ok, _allow(b, tweak))
     t = b.index.strftime("%H:%M")
     blank |= {"last": float(bar_c[-1]), "last_time": t[-1]}               # the latest price seen, for the page
     if found is None:
         return blank | {"status": "not_triggered" if t[-1] >= EXIT else "waiting"}
     i, raw, stop = found
     if plan.get("side", "long") == "short":
-        return _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, vol_ok is not None)
+        return _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, vol_ok is not None, tweak)
     stop = min(stop, raw * (1 - MIN_STOP))
     entry = raw * (1 + SLIPPAGE)
     risk = entry - stop
@@ -242,27 +257,30 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
         return blank | {"status": "not_triggered"}
     if skip_levels is not None and level_skip(entry, risk, "long", skip_levels):
         return blank | {"status": "skipped_level"}
-    target = entry + RR * risk
+    target = entry + tweak.get("rr", RR) * risk
     res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
     first = i if plan["kind"] in _BREAKOUTS and vol_ok is None else i + 1  # a breakout minute's low may come after the entry
+    live = stop                                          # the breakeven tweak raises it to the entry once +1R is reached
     for j in range(first, len(b)):
         if t[j] >= EXIT:
             ex, why = float(bar_o[j]) * (1 - SLIPPAGE), "time"
-        elif bar_l[j] <= stop:
-            ex, why = (stop if j == i else min(stop, float(bar_o[j]))) * (1 - SLIPPAGE), "stop"
+        elif bar_l[j] <= live:
+            ex, why = (live if j == i else min(live, float(bar_o[j]))) * (1 - SLIPPAGE), "stop"
         elif j > i and bar_h[j] >= target:
             ex, why = max(target, float(bar_o[j])), "target"
         else:
+            if tweak.get("breakeven") and bar_h[j] >= entry + risk:
+                live = max(live, entry)                  # from the next bar: inside this bar the order is unknown
             continue
         c = costs(qty * entry, qty * ex)
         pnl = qty * (ex - entry) - c
         r = pnl / (qty * risk)
-        return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": r,
+        return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": r, "r_gross": (pnl + c) / (qty * risk),
                     "kept_plan": why != "stop" or ex >= stop * (1 - SLIPPAGE) - 1e-9}   # sold at its stop or better
     return res
 
 
-def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, at_close=False) -> dict:
+def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, at_close=False, tweak=None) -> dict:
     """The short side: sold at the entry, bought back at the stop (above), the target (2R below) or 15:15; slippage against the
     trade both ways; STT on the sale, which for a short is the entry."""
     bar_o, bar_h, bar_l, bar_c = (b[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))   # read once, not per bar
@@ -274,21 +292,26 @@ def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, at_close=False) 
         return blank | {"status": "not_triggered"}
     if skip_levels is not None and level_skip(entry, risk, "short", skip_levels):
         return blank | {"status": "skipped_level"}
-    target = entry - RR * risk
+    tweak = tweak or {}
+    target = entry - tweak.get("rr", RR) * risk
     res = blank | {"status": "open", "entry_time": t[i], "entry": entry, "stop": stop, "target": target, "qty": qty}
     first = i if plan["kind"] in _BREAKOUTS and not at_close else i + 1     # filled at a close: the bar is over
+    live = stop
     for j in range(first, len(b)):
         if t[j] >= EXIT:
             ex, why = float(bar_o[j]) * (1 + SLIPPAGE), "time"
-        elif bar_h[j] >= stop:
-            ex, why = (stop if j == i else max(stop, float(bar_o[j]))) * (1 + SLIPPAGE), "stop"
+        elif bar_h[j] >= live:
+            ex, why = (live if j == i else max(live, float(bar_o[j]))) * (1 + SLIPPAGE), "stop"
         elif j > i and bar_l[j] <= target:
             ex, why = min(target, float(bar_o[j])), "target"
         else:
+            if tweak.get("breakeven") and bar_l[j] <= entry - risk:
+                live = min(live, entry)
             continue
         c = costs(qty * ex, qty * entry)
         pnl = qty * (entry - ex) - c
         return res | {"status": why, "exit_time": t[j], "exit": ex, "costs": c, "pnl": pnl, "r": pnl / (qty * risk),
+                      "r_gross": (pnl + c) / (qty * risk),
                       "kept_plan": why != "stop" or ex <= stop * (1 + SLIPPAGE) + 1e-9}       # bought back at its stop or better
     return res
 

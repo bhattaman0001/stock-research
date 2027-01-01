@@ -214,6 +214,7 @@ def test_replay_gives_exactly_the_golden_results():
         for g in items:
             p = plans[g["strategy"]]
             res = it.replay(p, bars, p["prev_close"], vol_ok=ok if g["vol"] else None, skip_levels=lv if g["skip"] else None)
+            res.pop("r_gross", None)                          # added by Plan 18; every older field must stay identical
             assert {k: (round(x, 9) if isinstance(x, float) else x) for k, x in res.items()} == g["res"], (seed, g["strategy"])
 
 

@@ -355,3 +355,53 @@ def test_yahoo_5m_asks_for_the_index_without_ns(monkeypatch):
     monkeypatch.setattr(yf, "Ticker", T)
     it.yahoo_5m("^NSEI"); it.yahoo_5m("RELIANCE")
     assert asked == ["^NSEI", "RELIANCE.NS"]
+
+
+# ---- Rule tweaks for the rules search (Plan 18)
+
+BREAK = _flat_open() + [(100.4, 100.9, 100.3, 100.8)]          # 9:30 breaks the 100.5 range high
+
+
+def test_rr3_moves_the_target_to_3r():
+    two = it.replay(_plan("orb"), _bars(BREAK), prev_close=100.0)
+    three = it.replay(_plan("orb"), _bars(BREAK), prev_close=100.0, tweak={"rr": 3.0})
+    risk = two["entry"] - two["stop"]
+    assert two["target"] == pytest.approx(two["entry"] + 2 * risk)
+    assert three["target"] == pytest.approx(three["entry"] + 3 * risk)
+
+
+def test_no_entry_after_last_entry():
+    late = _flat_open() + [(100.0, 100.4, 99.6, 100.0)] * 105 + [(100.4, 100.9, 100.3, 100.8)]   # break at 11:15
+    assert it.replay(_plan("orb"), _bars(late), prev_close=100.0)["entry_time"] == "11:15"
+    assert it.replay(_plan("orb"), _bars(late), prev_close=100.0, tweak={"last_entry": "11:00"})["status"] == "not_triggered"
+
+
+def test_breakeven_moves_the_stop_from_the_next_bar():
+    path = BREAK + [(100.8, 101.7, 100.8, 101.6), (101.5, 101.5, 99.4, 99.6)]   # +1R reached, then a fall through the old stop
+    plain = it.replay(_plan("orb"), _bars(path), prev_close=100.0)
+    be = it.replay(_plan("orb"), _bars(path), prev_close=100.0, tweak={"breakeven": True})
+    assert plain["status"] == "stop" and plain["r"] < -0.9
+    assert be["status"] == "stop" and be["exit"] == pytest.approx(be["entry"] * (1 - it.SLIPPAGE)) and be["r"] > -0.2
+
+
+def test_breakeven_same_bar_touching_both_counts_the_old_stop():
+    path = BREAK + [(100.8, 101.7, 99.4, 99.6)]                                 # one bar reaches +1R and the old stop
+    be = it.replay(_plan("orb"), _bars(path), prev_close=100.0, tweak={"breakeven": True})
+    assert be["status"] == "stop" and be["r"] < -0.9
+
+
+def test_ok_mask_blocks_entries():
+    ok = np.zeros(len(_bars(BREAK)), dtype=bool)
+    assert it.replay(_plan("orb"), _bars(BREAK), prev_close=100.0, tweak={"ok": ok})["status"] == "not_triggered"
+
+
+def test_r_gross_adds_back_charges():
+    r = it.replay(_plan("orb"), _bars(BREAK + [(101, 103, 101, 102.9)]), prev_close=100.0)
+    assert r["r_gross"] - r["r"] == pytest.approx(r["costs"] / (r["qty"] * (r["entry"] - r["stop"])))
+
+
+def test_short_tweaks_are_mirrored():
+    path = _flat_open() + [(99.6, 99.7, 99.1, 99.2), (99.2, 99.2, 98.3, 98.4), (98.5, 100.6, 98.5, 100.5)]
+    plain = it.replay(_splan("orb_s"), _bars(path), prev_close=100.0)
+    be = it.replay(_splan("orb_s"), _bars(path), prev_close=100.0, tweak={"breakeven": True, "rr": 3.0})
+    assert plain["r"] < -0.9 and be["r"] > -0.2 and "r_gross" in be
