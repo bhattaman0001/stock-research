@@ -147,13 +147,14 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None, allow=None) 
         return bar_l[i] <= lv, min(float(bar_o[i]), lv)
     if k in ("orb_low", "gap_down"):
         tt = b.index.strftime("%H:%M")
-        first = b[(tt >= "09:15") & (tt < ORB_END)]
+        end = plan.get("not_before", ORB_END)             # 09:30 for today's plans; 09:45 for the rules search's orb30
+        first = b[(tt >= "09:15") & (tt < end)]
         if first.empty:
             return None
         hi, lo = float(first["high"].max()), float(first["low"].min())
         if k == "gap_down" and not (first["open"].iloc[0] <= prev_close * 0.995 and hi <= prev_close):
             return None
-        for i in np.flatnonzero(t >= ORB_END):
+        for i in np.flatnonzero(t >= end):
             hit, px = down(i, lo)
             if hit:
                 return i, px, hi
@@ -182,13 +183,14 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None, allow=None) 
         return None
     if k in ("orb", "gap"):
         tt = b.index.strftime("%H:%M")                    # the opening range uses every bar, whatever the filter
-        first = b[(tt >= "09:15") & (tt < ORB_END)]
+        end = plan.get("not_before", ORB_END)
+        first = b[(tt >= "09:15") & (tt < end)]
         if first.empty:
             return None
         hi, lo = float(first["high"].max()), float(first["low"].min())
         if k == "gap" and not (first["open"].iloc[0] >= prev_close * 1.005 and lo >= prev_close):
             return None
-        for i in np.flatnonzero(t >= ORB_END):
+        for i in np.flatnonzero(t >= end):
             hit, px = up(i, hi)
             if hit:
                 return i, px, lo

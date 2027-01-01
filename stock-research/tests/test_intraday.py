@@ -405,3 +405,10 @@ def test_short_tweaks_are_mirrored():
     plain = it.replay(_splan("orb_s"), _bars(path), prev_close=100.0)
     be = it.replay(_splan("orb_s"), _bars(path), prev_close=100.0, tweak={"breakeven": True, "rr": 3.0})
     assert plain["r"] < -0.9 and be["r"] > -0.2 and "r_gross" in be
+
+
+def test_orb30_uses_the_first_30_minutes_as_the_range():
+    path = _flat_open() + [(100.4, 101.0, 100.3, 100.9)] + [(100.9, 100.95, 100.5, 100.9)] * 14 + [(100.9, 101.3, 100.8, 101.2)]
+    p = _plan("orb") | {"not_before": "09:45"}
+    r = it.replay(p, _bars(path), prev_close=100.0)
+    assert r["entry_time"] == "09:45" and r["entry"] == pytest.approx(101.0 * (1 + it.SLIPPAGE))   # above 9:15-9:44's high
