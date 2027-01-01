@@ -21,7 +21,8 @@ Indian charges? Research and practice only; the app never places orders.
   deviation of daily returns over 1 year, annualised). Each ratio becomes a z-score across the 200 shares, and the score is the
   average of the two. NSE's method also caps extreme z-scores at ±3, and so do we.
 - **Portfolio:** the top 30 by score.
-- **Rebalance:** every 6 months, on the first trading day of June and December. Sell the shares that left the top 30, buy the new
+- **Rebalance:** every 6 months, on the last trading day of June and December, scored on prices up to the end of May and
+  November. *(Corrected 1 Jan 2027 to match NSE's published schedule; it first said the first trading day.)* Sell the shares that left the top 30, buy the new
   ones, and keep the rest.
 - **Our one difference:** NSE weights by score × free-float market cap. We weight equally (₹1 lakh ÷ 30 per share) because we do
   not have free-float data. The page says so.

@@ -85,9 +85,21 @@ def test_momentum_leaves_out_shares_with_under_a_year_of_prices():
     assert "YOUNG" not in s.index and len(s) == 2
 
 
-def test_rebalance_on_the_first_trading_day_of_june_and_december():
+def test_rebalance_on_the_last_trading_day_of_june_and_december_as_nse_does():
     days = tested.rebalance_days(pd.bdate_range("2019-01-01", "2020-12-31"))
-    assert [d.date().isoformat() for d in days] == ["2019-06-03", "2019-12-02", "2020-06-01", "2020-12-01"]
+    assert [d.date().isoformat() for d in days] == ["2019-06-28", "2019-12-31", "2020-06-30", "2020-12-31"]
+
+
+def test_scores_use_prices_up_to_the_end_of_may_or_november():
+    assert tested.score_cutoff(pd.Timestamp("2020-06-30")) == pd.Timestamp("2020-06-01")
+    assert tested.score_cutoff(pd.Timestamp("2020-12-31")) == pd.Timestamp("2020-12-01")
+    fr = {f"S{i}": _trend(0.0, vol=0.01, seed=i, start="2016-12-26") for i in range(40)}
+    late = _trend(0.0, vol=0.01, seed=88, start="2016-12-26")
+    late.loc["2020-06-02":"2020-06-29", "close"] *= 3                                     # jumps only in June
+    plain = {k: v.loc[:"2020-07-15"] for k, v in (fr | {"LATE": _trend(0.0, vol=0.01, seed=88, start="2016-12-26")}).items()}
+    jumped = {k: v.loc[:"2020-07-15"] for k, v in (fr | {"LATE": late}).items()}      # up to just after the June rebalance
+    a, b = tested.momentum_backtest(plain, plain["S1"]["close"]), tested.momentum_backtest(jumped, jumped["S1"]["close"])
+    assert a["held_ever"] == b["held_ever"]                                             # the June jump is after the cut-off
 
 
 def test_momentum_backtest_holds_30_and_compares_with_the_nifty():
@@ -141,35 +153,35 @@ def test_rsi2_passes_only_with_a_positive_average_trade_beating_the_nifty_in_bot
 from datetime import datetime
 
 
-def _universe(end="2026-12-30"):
+def _universe(end="2026-12-31"):
     return {f"S{i}": _trend(0.0004 * (i % 9), vol=0.01, seed=i, start="2024-01-01", end=end) for i in range(40)}
 
 
 def test_momentum_start_buys_the_top_30_equally_and_keeps_the_rest_as_cash():
     frames = _universe()
-    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    tested.momentum_start(frames, datetime(2026, 12, 31, 18, 0))
     st = tested.momentum_status(frames, _trend(0.0003, vol=0.008, start="2024-01-01")["close"])
     assert len(st["holdings"]) == 30 and st["cash"] >= 0             # whole shares only: some cash is left over
-    top = set(tested.momentum_scores(frames, pd.Timestamp("2026-12-31")).index[:30])
+    top = set(tested.momentum_scores(frames, pd.Timestamp("2027-01-01")).index[:30])
     assert {h["symbol"] for h in st["holdings"]} == top
-    assert st["value"] == pytest.approx(tested.MOM_CAPITAL, rel=0.01) and st["next_rebalance"] == "2027-06-01"
+    assert st["value"] == pytest.approx(tested.MOM_CAPITAL, rel=0.01) and st["next_rebalance"] == "2027-06-30"
     with pytest.raises(ValueError):
-        tested.momentum_start(frames, datetime(2026, 12, 31, 18, 0))
+        tested.momentum_start(frames, datetime(2027, 1, 1, 18, 0))
 
 
 def test_momentum_check_waits_for_june_then_rebalances():
     frames = _universe()
-    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    tested.momentum_start(frames, datetime(2026, 12, 31, 18, 0))
     before = {h["symbol"]: h["qty"] for h in tested.momentum_status(frames, frames["S0"]["close"])["holdings"]}
-    later = _universe(end="2027-06-04")
-    later["S0"] = _trend(0.0, vol=0.01, seed=0, start="2024-01-01", end="2027-06-04")
+    later = _universe(end="2027-07-05")
+    later["S0"] = _trend(0.0, vol=0.01, seed=0, start="2024-01-01", end="2027-07-05")
     later["S0"].loc["2026-12-31":, "close"] *= np.exp(np.arange(len(later["S0"].loc["2026-12-31":])) * 0.006)   # S0 flies after the start
-    assert tested.momentum_check(later, datetime(2027, 5, 31, 18, 0)) == {"rebalanced": None}
-    out = tested.momentum_check(later, datetime(2027, 6, 4, 18, 0))
-    assert out["rebalanced"] == "2027-06-01"
+    assert tested.momentum_check(later, datetime(2027, 6, 29, 18, 0)) == {"rebalanced": None}
+    out = tested.momentum_check(later, datetime(2027, 7, 2, 18, 0))
+    assert out["rebalanced"] == "2027-06-30"
     after = {h["symbol"]: h["qty"] for h in tested.momentum_status(later, later["S0"]["close"])["holdings"]}
     assert "S0" in after and all(after[s] == q for s, q in before.items() if s in after)       # stayers keep their quantity
-    assert tested.momentum_check(later, datetime(2027, 6, 4, 19, 0)) == {"rebalanced": None}  # once per half-year
+    assert tested.momentum_check(later, datetime(2027, 7, 2, 19, 0)) == {"rebalanced": None}  # once per half-year
 
 
 def test_momentum_status_before_start_is_empty():
@@ -179,12 +191,12 @@ def test_momentum_status_before_start_is_empty():
 def test_rebalance_sells_a_held_share_that_left_the_index_at_its_own_saved_price(monkeypatch):
     from stock_research import market_data
     frames = _universe()
-    tested.momentum_start(frames, datetime(2026, 12, 30, 18, 0))
+    tested.momentum_start(frames, datetime(2026, 12, 31, 18, 0))
     gone = tested.momentum_status(frames, frames["S0"]["close"])["holdings"][0]["symbol"]
-    later = {s: df for s, df in _universe(end="2027-06-04").items() if s != gone}          # it left the Nifty 200
-    saved = _universe(end="2027-06-04")[gone]
+    later = {s: df for s, df in _universe(end="2027-07-05").items() if s != gone}          # it left the Nifty 200
+    saved = _universe(end="2027-07-05")[gone]
     monkeypatch.setattr(market_data, "load_prices", lambda s: saved if s == gone else pd.DataFrame())
-    assert tested.momentum_check(later, datetime(2027, 6, 4, 18, 0))["rebalanced"] == "2027-06-01"
+    assert tested.momentum_check(later, datetime(2027, 7, 2, 18, 0))["rebalanced"] == "2027-06-30"
     st = tested.momentum_status(later, later["S1"]["close"])
     assert gone not in {h["symbol"] for h in st["holdings"]}
 

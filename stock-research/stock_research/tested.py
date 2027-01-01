@@ -4,7 +4,8 @@ RSI(2) pullback (Connors & Alvarez, Short Term Trading Strategies That Work, 200
 200-day average and the 2-day RSI is below 5; sell at the first close above the 5-day average. No stop, no target.
 
 Momentum (NSE Nifty200 Momentum 30 method; Jegadeesh & Titman 1993): the 30 Nifty 200 shares with the best 6- and 12-month
-returns per unit of yearly volatility, rebalanced on the first trading day of June and December. Equal weight here (NSE uses
+returns per unit of yearly volatility, rebalanced on the last trading day of June and December (NSE's schedule), scored on prices up to the end of May and
+November. Equal weight here (NSE uses
 free-float weights). No stop, no target. Research only; never places orders.
 """
 
@@ -85,15 +86,29 @@ def momentum_scores(frames: dict[str, pd.DataFrame], asof: pd.Timestamp) -> pd.S
     return z.mean(axis=1).sort_values(ascending=False)
 
 
+def _last_weekday(year: int, month: int) -> pd.Timestamp:
+    d = (pd.Timestamp(year, month, 1) + pd.offsets.MonthEnd(0)).normalize()
+    while d.weekday() >= 5:
+        d -= pd.Timedelta(days=1)
+    return d
+
+
 def rebalance_days(index: pd.DatetimeIndex) -> list[pd.Timestamp]:
-    """The first trading day on or after 1 June and 1 December, once in each half-year the index covers."""
+    """NSE's schedule for the Nifty200 Momentum 30: the last trading day of June and of December (the close). A month still in
+    progress in `index` has no rebalance yet."""
     out = []
     for y in sorted(set(index.year)):
         for m in (6, 12):
-            later = index[index >= pd.Timestamp(y, m, 1)]
-            if len(later) and later[0] < pd.Timestamp(y + (m == 12), 1 if m == 12 else 12, 1):
-                out.append(later[0])
+            month = index[(index.year == y) & (index.month == m)]
+            if len(month) and (index.max() > month[-1] or month[-1] >= _last_weekday(y, m)):
+                out.append(month[-1])
     return out
+
+
+def score_cutoff(rebalance_day: pd.Timestamp) -> pd.Timestamp:
+    """Scores use prices up to the end of the month before the rebalance (May for June, November for December), as NSE announces
+    the new list early in the rebalance month."""
+    return pd.Timestamp(rebalance_day.year, rebalance_day.month, 1)
 
 
 def rebalance(book: dict[str, int], cash: float, prices: dict[str, float], target: list[str]) -> tuple[dict[str, int], float]:
@@ -157,7 +172,7 @@ def momentum_backtest(frames: dict[str, pd.DataFrame], nifty: pd.Series, capital
                 priced = sum(1 for s in names if s in frames and last_seen.get(s) is not None and last_seen[s] >= day)
                 coverage.append({"date": day.date().isoformat(), "members": len(names), "priced": priced})
             pool = {s: f for s, f in pool.items() if last_seen.get(s) is not None and last_seen[s] >= day}   # still trading
-            scores = momentum_scores(pool, day)
+            scores = momentum_scores(pool, score_cutoff(day))
             if len(scores) >= MOM_TOP:
                 book, cash = rebalance(book, cash, row.dropna().to_dict(), list(scores.index[:MOM_TOP]))
                 held |= set(book)
@@ -370,7 +385,7 @@ def _with_held(frames: dict[str, pd.DataFrame], held: dict) -> dict[str, pd.Data
 
 
 def momentum_check(frames: dict[str, pd.DataFrame], now) -> dict:
-    """Rebalance once, at the close of the first trading day of June or December, when that day has passed since the last one."""
+    """Rebalance once, at the close of the last trading day of June or December, when that day has passed since the last one."""
     from contextlib import closing
     meta, held = _book()
     if not meta:
@@ -382,7 +397,7 @@ def momentum_check(frames: dict[str, pd.DataFrame], now) -> dict:
     day = due[-1]
     prices = closes.loc[:day].ffill().iloc[-1].dropna().to_dict()
     prices = {s: h["price"] for s, h in held.items()} | prices          # no saved price at all: its buy price, so it can still be sold
-    target = list(momentum_scores(frames, day).index[:MOM_TOP])
+    target = list(momentum_scores(frames, score_cutoff(day)).index[:MOM_TOP])
     book, cash = rebalance({s: h["qty"] for s, h in held.items()}, meta["cash"], prices, target)
     with closing(_connect()) as conn, conn:
         _save(conn, book, prices, day.date().isoformat(), cash, held)
@@ -403,6 +418,6 @@ def momentum_status(frames: dict[str, pd.DataFrame], nifty: pd.Series) -> dict:
     n0 = n.asof(pd.Timestamp(meta["started"]))
     ends = [df.index[-1] for df in frames.values() if len(df)]
     end = max(ends) if ends else pd.Timestamp(meta["started"])
-    nxt = next(d for d in (pd.Timestamp(y, m, 1) for y in (end.year, end.year + 1) for m in (6, 12)) if d > end)
+    nxt = next(d for d in (_last_weekday(y, m) for y in (end.year, end.year + 1) for m in (6, 12)) if d > end)
     return {"started": meta["started"], "holdings": rows, "cash": meta["cash"], "value": value, "ret": value / meta["capital"] - 1,
             "nifty_ret": float(n.iat[-1] / n0 - 1) if pd.notna(n0) and len(n) else None, "next_rebalance": nxt.date().isoformat()}

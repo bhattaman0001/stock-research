@@ -352,8 +352,8 @@ def _momentum(frames: dict, nifty: pd.Series) -> None:
         tested.momentum_check(frames, _now())
     status = tested.momentum_status(frames, nifty)
     if not status:
-        st.caption("A paper portfolio of the 30 best-scored Nifty 200 shares (₹10 lakh of paper money, equal amounts), rebalanced on the first trading "
-                   "day of June and December. Not your real holdings; no orders are placed.")
+        st.caption("A paper portfolio of the 30 best-scored Nifty 200 shares (₹10 lakh of paper money, equal amounts), rebalanced on the last trading "
+                   "day of June and December, as NSE does (scores from prices up to the end of May and November). Not your real holdings; no orders are placed.")
         if frames and st.button("Start the momentum portfolio", icon=":material/rocket_launch:", key="momentum_start"):
             tested.momentum_start(frames, _now())
             st.rerun()
