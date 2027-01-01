@@ -129,3 +129,47 @@ def test_ten_year_test_updates_run_in_parallel(monkeypatch):
     t = time.time()
     tested._pit_universe({f"S{i}" for i in range(6)})
     assert time.time() - t < 1.0
+
+
+# ---- Swing page: every share's prices in one read
+
+def test_one_read_for_many_shares_equals_one_read_each():
+    from stock_research import market_data as md
+    from tests.test_market_data import _bars
+    md.upsert_prices("A", _bars([100.0, 101.0, 0.5, 0.5, 102.0, 103.0, 104.0], end="2026-12-30"))   # a glitch bar
+    md.upsert_prices("MOTILALOFS", _bars([1200.0] * 5, end="2023-12-29"))                          # an adjusted share
+    md.upsert_prices("MOTILALOFS", _bars([300.0] * 5, end="2024-01-05"))
+    many = md.load_prices_many(["A", "MOTILALOFS", "NONE"])
+    for s in ("A", "MOTILALOFS"):
+        pd.testing.assert_frame_equal(many[s], md.load_prices(s))
+    assert "NONE" not in many
+
+
+def test_swing_page_reads_all_shares_at_once(monkeypatch):
+    from stock_research import market_data, scanner, swing_view
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": "A"}, {"symbol": "B"}])
+    monkeypatch.setattr(market_data, "load_prices", lambda s: pytest.fail("one read per share") if s != "^NSEI" else pd.DataFrame())
+    monkeypatch.setattr(market_data, "load_prices_many", lambda syms: {s: pd.DataFrame({"close": [1.0]},
+                                                                                        index=pd.to_datetime(["2026-12-30"])) for s in syms})
+    swing_view._tested_frames.clear()
+    frames, _ = swing_view._tested_frames()
+    swing_view._tested_frames.clear()
+    assert set(frames) == {"A", "B"}
+
+
+def test_rsi2_list_and_model_check_are_not_redone_on_every_click(monkeypatch):
+    from stock_research import assistant, swing_view, tested
+    counts = {"rsi": 0, "models": 0}
+    real = tested.rsi2_signals
+    monkeypatch.setattr(tested, "rsi2_signals", lambda df: counts.__setitem__("rsi", counts["rsi"] + 1) or real(df))
+    monkeypatch.setattr(assistant, "chat_models", lambda: counts.__setitem__("models", counts["models"] + 1) or ["m"])
+    from tests.test_tested import RISE, _prices
+    monkeypatch.setattr(swing_view, "_tested_frames", lambda: ({"DIP": _prices(RISE + [206, 203, 195])}, pd.Series(dtype=float)))
+    swing_view._fired.clear()
+    first = swing_view._fired()
+    again = swing_view._fired()
+    assert first == again == ["DIP"] and counts["rsi"] == 1
+    from stock_research import app
+    app._models_cached.clear()
+    app._models_cached(); app._models_cached()
+    assert counts["models"] == 1

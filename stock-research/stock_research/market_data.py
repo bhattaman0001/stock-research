@@ -196,12 +196,29 @@ def load_prices(symbol: str) -> pd.DataFrame:
             "SELECT date, open, high, low, close, volume FROM prices WHERE symbol=? ORDER BY date",
             conn, params=(symbol,), parse_dates=["date"], index_col="date",
         )
+    return _clean(symbol, df)
+
+
+def _clean(symbol: str, df: pd.DataFrame) -> pd.DataFrame:
+    """Glitch bars out, then the corporate actions Yahoo never adjusted: the same for one share or many."""
     df = df[~_glitches(df["close"].to_numpy())]
     for ex, factor in ADJUSTMENTS.get(symbol, []):
         before = df.index < pd.Timestamp(ex)
         df.loc[before, ["open", "high", "low", "close"]] *= factor
         df.loc[before, "volume"] /= factor
     return df
+
+
+def load_prices_many(symbols) -> dict[str, pd.DataFrame]:
+    """load_prices for many shares in one query, exactly the same frames; shares with no prices are left out."""
+    symbols = list(symbols)
+    if not symbols:
+        return {}
+    with closing(_connect()) as conn:
+        df = pd.read_sql_query(
+            f"SELECT symbol, date, open, high, low, close, volume FROM prices WHERE symbol IN ({','.join('?' * len(symbols))}) "
+            "ORDER BY symbol, date", conn, params=symbols, parse_dates=["date"], index_col="date")
+    return {sym: _clean(sym, g.drop(columns="symbol")) for sym, g in df.groupby("symbol", sort=False)}
 
 
 def last_date(symbol: str) -> pd.Timestamp | None:

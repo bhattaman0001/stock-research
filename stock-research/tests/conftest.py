@@ -142,3 +142,11 @@ def no_background_reading(monkeypatch):
     monkeypatch.setattr(practice, "_options_tick", lambda now: None)        # no live option prices from the checker in tests
     from stock_research import options
     monkeypatch.setattr(options, "fetch_chain", lambda expiry: (_ for _ in ()).throw(ConnectionError("no NSE in tests")))
+
+
+@pytest.fixture(autouse=True)
+def fresh_streamlit_caches():
+    """Each test starts with empty st.cache_data caches (the model list and the RSI(2) list are cached for minutes in the app)."""
+    import streamlit as st
+    st.cache_data.clear()
+    yield

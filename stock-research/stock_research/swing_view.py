@@ -263,13 +263,18 @@ UNRELIABLE = " (unreliable: prices missing for some members)"
 def _tested_frames() -> tuple[dict, pd.Series]:
     """Saved daily prices of the Nifty 200 and the Nifty 50 (no download)."""
     from stock_research import market_data, scanner
-    frames = {}
-    for m in scanner.members("nifty200"):
-        df = market_data.load_prices(m["symbol"])
-        if df is not None and not df.empty:
-            frames[m["symbol"]] = df.set_axis(pd.to_datetime(df.index))
+    every = market_data.load_prices_many([m["symbol"] for m in scanner.members("nifty200")])     # one read, not 200
+    frames = {s: df.set_axis(pd.to_datetime(df.index)) for s, df in every.items() if df is not None and not df.empty}
     n = market_data.load_prices("^NSEI")
     return frames, (n.set_axis(pd.to_datetime(n.index))["close"] if n is not None and not n.empty else pd.Series(dtype=float))
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _fired() -> list[str]:
+    """Shares whose RSI(2) pullback fired on the last close (computed once per 10 minutes, not on every click)."""
+    from stock_research import tested
+    frames, _ = _tested_frames()
+    return sorted(s for s, df in frames.items() if len(df) >= tested.RSI2_MIN_DAYS and bool(tested.rsi2_signals(df).iat[-1]))
 
 
 def _tested_rows(rec: dict) -> list[dict]:
@@ -336,7 +341,7 @@ def _tested_tab() -> None:
         _official_table(rec)
     frames, nifty = _tested_frames()
     st.markdown("#### RSI(2) pullback signals on the last close")
-    fired = sorted(s for s, df in frames.items() if len(df) >= tested.RSI2_MIN_DAYS and bool(tested.rsi2_signals(df).iat[-1]))
+    fired = _fired()
     st.markdown(", ".join(fired) if fired else "None on the last close.")
     st.markdown("#### Momentum paper portfolio")
     _momentum(frames, nifty)

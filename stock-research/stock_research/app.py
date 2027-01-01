@@ -821,9 +821,16 @@ def _quietly(fn, *a) -> None:
         pass
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _models_cached() -> list[str]:
+    """The installed chat models, asked once a minute, not on every click (a hung Ollama cost up to 5 s per click). A failure is
+    not cached, so the 'not running' message still shows at once."""
+    return assistant.chat_models()
+
+
 def _models() -> list[str] | None:
     try:
-        models = assistant.chat_models()
+        models = _models_cached()
     except Exception:
         st.error("The local model is not running.")
         if st.button("Start the local model", icon=":material/play_arrow:"):
