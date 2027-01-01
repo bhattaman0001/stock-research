@@ -218,6 +218,13 @@ def picker_start() -> bool:
                                                         {m["symbol"]: m["industry"] for m in members}))
 
 
+def search_start() -> bool:
+    """The intraday rules search on the Nifty 100's saved 5-minute prices, in the background; the member list is read inside
+    the job, so a failed fetch shows as the job's error, not on the page."""
+    from stock_research import rules_search, scanner
+    return _start("search", lambda **k: rules_search.run([m["symbol"] for m in scanner.members("nifty100")]))
+
+
 def options_start() -> bool:
     """The estimated options test on the saved Nifty bars, in the background."""
     from stock_research import options

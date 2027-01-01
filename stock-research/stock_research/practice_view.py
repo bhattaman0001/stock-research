@@ -157,6 +157,7 @@ def _scoreboard() -> None:
             df.insert(0, "Day", [p["day"] for p in every if p["kind"] == kind.lower()])
             st.dataframe(df, placeholder="", hide_index=True, width="stretch")
     _picker()
+    _search()
     _course()
 
 
@@ -213,6 +214,84 @@ def _picker() -> None:
                "raised the average by more than 0.02 R. Limits: a few months is a short sample; today's Nifty 100 list is used for "
                "every day; all groups share the same market days. The live picker does not change from this test. This is "
                "research, not advice: I am not a licensed advisor.")
+
+
+CHANGE_NAMES = {"rr3": "Target 3R instead of 2R", "morning": "No new entries after 11:00", "orb30": "30-minute opening range",
+                "breakeven": "Stop to entry at +1R", "nifty_dir": "Only with the Nifty's direction",
+                "vix_skip": "Skip quiet days (VIX below its average)", "best_only": "Only rules that earn before charges"}
+NEW_NAMES = {"boll": "Bollinger Band reversal", "rsi": "RSI reversal", "candle": "Hammer / shooting star",
+             "pairs": "Pair trades (6 same-sector pairs)"}
+
+
+def _search() -> None:
+    """Can the intraday rules be fixed? Where they lose, seven fixed changes and four new strategies, judged on unseen days."""
+    from stock_research import rules_search
+    st.markdown("#### Can the intraday rules be fixed?")
+    rec = rules_search.record()
+    job = swing_jobs.status()
+    if job["running"] and job["kind"] == "search":
+        st.info("Running the rules search on the saved 5-minute prices of the Nifty 100 (several minutes). Reopen to see it.",
+                icon=":material/hourglass_top:")
+    else:
+        if job.get("error") and job["kind"] == "search":
+            st.error(f"The rules search could not finish: {job['error']}. Try again later.", icon=":material/error:")
+        if rec and (_now() - datetime.fromisoformat(rec["at"])).days > REMIND_DAYS:
+            st.info(f"The rules search was last run on {rec['at'][:10]}, over 30 days ago: enough new days for a fresh check.",
+                    icon=":material/event_repeat:")
+        if st.button("Run the rules search" if not rec else "Run it again", icon=":material/science:", key="search_run"):
+            swing_jobs.search_start()
+            st.rerun()
+    if not rec:
+        st.caption("Finds where today's intraday rules lose money, then tests seven fixed changes and four new strategies "
+                   "(Bollinger, RSI and candlestick reversals, and pair trades) on days they were never chosen on.")
+        return
+    num = st.column_config.NumberColumn(format="%.2f")
+    pa = rec["parts"]
+    st.markdown(f"**Where the loss comes from** (choosing days, {pa['choose'][0]} to {pa['choose'][1]})")
+    st.dataframe(pd.DataFrame([{"Rule": intraday.NAMES.get(k, k), "Trades": v["trades"], "Avg R": v["avg_r"],
+                                "Avg R before charges": v["avg_r_gross"], "Targets": v["exits"]["target"],
+                                "Stops": v["exits"]["stop"], "15:15 exits": v["exits"]["time"],
+                                **{f"Avg R {w}": v["windows"][w] for w in v["windows"]}} for k, v in rec["breakdown"].items()]),
+                 hide_index=True, width="stretch", placeholder="",
+                 column_config={c: num for c in ["Avg R", "Avg R before charges"] + [f"Avg R {w}" for w, *_ in rules_search.WINDOWS]})
+    base = rec["base"]["choose"]["avg_r"]
+    st.markdown(f"**Seven changes, each alone** (today's rules on the choosing days: {base:.2f} R)" if base is not None
+                else "**Seven changes, each alone**")
+    st.dataframe(pd.DataFrame([{"Change": CHANGE_NAMES[c], "Avg R (first half)": v["avg_r"], "Trades": v["trades"],
+                                "Helped": "yes" if v["helped"] else "no"} for c, v in rec["changes"].items()]),
+                 hide_index=True, width="stretch", placeholder="", column_config={"Avg R (first half)": num})
+    comb = rec["combined"]
+    if comb:
+        st.markdown(f"**Combined version** ({', '.join(CHANGE_NAMES[c] for c in comb['recipe'])}): check part "
+                    f"{_r(comb['check']['avg_r'])}, final part {_r(comb['final']['avg_r'])} — **{comb['verdict']}**.")
+    else:
+        st.markdown("**Combined version:** no change helped on the choosing days, so there is nothing to combine.")
+    st.markdown("**Four new strategies**")
+    st.dataframe(pd.DataFrame([{"Strategy": NEW_NAMES[k], "Trades (first half)": v["choose"]["trades"],
+                                "Avg R (first half)": v["choose"]["avg_r"], "Avg R (check)": v["check"]["avg_r"],
+                                "Avg R (final)": v["final"]["avg_r"], "Verdict": v["verdict"]} for k, v in rec["new"].items()]),
+                 hide_index=True, width="stretch", placeholder="",
+                 column_config={c: num for c in ("Avg R (first half)", "Avg R (check)", "Avg R (final)")})
+    if rec["verdict"] == "nothing passed":
+        st.warning("No intraday change made money after charges. Intraday practice stays as a learning exercise.",
+                   icon=":material/info:")
+    elif rec["verdict"] == "not enough days yet":
+        st.info(f"Not enough days yet ({rec['days']} days; needs {rules_search.MIN_DAYS}).", icon=":material/hourglass_empty:")
+    else:
+        st.success(f"{rec['verdict'].capitalize()}. It would start as a live paper experiment first; only 30 live trades can "
+                   "confirm it.", icon=":material/check_circle:")
+    st.caption(f"Run {rec['at'][:10]} on {rec['days']} days of saved 5-minute prices. Days split in order: choosing "
+               f"{pa['choose'][0]}–{pa['choose'][1]}, check {pa['check'][0]}–{pa['check'][1]}, final {pa['final'][0]}–"
+               f"{pa['final'][1]}. Changes and strategies were fixed before the first run. Passed: 100+ trades on the choosing "
+               "days and money made after charges on both the check and final parts (the combined version must also beat "
+               "today's rules on both). Limits: each check part is only a few weeks; pair trades and shorts assume the broker "
+               "lets you short every share for the day, and a broker may not allow every share; inside one 5-minute bar the "
+               "order of high and low is unknown, so the stop is counted first. This is research, not advice: I am not a "
+               "licensed advisor.")
+
+
+def _r(x):
+    return "—" if x is None else f"{x:+.2f} R"
 
 
 def _course() -> None:

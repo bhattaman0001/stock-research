@@ -272,3 +272,55 @@ def test_picker_running_note(monkeypatch):
     monkeypatch.setattr(swing_jobs, "status", lambda: {"running": True, "kind": "picker", "error": None,
                                                        "done": 0, "total": 0, "current": ""})
     assert "Running the picker test" in _text(_app().run())
+
+
+# ---- Rules search (Plan 18)
+
+def _search_saved(at="2026-12-30T18:00:00", verdict="nothing passed"):
+    import json
+    from contextlib import closing
+    from stock_research import rules_search as rs
+    part = {"avg_r": -0.1, "trades": 120}
+    judged = {"choose": part, "check": part, "final": part, "verdict": "did not pass"}
+    rec = {"breakdown": {"orb": {"trades": 200, "avg_r": -0.3, "avg_r_gross": 0.05, "exits": {"target": 40, "stop": 120, "time": 40},
+                                 "windows": {"09:15–10:30": -0.2, "10:30–13:00": -0.4, "after 13:00": None}}},
+           "base": {"choose": part, "check": part, "final": part},
+           "changes": {c: part | {"helped": c == "rr3"} for c in rs.CHANGES},
+           "combined": {"recipe": ["rr3"]} | judged, "new": {k: judged for k in rs.NEW}, "verdict": verdict, "days": 61,
+           "parts": {"choose": ["2026-10-05", "2026-11-17"], "check": ["2026-11-18", "2026-12-09"],
+                     "final": ["2026-12-10", "2027-01-01"]}, "at": at}
+    with closing(practice._connect()) as conn, conn:
+        conn.execute(rs._SCHEMA)
+        conn.execute("INSERT OR REPLACE INTO rules_search VALUES ('last', ?, ?)", (at, json.dumps(rec)))
+
+
+def test_search_section_with_a_run_button(monkeypatch):
+    from stock_research import swing_jobs
+    started = []
+    monkeypatch.setattr(swing_jobs, "search_start", lambda: started.append(1) or True)
+    at = _app().run()
+    assert "Can the intraday rules be fixed?" in _text(at)
+    at.button(key="search_run").click().run()
+    assert not at.exception and started
+
+
+def test_search_tables_and_nothing_passed():
+    _search_saved()
+    at = _app().run()
+    cols = [set(d.value.columns) for d in at.dataframe]
+    assert any({"Rule", "Avg R", "Avg R before charges", "Stops", "Targets"} <= c for c in cols)
+    assert any({"Change", "Avg R (first half)", "Trades", "Helped"} <= c for c in cols)
+    assert any({"Strategy", "Avg R (check)", "Avg R (final)", "Verdict"} <= c for c in cols)
+    t = _text(at)
+    for words in ("No intraday change made money after charges.", "may not allow every share", "not a licensed advisor"):
+        assert words in t, words
+    assert all(d.proto.placeholder == "" and d.proto.HasField("placeholder") for d in at.dataframe)
+
+
+def test_search_monthly_reminder_and_running_note(monkeypatch):
+    _search_saved(at="2026-11-20T18:00:00")
+    assert "rules search was last run on 2026-11-20" in _text(_app().run())
+    from stock_research import swing_jobs
+    monkeypatch.setattr(swing_jobs, "status", lambda: {"running": True, "kind": "search", "error": None,
+                                                       "done": 0, "total": 0, "current": ""})
+    assert "Running the rules search" in _text(_app().run())
