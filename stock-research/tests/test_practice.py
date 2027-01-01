@@ -362,9 +362,9 @@ def test_collector_runs_once_after_the_close_for_every_member():
     kw = dict(members_fn=lambda: ["A", "B"], save_fn=lambda s: seen.append(s) or 1)
     assert practice.collect_5m(datetime(2026, 12, 31, 15, 0), **kw)["day"] == "2026-12-30"  # still open: yesterday's day
     assert practice.collect_5m(datetime(2026, 12, 31, 15, 10), **kw) is None
-    assert practice.collect_5m(datetime(2026, 12, 31, 16, 0), **kw) == {"day": "2026-12-31", "saved": 2, "failed": []}
+    assert practice.collect_5m(datetime(2026, 12, 31, 16, 0), **kw) == {"day": "2026-12-31", "saved": 3, "failed": []}
     assert practice.collect_5m(datetime(2026, 12, 31, 18, 0), **kw) is None              # already done today
-    assert seen == ["A", "B", "A", "B"]
+    assert seen == ["A", "B", "^NSEI", "A", "B", "^NSEI"]
 
 
 def test_collector_catches_up_the_next_morning_and_at_the_weekend():
@@ -380,4 +380,12 @@ def test_one_share_failing_does_not_stop_the_collector():
             raise ConnectionError("no")
         return 1
     out = practice.collect_5m(datetime(2026, 12, 31, 16, 0), members_fn=lambda: ["BAD", "A"], save_fn=save)
-    assert out["saved"] == 1 and out["failed"] == ["BAD"]
+    assert out["saved"] == 2 and out["failed"] == ["BAD"]
+
+
+def test_collector_saves_the_nifty_index_too(monkeypatch):
+    from stock_research import scanner
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": "A"}])
+    seen = []
+    practice.collect_5m(datetime(2026, 12, 31, 16, 0), save_fn=lambda s: seen.append(s) or 1)
+    assert seen == ["A", "^NSEI"]

@@ -21,7 +21,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from stock_research import storage, technicals
+from stock_research import config, storage, technicals
 
 SLIPPAGE, RISK, MAX_SHARE, RR = 0.0005, 0.005, 1.0, 2.0     # paper money: a trade may use the whole account, not more
 MIN_STOP = 0.005                 # stop at least 0.5% below the entry: tighter, and charges plus slippage eat over half the risk
@@ -330,7 +330,7 @@ def level_skip(entry: float, risk: float, side: str, lv) -> bool:
 
 def _yahoo(symbol: str, day: date, interval: str) -> pd.DataFrame:
     import yfinance as yf
-    d = yf.Ticker(f"{symbol}.NS").history(interval=interval, start=day.isoformat(), end=(pd.Timestamp(day) + pd.Timedelta(days=1)).date().isoformat())
+    d = yf.Ticker(config.yahoo_ticker(symbol)).history(interval=interval, start=day.isoformat(), end=(pd.Timestamp(day) + pd.Timedelta(days=1)).date().isoformat())
     if d.empty:
         return d
     d.index = d.index.tz_convert("Asia/Kolkata").tz_localize(None)
@@ -371,7 +371,7 @@ _SCHEMA_5M = "CREATE TABLE IF NOT EXISTS bars_5m (symbol TEXT, day TEXT, data TE
 def yahoo_5m(symbol: str) -> pd.DataFrame:
     """Yahoo's last 60 days of 5-minute bars, in Indian time."""
     import yfinance as yf
-    d = yf.Ticker(f"{symbol}.NS").history(interval="5m", period="60d")
+    d = yf.Ticker(config.yahoo_ticker(symbol)).history(interval="5m", period="60d")
     if d.empty:
         return d
     d.index = d.index.tz_convert("Asia/Kolkata").tz_localize(None)

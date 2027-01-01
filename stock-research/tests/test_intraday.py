@@ -344,3 +344,14 @@ def test_a_failed_download_still_returns_the_saved_history():
     def boom(s):
         raise ConnectionError("no")
     assert len(set(it.history_5m("ABC", get=boom).index.date)) == 2
+
+
+def test_yahoo_5m_asks_for_the_index_without_ns(monkeypatch):
+    import yfinance as yf
+    asked = []
+    class T:
+        def __init__(self, t): asked.append(t)
+        def history(self, **k): return pd.DataFrame()
+    monkeypatch.setattr(yf, "Ticker", T)
+    it.yahoo_5m("^NSEI"); it.yahoo_5m("RELIANCE")
+    assert asked == ["^NSEI", "RELIANCE.NS"]

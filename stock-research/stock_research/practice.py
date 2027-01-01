@@ -270,9 +270,10 @@ def collect_5m(now: datetime, members_fn=None, save_fn=None) -> dict | None:
         if conn.execute("SELECT 1 FROM bars_5m_runs WHERE day = ?", (day,)).fetchone():
             return None
     members_fn = members_fn or (lambda: [m["symbol"] for m in scanner.members("nifty100")])
+    names = list(members_fn()) + ["^NSEI"]                        # the Nifty index too, for the options test
     save_fn = save_fn or intraday.save_5m
     saved, failed = 0, []
-    for sym in members_fn():
+    for sym in names:
         try:
             saved += 1 if save_fn(sym) else 0
         except Exception:
