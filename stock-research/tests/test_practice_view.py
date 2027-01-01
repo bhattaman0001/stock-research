@@ -324,3 +324,23 @@ def test_search_monthly_reminder_and_running_note(monkeypatch):
     monkeypatch.setattr(swing_jobs, "status", lambda: {"running": True, "kind": "search", "error": None,
                                                        "done": 0, "total": 0, "current": ""})
     assert "Running the rules search" in _text(_app().run())
+
+
+def test_search_with_too_few_days_shows_not_enough_days_and_readable_names():
+    import json
+    from contextlib import closing
+    from stock_research import rules_search as rs
+    part = {"avg_r": None, "trades": 0}
+    judged = {"choose": part, "check": part, "final": part, "verdict": "not enough days yet"}
+    rec = {"breakdown": {}, "base": {"choose": part, "check": part, "final": part},
+           "changes": {c: part | {"helped": False} for c in rs.CHANGES}, "combined": None,
+           "new": {k: judged for k in rs.NEW}, "verdict": "not enough days yet", "days": 2,
+           "parts": {"choose": ["2026-12-30", "2026-12-30"], "check": None, "final": ["2026-12-31", "2026-12-31"]},
+           "at": "2026-12-31T18:00:00"}
+    with closing(practice._connect()) as conn, conn:
+        conn.execute(rs._SCHEMA)
+        conn.execute("INSERT OR REPLACE INTO rules_search VALUES ('last', ?, ?)", ("2026-12-31T18:00:00", json.dumps(rec)))
+    at = _app().run()
+    assert not at.exception and "Not enough days yet (2 days" in _text(at)
+    from stock_research import practice_view as pv
+    assert pv._verdict_text("passed: boll, combined") == "Passed: Bollinger Band reversal, Combined version"

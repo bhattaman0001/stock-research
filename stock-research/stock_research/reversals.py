@@ -106,7 +106,7 @@ def _rsi(close: pd.Series, n: int = RSI_N) -> np.ndarray:
     gain = d.clip(lower=0).ewm(alpha=1 / n, min_periods=n, adjust=False).mean()
     loss = (-d.clip(upper=0)).ewm(alpha=1 / n, min_periods=n, adjust=False).mean()
     rs = gain / loss
-    return (100 - 100 / (1 + rs)).where(loss > 0, 100.0).to_numpy()
+    return (100 - 100 / (1 + rs)).where(loss > 0, 100.0).where(loss.notna()).to_numpy()   # NaN while warming up
 
 
 def rsi(bars: pd.DataFrame, prev: pd.DataFrame | None, capital: float) -> list[dict]:

@@ -246,7 +246,7 @@ def _search() -> None:
                    "(Bollinger, RSI and candlestick reversals, and pair trades) on days they were never chosen on.")
         return
     num = st.column_config.NumberColumn(format="%.2f")
-    pa = rec["parts"]
+    pa = {k: v or ["—", "—"] for k, v in rec["parts"].items()}              # a part with no days (very few saved days)
     st.markdown(f"**Where the loss comes from** (choosing days, {pa['choose'][0]} to {pa['choose'][1]})")
     st.dataframe(pd.DataFrame([{"Rule": intraday.NAMES.get(k, k), "Trades": v["trades"], "Avg R": v["avg_r"],
                                 "Avg R before charges": v["avg_r_gross"], "Targets": v["exits"]["target"],
@@ -278,7 +278,7 @@ def _search() -> None:
     elif rec["verdict"] == "not enough days yet":
         st.info(f"Not enough days yet ({rec['days']} days; needs {rules_search.MIN_DAYS}).", icon=":material/hourglass_empty:")
     else:
-        st.success(f"{rec['verdict'].capitalize()}. It would start as a live paper experiment first; only 30 live trades can "
+        st.success(f"{_verdict_text(rec['verdict'])}. It would start as a live paper experiment first; only 30 live trades can "
                    "confirm it.", icon=":material/check_circle:")
     st.caption(f"Run {rec['at'][:10]} on {rec['days']} days of saved 5-minute prices. Days split in order: choosing "
                f"{pa['choose'][0]}–{pa['choose'][1]}, check {pa['check'][0]}–{pa['check'][1]}, final {pa['final'][0]}–"
@@ -288,6 +288,13 @@ def _search() -> None:
                "lets you short every share for the day, and a broker may not allow every share; inside one 5-minute bar the "
                "order of high and low is unknown, so the stop is counted first. This is research, not advice: I am not a "
                "licensed advisor.")
+
+
+def _verdict_text(v: str) -> str:
+    """'passed: boll, combined' in the page's own words."""
+    names = NEW_NAMES | {"combined": "Combined version"}
+    head, _, keys = v.partition(": ")
+    return f"{head.capitalize()}: " + ", ".join(names.get(k, k) for k in keys.split(", ")) if keys else v.capitalize()
 
 
 def _r(x):

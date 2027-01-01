@@ -93,14 +93,15 @@ def vix_quiet(vix: pd.DataFrame, day: date) -> bool:
 
 
 def _nifty_up(nifty: pd.DataFrame | None, b: pd.DataFrame) -> np.ndarray:
-    """One bool per share bar: the Nifty's 5-minute close is above its open of the day (at the same bar time)."""
+    """One bool per share bar: the Nifty's previous 5-minute bar closed above its open of the day. The previous bar, because a
+    breakout fills inside its bar, before that bar's Nifty close is known."""
     if nifty is None or nifty.empty:
         return np.zeros(len(b), dtype=bool)
     day = b.index[0].date()
     n = nifty[nifty.index.date == day]
     if n.empty:
         return np.zeros(len(b), dtype=bool)
-    above = (n["close"] > float(n["open"].iloc[0])).reindex(b.index).ffill()
+    above = (n["close"] > float(n["open"].iloc[0])).shift(1).reindex(b.index).ffill()
     return above.fillna(False).to_numpy(dtype=bool)
 
 

@@ -175,3 +175,9 @@ def test_simulate_keeps_the_stop_at_least_half_a_percent_away_like_replay():
     assert long["stop"] == pytest.approx(100.0 * (1 - it.MIN_STOP))
     short = rv.simulate(b, "short", 6, 100.0, 100.1, CAP)
     assert short["stop"] == pytest.approx(100.0 * (1 + it.MIN_STOP))
+
+
+def test_rsi_has_no_signal_during_its_warm_up():
+    rows = [(100 + k * 0.1, 100 + k * 0.1, 100 + k * 0.1 - 0.05, 100 + k * 0.1) for k in range(14)]
+    rows += [(101.4, 101.4, 99.4, 99.5)]                                            # first real RSI about 40, well below 70
+    assert [t for t in rv.rsi(_five(rows), None, CAP) if t["side"] == "short"] == []

@@ -114,3 +114,14 @@ def test_run_end_to_end_and_record():
     assert set(out["changes"]) == set(rs.CHANGES) and set(out["new"]) == set(rs.NEW)
     assert set(out["breakdown"]) <= set(rs.intraday.STRATEGIES)
     assert rs.record()["days"] == 3
+
+
+def test_nifty_direction_uses_the_previous_bar_only():
+    idx = pd.date_range("2026-12-31 09:15", periods=4, freq="5min")
+    nifty = pd.DataFrame({"open": [100.0, 100, 100, 100], "close": [99.0, 101.0, 101.0, 99.0]}, index=idx)
+    share = pd.DataFrame({"close": [1.0] * 4}, index=idx)
+    assert list(rs._nifty_up(nifty, share)) == [False, False, True, True]          # bar i uses bar i-1's close
+
+
+def test_a_record_with_empty_parts_is_stored_without_crashing_the_page():
+    assert rs.parts([D0])["choose"] == [] and rs.parts([])["final"] == []
