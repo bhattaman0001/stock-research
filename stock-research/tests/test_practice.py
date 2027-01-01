@@ -458,3 +458,35 @@ def test_a_broken_experiment_never_stops_the_main_plans(monkeypatch):
     monkeypatch.setattr(practice, "_experiments", lambda *a: 1 / 0)
     _book()
     assert len([p for p in practice.plans(DAY) if p["kind"] == "intraday"]) == 18
+
+
+NOW9 = datetime(2026, 12, 31, 9, 0)
+
+
+def test_pick_off_range_keeps_a_wild_share():
+    frames = {"WILD": _daily(4, turnover=10, rng_pct=0.08), "OK": _daily(1, turnover=1)}
+    assert it.pick(frames, {"WILD": "x", "OK": "y"}, n=1, now=NOW9) == ["OK"]
+    assert it.pick(frames, {"WILD": "x", "OK": "y"}, n=1, now=NOW9, off="range") == ["WILD"]
+
+
+def test_pick_off_sector_allows_two_banks():
+    frames = {"B1": _daily(1, turnover=9), "B2": _daily(2, turnover=8), "IT": _daily(3, turnover=1)}
+    sectors = {"B1": "Banks", "B2": "Banks", "IT": "IT"}
+    assert it.pick(frames, sectors, n=2, now=NOW9) == ["B1", "IT"]
+    assert it.pick(frames, sectors, n=2, now=NOW9, off="sector") == ["B1", "B2"]
+
+
+def test_pick_off_setup_ranks_by_turnover_only():
+    frames = {"A": _daily(1, turnover=9), "B": _daily(2, turnover=5, close_near_high=True)}
+    assert it.pick(frames, {"A": "x", "B": "y"}, n=1, now=NOW9, off="setup") == ["A"]
+
+
+def test_pick_off_turnover_breaks_ties_by_symbol():
+    frames = {"Z": _daily(1, turnover=9), "A": _daily(2, turnover=1)}
+    assert it.pick(frames, {"Z": "x", "A": "y"}, n=1, now=NOW9) == ["Z"]
+    assert it.pick(frames, {"Z": "x", "A": "y"}, n=1, now=NOW9, off="turnover") == ["A"]
+
+
+def test_pick_rejects_an_unknown_off():
+    with pytest.raises(ValueError):
+        it.pick({"A": _daily(1)}, {"A": "x"}, now=NOW9, off="colour")
