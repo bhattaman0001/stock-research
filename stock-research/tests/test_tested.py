@@ -254,3 +254,13 @@ def test_an_old_member_yahoo_cannot_serve_is_skipped_not_fatal():
         return _trend(0.0, vol=0.01, start="2016-12-26")
     fr, missing = tested._pit_universe({"A", "GONE"}, load=load)
     assert set(fr) == {"A"} and missing == ["GONE"]
+
+
+def test_a_current_member_without_prices_still_counts_as_a_member(monkeypatch):
+    from stock_research import members, scanner
+    fr = _pit_frames()
+    monkeypatch.setattr(members, "changes", lambda: pd.DataFrame(columns=["date", "symbol", "action"]))
+    monkeypatch.setattr(members, "renames", lambda: {})
+    monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": s} for s in list(fr) + ["NOPRICE"]])
+    out = tested.run_test(fr, fr["S1"]["close"], pit_frames=fr, official={})
+    assert all(c["members"] == c["priced"] + 1 for c in out["momentum_pit"]["coverage"])

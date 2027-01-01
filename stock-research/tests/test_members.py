@@ -46,3 +46,10 @@ def test_the_real_file_rebuilds_about_200_members_every_half_year():
     assert [p for p in members.check(today, dates) if p["problem"].startswith("size")] == []
     known = {"QUESS", "FRETAIL"}                                                      # one re-entry each not found in the releases
     assert all(any(k in p["problem"] for k in known) for p in members.check(today, []) )
+
+
+def test_a_demerged_company_is_not_a_member_before_it_existed():
+    from pathlib import Path
+    today = set((Path(__file__).parent / "fixtures" / "nifty200_2026-12-31.txt").read_text().split())
+    assert "TMCV" not in members.members_on(date(2025, 6, 30), today)
+    assert "TMCV" not in members.members_on(date(2016, 12, 30), today)

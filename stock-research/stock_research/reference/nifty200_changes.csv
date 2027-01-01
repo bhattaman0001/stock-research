@@ -385,6 +385,7 @@ date,symbol,action,source,note
 2025-09-30,OLAELEC,remove,https://niftyindices.com/Press_Release/ind_prs22082025.pdf,"Semi-annual review; Nifty 200 exclusion table. Verified, no change."
 2025-09-30,PETRONET,remove,https://niftyindices.com/Press_Release/ind_prs22082025.pdf,"Semi-annual review; Nifty 200 exclusion table. Verified, no change."
 2025-09-30,SJVN,remove,https://niftyindices.com/Press_Release/ind_prs22082025.pdf,"Semi-annual review; Nifty 200 exclusion table. Verified, no change."
+2025-10-14,TMCV,add,"https://www.niftyindices.com/ (Tata Motors demerger placeholder, as DUMMYTATAM)",demerged entity included at the demerger date under a placeholder symbol; listed as TMCV in Nov 2025
 2025-11-17,TMCV,remove,https://niftyindices.com/Press_Release/ind_prs13112025.pdf,"Tata Motors Ltd. (formerly TML Commercial Vehicles, dummy DUMMYTATAM) removed from Nifty 100 and Nifty 200 (effective Nov 17, close of Nov 14) after listing on Nov 12. Verified, no change."
 2026-03-30,GROWW,add,https://niftyindices.com/Press_Release/ind_prs23022026.pdf,Confirmed. Company: Billionbrains Garage Ventures Ltd.
 2026-03-30,GVT&D,add,https://niftyindices.com/Press_Release/ind_prs23022026.pdf,Confirmed. Company: GE Vernova T&D India Ltd.

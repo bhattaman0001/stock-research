@@ -286,7 +286,8 @@ def run_test(frames: dict | None = None, nifty: pd.Series | None = None, pit_fra
     mom["value"] = _month_values(mom.pop("value"))
     missing = []
     if members_fn is None:
-        today = set(frames)
+        from stock_research import scanner
+        today = {m["symbol"] for m in scanner.members("nifty200")}       # NSE's list, not just the shares whose prices loaded
         ever = today | {members.renames().get(s, s) for s in members.changes()["symbol"]}
         members_fn = lambda d: members.members_on(d, today)
         if pit_frames is None:
