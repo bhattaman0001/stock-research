@@ -30,6 +30,55 @@ Then **one combined version** (Step 3) is built from the changes that helped, an
 
 That is at most **8 versions × 6 rules.** The list is kept short on purpose: with many tries, one will look good by pure luck.
 
+## Step 2b: four new strategies (reversal ideas and a pair trade)
+
+All of today's rules follow moves ("it's moving, join it"), and they lose. These four ideas test the opposite family ("it went too far, it will come back") plus a trade that doesn't depend on the market's direction.
+
+Each one has exact rules, fixed now. Each uses the same 5-minute prices, charges, slippage, 15:15 exit and one-trade-per-share-per-day limit.
+
+1. **Bollinger Band reversal** (long and short)
+   - **Bands:** 20 bars, 2 standard deviations, on 5-minute closes.
+   - **Buy:** a bar closes back *inside* the lower band after the previous bar closed below it.
+   - **Short:** the mirror image at the upper band.
+   - **Stop:** the extreme of the move outside the band.
+   - **Exit:** at the middle band (the 20-bar average), at the stop, or at 15:15.
+   - No entries before 09:45 (the bands need 20 bars of the day and the previous day).
+2. **RSI reversal** (long and short)
+   - **RSI:** 14 bars, on 5-minute closes.
+   - **Buy:** RSI rises back above 30 after being below it.
+   - **Short:** RSI falls back below 70 after being above it.
+   - **Stop:** the lowest low (or, for a short, the highest high) of the last 5 bars.
+   - **Exit:** at 2R, at the stop, or at 15:15.
+3. **Candlestick reversal** (long and short)
+   - **Hammer (buy):**
+     - the lower wick is at least 2× the body
+     - the upper wick is at most 0.5× the body
+     - the bar's low is the lowest of the last 6 bars
+     - its volume is above the 20-bar average
+   - **Shooting star (short):** the mirror image.
+   - **Entry:** the next bar breaks the hammer's high (or, for a short, the star's low).
+   - **Stop:** the other end of the hammer or star.
+   - **Exit:** at 2R, at the stop, or at 15:15.
+4. **Pair trade** (buy one share, short the other, the same rupee amount each)
+   - **Fixed pairs**, in the same sector, chosen now:
+     - HDFCBANK–ICICIBANK
+     - TCS–INFY
+     - RELIANCE–ONGC
+     - TATASTEEL–JSWSTEEL
+     - MARUTI–M&M
+     - SUNPHARMA–CIPLA
+   - **Gap:** the log-price ratio of the two shares, measured in standard deviations (z) over the last 20 days of 5-minute bars, up to the day before.
+   - **Entry:** when |z| goes above 2 during the day, buy the cheaper share and short the dearer one.
+   - **Exit:** when z comes back to 0, when |z| reaches 3 (the stop), or at 15:15.
+   - **R:** the rupee result ÷ the loss at |z| = 3. Charges are paid on both legs.
+
+**Judged the same way as Step 3:**
+- They are chosen or dropped on the first half only.
+- They must make money after charges on both check parts.
+- They are **not** mixed into the combined version: each one passes or fails on its own.
+
+With these, the search tries at most **12 ideas**. The final check part is still looked at once.
+
 ## Step 3: how a change is judged, without fooling ourselves
 
 - **Days are split in three, in order:**
@@ -54,7 +103,7 @@ That is at most **8 versions × 6 rules.** The list is kept short on purpose: wi
 **Practice → Scoreboard → "Can the intraday rules be fixed?"** It holds:
 - a Run button (a background job)
 - the Step 1 breakdown
-- a table of each change against today's rules (first-half average R, trades, whether it helped)
+- a table of each change against today's rules (first-half average R, trades, whether it helped), and one for the four new strategies
 - the combined version's result on both check parts, and the verdict
 - a monthly reminder, because the saved days grow
 
@@ -67,6 +116,7 @@ That is at most **8 versions × 6 rules.** The list is kept short on purpose: wi
 ## Known limits (shown on the page)
 
 - Only about 61 days now, so each check part is about 15 days. That is thin, and a pass is a reason to practise, not to trust.
+- Pair trades assume every share can be shorted for the day; a broker may not allow every share.
 - Yahoo's 5-minute prices are rough, and the order of the high and low inside a bar is unknown, so the stop is counted first.
 - Real fills around breakouts can be worse than the 0.05% slippage used.
 - This is research, not advice: I am not a licensed advisor.
