@@ -389,3 +389,20 @@ def test_collector_saves_the_nifty_index_too(monkeypatch):
     seen = []
     practice.collect_5m(datetime(2026, 12, 31, 16, 0), save_fn=lambda s: seen.append(s) or 1)
     assert seen == ["A", "^NSEI"]
+
+
+def test_checker_also_follows_option_trades(monkeypatch):
+    seen = []
+    monkeypatch.setattr(practice, "_options_tick", lambda now: seen.append(now))
+    practice.checker_tick(now=datetime(2026, 12, 31, 11, 0), bars_fn=_bars_fn, daily_fn=lambda s: _frame())
+    assert seen == [datetime(2026, 12, 31, 11, 0)]
+
+
+def test_planning_the_day_also_plans_options(monkeypatch):
+    from stock_research import options
+    seen = []
+    monkeypatch.setattr(options, "plan_day", lambda day, now: seen.append(day) or {"off": "x"})
+    monkeypatch.setattr(practice, "plan_day", lambda *a, **k: {"day": "2027-01-01", "plans": 0})
+    monkeypatch.setattr(practice, "_plan_inputs", lambda now: ([], [], lambda s: None))
+    practice.plan_today(datetime(2026, 12, 31, 18, 0))
+    assert seen == [date(2027, 1, 1)]

@@ -286,6 +286,11 @@ def collect_5m(now: datetime, members_fn=None, save_fn=None) -> dict | None:
 _COLLECT_SCHEMA = "CREATE TABLE IF NOT EXISTS bars_5m_runs (day TEXT PRIMARY KEY, at TEXT, saved INTEGER)"
 
 
+def _options_tick(now: datetime) -> None:
+    from stock_research import options
+    _quiet(options.tick, now)
+
+
 def _collect_daily(now: datetime) -> None:
     _quiet(collect_5m, now)
 
@@ -294,6 +299,7 @@ def checker_tick(now: datetime | None = None, bars_fn=None, daily_fn=None) -> di
     """Save the Nifty 100's 5-minute day once after the close, then settle the unfinished plans, if any. Intraday bars are
     fetched fresh until the day is complete, then read from the saved copy."""
     _collect_daily(now or datetime.now())
+    _options_tick(now or datetime.now())
     if any(p["status"] not in FINAL for p in plans()):
         return settle(now, bars_fn, daily_fn)
     return None
@@ -375,15 +381,14 @@ def next_session(now: datetime) -> date:
     return d
 
 
-def plan_today(now: datetime, late_ok: bool = False) -> dict:
-    """Bring the Nifty 100's daily prices up to date, pick 3 intraday shares and the 3 strongest swing setups, and lock every
-    strategy's plan for the next session."""
+def _plan_inputs(now: datetime):
+    """Update prices and pick the day's shares: (intraday shares, RSI(2) shares, daily price function)."""
     from concurrent.futures import ThreadPoolExecutor
-    from stock_research import market_data, paper, scanner
+    from stock_research import market_data, scanner
     members = {m["symbol"]: m["industry"] for m in scanner.members("nifty200")}
     top100 = {m["symbol"] for m in scanner.members("nifty100")}
     with ThreadPoolExecutor(6) as ex:
-        list(ex.map(lambda s: _quiet(market_data.update_prices, s), members))
+        list(ex.map(lambda s: _quiet(market_data.update_prices, s), list(members) + ["^NSEI", "^INDIAVIX"]))
     frames = {s: market_data.load_prices(s) for s in members}
     frames = {s: d.set_axis(pd.to_datetime(d.index)) for s, d in frames.items() if d is not None and not d.empty}
     day = next_session(now)
@@ -393,7 +398,17 @@ def plan_today(now: datetime, late_ok: bool = False) -> dict:
     def daily(s):
         d = market_data.load_prices(s)
         return d.set_axis(pd.to_datetime(d.index))
-    return plan_day(day, intra, swing, daily_fn=daily, capital=paper.account()["start"], now=now, late_ok=late_ok)
+    return intra, swing, daily
+
+
+def plan_today(now: datetime, late_ok: bool = False) -> dict:
+    """Bring prices up to date, pick 3 intraday shares and the RSI(2) shares, and lock every strategy's plan for the next
+    session; the Nifty options plans too (only once their estimated test has passed)."""
+    from stock_research import options, paper
+    intra, swing, daily = _plan_inputs(now)
+    day = next_session(now)
+    out = plan_day(day, intra, swing, daily_fn=daily, capital=paper.account()["start"], now=now, late_ok=late_ok)
+    return out | {"options": _quiet(options.plan_day, day, now)}
 
 
 def _quiet(fn, *a):

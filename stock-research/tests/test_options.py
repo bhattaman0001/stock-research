@@ -114,3 +114,67 @@ def test_a_missing_strike_or_a_failed_read_gives_none_never_a_guess():
     def boom(exp):
         raise ConnectionError("NSE blocked")
     assert op.live_price(date(2027, 1, 12), 24000, "call", get=boom) is None
+
+
+# ---- live paper practice
+
+def _pass_estimate(verdict="passed"):
+    import json
+    from contextlib import closing
+    from stock_research import storage
+    with closing(storage.connect(op._SCHEMA)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO options_stats VALUES ('estimated', '2027-01-06T18:00', ?)",
+                     (json.dumps({"verdict": verdict, "trades": 40}),))
+
+
+DAY = date(2027, 1, 7)
+
+
+def _live(path, prices):
+    daily = _idx_daily("up")
+    base = float(daily["close"].iat[-1])
+    bars = _breakout_day(DAY, base) if path == "up" else path
+    asked = []
+    def price_fn(expiry, strike, kind):
+        asked.append((expiry, strike, kind))
+        return prices.pop(0) if prices else None
+    return daily, bars, price_fn, asked
+
+
+def test_live_practice_is_off_until_the_estimate_passes():
+    _pass_estimate("did not help")
+    assert "off" in op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: _idx_daily("up"))
+
+
+def test_an_up_signal_buys_a_call_at_the_live_price_and_sells_at_the_live_price():
+    _pass_estimate()
+    daily, bars, price_fn, asked = _live("up", [150.0, 240.0])
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 16, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    t = op.trades(DAY)[0]
+    assert asked[0][2] == "call" and t["premium_in"] == 150.0 and t["premium_out"] == 240.0 and t["status"] == "closed"
+    assert t["r"] == pytest.approx(t["pnl"] / (150.0 * op.SETTINGS["LOT"]))
+
+
+def test_no_live_price_waits_and_never_fills():
+    _pass_estimate()
+    daily, bars, price_fn, _ = _live("up", [])
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 10, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    assert op.trades(DAY) == [] and "no live price" in op.status(DAY)
+
+
+def test_a_premium_over_the_cap_is_skipped_live():
+    _pass_estimate()
+    daily, bars, price_fn, _ = _live("up", [400.0])                                   # 400 x 65 = ₹26,000
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 10, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    assert op.trades(DAY) == [] and "over ₹15,000" in op.status(DAY)
+
+
+def test_at_most_two_trades_a_day():
+    _pass_estimate()
+    daily, bars, price_fn, _ = _live("up", [100.0, 150.0] * 5)
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 16, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    assert len(op.trades(DAY)) <= op.SETTINGS["MAX_TRADES"]

@@ -215,3 +215,137 @@ def saved_prices() -> list[tuple]:
     from stock_research import storage
     with closing(storage.connect(_PRICES)) as conn:
         return conn.execute("SELECT * FROM option_prices ORDER BY time").fetchall()
+
+
+# ---------------------------------------------------------------- live paper practice (only after a passing estimated test)
+
+_LIVE = """
+CREATE TABLE IF NOT EXISTS option_plans (day TEXT PRIMARY KEY, data TEXT, notes TEXT);
+CREATE TABLE IF NOT EXISTS option_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT, strategy TEXT, kind TEXT, strike INTEGER,
+    expiry TEXT, t_in TEXT, premium_in REAL, t_out TEXT, premium_out REAL, cost REAL, pnl REAL, r REAL, status TEXT,
+    UNIQUE (day, strategy));
+"""
+
+
+def _db():
+    from stock_research import storage
+    return storage.connect(_LIVE)
+
+
+def plan_day(day: date, now, daily_fn=None) -> dict:
+    """Lock the day's Nifty signals for live paper trading, if the estimated test passed; else {'off': why}."""
+    from stock_research import intraday, market_data
+    est = estimated_record()
+    if est.get("verdict") != "passed":
+        return {"off": "the estimated test has not passed" + (f" (it says: {est['verdict']})" if est else " (not run yet)")}
+    if daily_fn is None:
+        def daily_fn():
+            d = market_data.load_prices("^NSEI")
+            return d.set_axis(pd.to_datetime(d.index))
+    prior = daily_fn()
+    prior = prior[prior.index.date < day]
+    tr = intraday.trend(prior, prior["close"])
+    plans = [p for p in intraday.plans("^NSEI", prior, SETTINGS["ACCOUNT"], shorts=True)
+             if p["strategy"] not in SKIP_PLANS and not p.get("no_setup") and tr != "mixed" and (p["side"] == "long") == (tr == "up")]
+    with closing(_db()) as conn, conn:
+        conn.execute("INSERT OR IGNORE INTO option_plans VALUES (?, ?, '{}')", (day.isoformat(), json.dumps(plans, default=float)))
+    return {"day": day.isoformat(), "trend": tr, "plans": len(plans)}
+
+
+def _note(day: date, strategy: str, text: str) -> None:
+    with closing(_db()) as conn, conn:
+        row = conn.execute("SELECT notes FROM option_plans WHERE day = ?", (day.isoformat(),)).fetchone()
+        notes = json.loads(row[0]) if row else {}
+        notes[strategy] = text
+        conn.execute("UPDATE option_plans SET notes = ? WHERE day = ?", (json.dumps(notes), day.isoformat()))
+
+
+def tick(now, bars_fn=None, price_fn=None) -> None:
+    """Follow today's plans on the Nifty's bars: on entry buy the call/put at its live price, on the stop, target or 15:15
+    sell at the live price. A missing live price waits (never a made-up fill); at most MAX_TRADES a day; a lot over MAX_PREMIUM
+    is skipped."""
+    from stock_research import intraday
+    day = now.date()
+    with closing(_db()) as conn:
+        row = conn.execute("SELECT data FROM option_plans WHERE day = ?", (day.isoformat(),)).fetchone()
+    if not row:
+        return
+    if bars_fn is None:
+        def bars_fn():
+            b = intraday.bars("^NSEI", day)
+            return b[b.index + pd.Timedelta(minutes=1) <= pd.Timestamp(now)] if b is not None and not b.empty else b
+    price_fn = price_fn or (lambda exp, k, kind: live_price(exp, k, kind))
+    bars = bars_fn()
+    if bars is None or bars.empty:
+        return
+    results = [(p, intraday.replay(p, bars, p["prev_close"])) for p in json.loads(row[0])]
+    results = sorted([x for x in results if x[1].get("entry_time")], key=lambda x: x[1]["entry_time"])
+    for p, res in results:
+        kind = "call" if p["side"] == "long" else "put"
+        have = {t["strategy"]: t for t in trades(day)}
+        t = have.get(p["strategy"])
+        if t is None:
+            if len(have) >= SETTINGS["MAX_TRADES"]:
+                _note(day, p["strategy"], f"skipped: {SETTINGS['MAX_TRADES']} trades already today")
+                continue
+            k, exp = atm_strike(res["entry"]), expiry_for(day)
+            price = price_fn(exp, k, kind)
+            if price is None:
+                _note(day, p["strategy"], "waiting: no live price from NSE")
+                continue
+            if price * SETTINGS["LOT"] > SETTINGS["MAX_PREMIUM"]:
+                _note(day, p["strategy"], f"skipped: one lot costs ₹{price * SETTINGS['LOT']:,.0f}, over ₹{SETTINGS['MAX_PREMIUM']:,.0f}")
+                continue
+            with closing(_db()) as conn, conn:
+                conn.execute("INSERT INTO option_trades (day, strategy, kind, strike, expiry, t_in, premium_in, status) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?, 'open')", (day.isoformat(), p["strategy"], kind, k, exp.isoformat(),
+                                                                       now.strftime("%H:%M"), price))
+            _note(day, p["strategy"], "bought")
+            t = {t["strategy"]: t for t in trades(day)}[p["strategy"]]
+        if t["status"] == "open" and res["status"] in ("target", "stop", "time"):
+            out = price_fn(date.fromisoformat(t["expiry"]), t["strike"], kind)
+            if out is None:
+                _note(day, p["strategy"], "waiting to sell: no live price from NSE")
+                continue
+            lot = SETTINGS["LOT"]
+            cost = charges(t["premium_in"] * lot, out * lot)
+            pnl = (out - t["premium_in"]) * lot - cost
+            with closing(_db()) as conn, conn:
+                conn.execute("UPDATE option_trades SET t_out = ?, premium_out = ?, cost = ?, pnl = ?, r = ?, status = 'closed' "
+                             "WHERE id = ?", (now.strftime("%H:%M"), out, cost, pnl, pnl / (t["premium_in"] * lot), t["id"]))
+            _note(day, p["strategy"], f"sold ({res['status']})")
+
+
+_COLS = ("id", "day", "strategy", "kind", "strike", "expiry", "t_in", "premium_in", "t_out", "premium_out", "cost", "pnl", "r",
+         "status")
+
+
+def trades(day: date | None = None) -> list[dict]:
+    q, a = "SELECT * FROM option_trades", ()
+    if day:
+        q, a = q + " WHERE day = ?", (day.isoformat(),)
+    with closing(_db()) as conn:
+        return [dict(zip(_COLS, r)) for r in conn.execute(q + " ORDER BY id", a)]
+
+
+def status(day: date) -> str:
+    with closing(_db()) as conn:
+        row = conn.execute("SELECT notes FROM option_plans WHERE day = ?", (day.isoformat(),)).fetchone()
+    return "; ".join(f"{k}: {v}" for k, v in (json.loads(row[0]) if row else {}).items())
+
+
+def account() -> dict:
+    closed = [t for t in trades() if t["status"] == "closed"]
+    realised = sum(t["pnl"] for t in closed)
+    return {"start": SETTINGS["ACCOUNT"], "realised": realised, "value": SETTINGS["ACCOUNT"] + realised, "closed": len(closed),
+            "open": sum(t["status"] == "open" for t in trades())}
+
+
+def scoreboard() -> dict:
+    """The live trades judged like the estimated test (needs 30 closed trades)."""
+    from stock_research import practice
+    rows = [(date.fromisoformat(t["day"]), t["r"]) for t in trades() if t["status"] == "closed"]
+    days = sorted({d for d, _ in rows})
+    split = days[len(days) // 2] if days else None
+    st = practice._stats(rows, split)
+    return st | {"verdict": practice._judge(st, None)}
