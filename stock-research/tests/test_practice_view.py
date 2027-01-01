@@ -214,5 +214,6 @@ def test_experiments_show_in_their_own_table_and_scoreboard_rows():
     exp = next(d.value for d in at.dataframe if "Strategy" in d.value.columns and
                d.value["Strategy"].astype(str).str.contains("volume filter").any())
     assert len(exp) == 3 * 24
-    board = next(d.value for d in at.dataframe if "Type" in d.value.columns)
-    assert "Experiment" in set(board["Type"]) and "Intraday" in set(board["Type"])
+    boards = [d.value for d in at.dataframe if "Type" in d.value.columns]
+    assert all("Experiment" not in set(b["Type"]) for b in boards)                     # main scoreboard and month review
+    assert any("Filter" in d.value.columns for d in at.dataframe)                       # experiments scored in their own table

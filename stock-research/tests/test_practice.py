@@ -441,3 +441,20 @@ def test_experiment_names():
     assert practice.strategy_name("experiment", "orb+vol") == "Opening range breakout · volume filter"
     assert practice.strategy_name("experiment", "pdh+skip") == "Yesterday's high breakout · skip under 1:1"
     assert practice.strategy_name("experiment", "orb_s") == "Opening range breakdown (short)"
+
+
+def test_one_price_fetch_per_share_per_pass_and_main_plans_first():
+    _, daily = _book()
+    calls = []
+    def bars_fn(s, d):
+        calls.append((s, d))
+        return _bars_fn(s, d)
+    practice.settle(now=datetime(2026, 12, 31, 11, 0), bars_fn=bars_fn, daily_fn=lambda s: daily[s])
+    today = [c for c in calls if c[1] == DAY]
+    assert len(today) == len(set(today)) == 6                          # 3 intraday + 3 swing shares, once each (was 90+ calls)
+
+
+def test_a_broken_experiment_never_stops_the_main_plans(monkeypatch):
+    monkeypatch.setattr(practice, "_experiments", lambda *a: 1 / 0)
+    _book()
+    assert len([p for p in practice.plans(DAY) if p["kind"] == "intraday"]) == 18

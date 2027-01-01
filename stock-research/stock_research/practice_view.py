@@ -121,7 +121,8 @@ def _today() -> None:
 
 
 def _scoreboard() -> None:
-    board, replay = practice.scoreboard(), practice.replay_record()
+    every, replay = practice.scoreboard(), practice.replay_record()
+    board = [r for r in every if r["kind"] != "experiment"]
     st.dataframe(pd.DataFrame([{
         "Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
         "Plans": r["plans"], "Entered": r["triggered"], "Closed trades": r["trades"], "Win %": r["win_pct"],
@@ -135,6 +136,19 @@ def _scoreboard() -> None:
                        "Result ₹": st.column_config.NumberColumn(format="₹%.0f")})
     st.caption("R = the result divided by the money the plan risked: +2 R is a full target, about −1 R a stop. Average R after "
                f"charges is what matters. Under {practice.MIN_JUDGE} closed trades a strategy is too few trades to judge.")
+    exp = [r for r in every if r["kind"] == "experiment"]
+    if exp:
+        st.markdown("#### Experiments (tested: still losing)")
+        st.dataframe(pd.DataFrame([{
+            "Strategy": intraday.NAMES[r["strategy"].partition("+")[0]],
+            "Filter": practice.EXP_LABEL.get(r["strategy"].partition("+")[2], "short, down-trend days only"),
+            "Plans": r["plans"], "Closed trades": r["trades"], "Win %": r["win_pct"], "Average R": r["avg_r"],
+            "Worst R": r["worst_r"], "Result ₹": r["pnl"]} for r in exp]), placeholder="", hide_index=True, width="stretch",
+            column_config={"Win %": st.column_config.NumberColumn(format="percent"),
+                           "Average R": st.column_config.NumberColumn(format="%.2f"),
+                           "Worst R": st.column_config.NumberColumn(format="%.2f"),
+                           "Result ₹": st.column_config.NumberColumn(format="₹%.0f")})
+        st.caption("Kept apart from the strategies above: these lost money in their 60-day test and are watched live, on paper.")
     every = practice.plans()
     if every:
         kind = st.segmented_control("Show", ["Intraday", "Swing"], default="Intraday", key="practice_kind") or "Intraday"
@@ -211,7 +225,7 @@ def _review() -> None:
     st.markdown(f"**Day {m['planned_days']} of {m['of']}.** The review is complete after {m['of']} planned days; until then the "
                 "verdicts are early.")
     rows = []
-    for r in practice.scoreboard():
+    for r in [r for r in practice.scoreboard() if r["kind"] != "experiment"]:
         ref = (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else _swing_record(r["strategy"])
         rows.append({"Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
                      "Verdict": practice.verdict(r, ref), "Rests on": f"{r['trades']} trades", "Average R": r["avg_r"]})

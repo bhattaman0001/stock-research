@@ -50,7 +50,10 @@ def plan_day(day: date, intraday_syms: list[str], swing_syms: list[str], daily_f
         prior = _before(daily_fn(sym), day)
         for p in intraday.plans(sym, prior, capital):
             rows.append(("intraday", sym, p["strategy"], p))
-        rows += [("experiment", sym, key, p) for key, p in _experiments(sym, prior, nifty, capital)]
+        try:                                                # an experiment can never stop the main plans
+            rows += [("experiment", sym, key, p) for key, p in _experiments(sym, prior, nifty, capital)]
+        except Exception:
+            pass
     held = {p["symbol"] for p in plans() if p["kind"] == "swing" and p["strategy"] == "rsi2" and p["status"] not in FINAL}
     for sym in swing_syms:
         if sym not in held:
@@ -190,14 +193,20 @@ def settle(now: datetime | None = None, bars_fn=None, daily_fn=None, refresh_fn=
     on daily bars. Running it again, or long after the day, gives the same results. {'checked', 'finished'}."""
     from stock_research import market_data
     now = now or datetime.now()
-    bars_fn = bars_fn or intraday.bars
+    fetch = bars_fn or intraday.bars
+    seen: dict = {}
+
+    def bars_fn(sym, d):                                   # one download per share and day in a pass, however many plans
+        if (sym, d) not in seen:
+            seen[(sym, d)] = fetch(sym, d)
+        return seen[(sym, d)]
     daily_fn = daily_fn or market_data.load_prices
     refresh_fn = refresh_fn or _refresh
     if now.time() >= CLOSE:                            # a price saved in market hours is part of the day: fetch the final close first
         for s in sorted({p["symbol"] for p in plans() if p["strategy"] == "rsi2" and p["status"] not in FINAL}):
             refresh_fn(s)
     done = {"checked": 0, "finished": 0}
-    for p in plans():
+    for p in sorted(plans(), key=lambda p: p["kind"] == "experiment"):     # main plans first, experiments after
         if p["status"] in FINAL:
             continue
         day = date.fromisoformat(p["day"])
