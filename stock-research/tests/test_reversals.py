@@ -167,3 +167,11 @@ def test_a_pair_uses_only_common_timestamps():
     b = _flat(DAY).iloc[::2]                                             # b misses every other bar
     t = rv.pair(a, b, a_prev, b_prev, CAP)
     assert t is None or t["entry_time"] in set(b.index.strftime("%H:%M"))
+
+
+def test_simulate_keeps_the_stop_at_least_half_a_percent_away_like_replay():
+    b = _five([(100, 100.2, 99.9, 100)] * 6 + [(100, 100.1, 99.5, 99.6)])
+    long = rv.simulate(b, "long", 6, 100.0, 99.9, CAP)                           # 0.1% stop is widened to 0.5%
+    assert long["stop"] == pytest.approx(100.0 * (1 - it.MIN_STOP))
+    short = rv.simulate(b, "short", 6, 100.0, 100.1, CAP)
+    assert short["stop"] == pytest.approx(100.0 * (1 + it.MIN_STOP))

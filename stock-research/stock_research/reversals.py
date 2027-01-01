@@ -21,6 +21,7 @@ def simulate(b: pd.DataFrame, side: str, i: int, entry_raw: float, stop: float, 
     o, h, lo, c = (b[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
     long = side == "long"
     sign = 1 if long else -1
+    stop = min(stop, entry_raw * (1 - it.MIN_STOP)) if long else max(stop, entry_raw * (1 + it.MIN_STOP))  # as replay does
     entry = entry_raw * (1 + sign * it.SLIPPAGE)
     risk = (entry - stop) * sign
     qty = it._qty(entry, risk, capital)
@@ -132,6 +133,7 @@ def rsi(bars: pd.DataFrame, prev: pd.DataFrame | None, capital: float) -> list[d
 
 def _with_target(b, side, i, raw, stop, capital) -> dict:
     sign = 1 if side == "long" else -1
+    stop = min(stop, raw * (1 - it.MIN_STOP)) if sign > 0 else max(stop, raw * (1 + it.MIN_STOP))
     entry = raw * (1 + sign * it.SLIPPAGE)
     return simulate(b, side, i, raw, stop, capital, target=entry + RR * (entry - stop))     # below the entry for a short
 
