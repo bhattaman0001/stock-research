@@ -166,3 +166,66 @@ def candle(bars: pd.DataFrame, prev: pd.DataFrame | None, capital: float) -> lis
                 out.append(_with_target(full, "short", j, min(o[j], lo[s]), float(h[s]), capital) | {"strategy": "candle"})
                 break
     return out
+
+
+PAIR_DAYS, PAIR_IN, PAIR_STOP = 20, 2.0, 3.0
+
+
+def pair(a_bars: pd.DataFrame, b_bars: pd.DataFrame, a_prev: pd.DataFrame, b_prev: pd.DataFrame, capital: float) -> dict | None:
+    """Same-sector pair: z = (log(a/b) - mean) / std over the previous 20 days' 5-minute closes. On the bar after |z| passes 2,
+    short the dear share and buy the cheap one, half the capital each; out at the close where z crosses 0 or |z| reaches 3, or
+    at 15:15's open. R = the rupee result / the loss at |z| = 3, worked out at entry. None when a share or the history is
+    missing."""
+    if any(x is None or x.empty for x in (a_bars, b_bars, a_prev, b_prev)):
+        return None
+    hist = pd.concat([a_prev["close"], b_prev["close"]], axis=1, join="inner").dropna()
+    if len(set(hist.index.date)) < PAIR_DAYS:
+        return None
+    hist = hist[hist.index.normalize().isin(sorted(set(hist.index.normalize()))[-PAIR_DAYS:])]
+    lr = np.log(hist.iloc[:, 0] / hist.iloc[:, 1])
+    mean, sd = float(lr.mean()), float(lr.std(ddof=0))
+    if sd <= 0:
+        return None
+    today = pd.concat([a_bars.add_prefix("a_"), b_bars.add_prefix("b_")], axis=1, join="inner").dropna()
+    if today.empty:
+        return None
+    t = today.index.strftime("%H:%M")
+    z = ((np.log(today["a_close"] / today["b_close"]) - mean) / sd).to_numpy()
+    sig = np.flatnonzero((np.abs(z) > PAIR_IN) & (t < it.EXIT))
+    sig = [s for s in sig if s + 1 < len(today) and t[s + 1] < it.EXIT]
+    if not sig:
+        return None
+    s = sig[0]
+    i, sign = s + 1, (1 if z[s] > 0 else -1)              # +1: a is dear (short a, buy b)
+    half = capital / 2
+    ao, bo = float(today["a_open"].iloc[i]), float(today["b_open"].iloc[i])
+    slip = it.SLIPPAGE
+    a_in = ao * (1 - slip) if sign > 0 else ao * (1 + slip)
+    b_in = bo * (1 + slip) if sign > 0 else bo * (1 - slip)
+    qa, qb = int(half // a_in), int(half // b_in)
+    l0 = np.log(ao / bo)
+    risk = half * abs((mean + sign * PAIR_STOP * sd) - l0)
+    if qa <= 0 or qb <= 0 or risk <= 0:
+        return None
+    res = {"strategy": "pairs", "side": "pair", "entry_time": t[i], "status": "open", "exit_time": None, "costs": 0.0,
+           "pnl": 0.0, "r": None, "r_gross": None}
+    for j in range(i, len(today)):
+        if t[j] >= it.EXIT:
+            ax, bx, why = float(today["a_open"].iloc[j]), float(today["b_open"].iloc[j]), "time"
+        elif sign * z[j] >= PAIR_STOP:
+            ax, bx, why = float(today["a_close"].iloc[j]), float(today["b_close"].iloc[j]), "stop"
+        elif sign * z[j] <= 0:
+            ax, bx, why = float(today["a_close"].iloc[j]), float(today["b_close"].iloc[j]), "rule_exit"
+        else:
+            continue
+        a_out = ax * (1 + slip) if sign > 0 else ax * (1 - slip)
+        b_out = bx * (1 - slip) if sign > 0 else bx * (1 + slip)
+        if sign > 0:                                      # a was sold first and bought back; b bought then sold
+            gross = qa * (a_in - a_out) + qb * (b_out - b_in)
+            c = it.costs(qa * a_out, qa * a_in) + it.costs(qb * b_in, qb * b_out)
+        else:
+            gross = qa * (a_out - a_in) + qb * (b_in - b_out)
+            c = it.costs(qa * a_in, qa * a_out) + it.costs(qb * b_out, qb * b_in)
+        pnl = gross - c
+        return res | {"status": why, "exit_time": t[j], "costs": c, "pnl": pnl, "r": pnl / risk, "r_gross": gross / risk}
+    return res

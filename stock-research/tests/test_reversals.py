@@ -116,3 +116,54 @@ def test_a_shooting_star_sells():
                  if t["side"] == "short")
     assert short["entry"] == pytest.approx(101.34 * (1 - it.SLIPPAGE)) and short["stop"] == pytest.approx(102.4)
     assert short["target"] == pytest.approx(short["entry"] - 2 * (short["stop"] - short["entry"]))   # below the entry
+
+
+# ---- pair trades
+
+def _flat(day, price=100.0):
+    return _five([(price, price, price, price)], day)
+
+
+def _history(n_days=20):
+    days = pd.bdate_range(end="2026-12-30", periods=n_days).date
+    a = pd.concat([_wiggle(75, d, amp=2.0) for d in days])                 # a ratio swing of about 2%: slippage stays small in R
+    b = pd.concat([_flat(d) for d in days])
+    return a, b
+
+
+def _path(closes):
+    return _five([(c, c, c, c) for c in closes])
+
+
+def test_a_pair_drift_that_comes_back_is_a_win_after_charges():
+    a_prev, b_prev = _history()
+    sd = float(np.log(a_prev["close"] / b_prev["close"]).std(ddof=0))
+    dear = 100 * np.exp(2.5 * sd)
+    t = rv.pair(_path([100.0] * 3 + [dear, dear, 99.8]), _flat(DAY), a_prev, b_prev, CAP)   # back past the mean
+    assert t["status"] == "rule_exit" and t["r"] > 0 and t["costs"] > 0
+    assert t["entry_time"] == "09:35"                                   # the bar after z passed 2
+
+
+def test_a_pair_drift_to_z3_is_about_minus_1r_before_charges():
+    a_prev, b_prev = _history()
+    sd = float(np.log(a_prev["close"] / b_prev["close"]).std(ddof=0))
+    at = lambda z: 100 * np.exp(z * sd)
+    t = rv.pair(_path([100.0] * 3 + [at(2.5), at(2.5), at(3.0)]), _flat(DAY), a_prev, b_prev, CAP)
+    assert t["status"] == "stop" and -1.3 < t["r_gross"] < -1.0 and t["r"] < t["r_gross"]   # -1 R plus four legs' slippage
+
+
+def test_a_pair_without_enough_history_or_a_missing_share_gives_none():
+    a_prev, b_prev = _history(10)
+    assert rv.pair(_path([100.0] * 5), _flat(DAY), a_prev, b_prev, CAP) is None
+    a_prev, b_prev = _history()
+    assert rv.pair(pd.DataFrame(), _flat(DAY), a_prev, b_prev, CAP) is None
+
+
+def test_a_pair_uses_only_common_timestamps():
+    a_prev, b_prev = _history()
+    sd = float(np.log(a_prev["close"] / b_prev["close"]).std(ddof=0))
+    dear = 100 * np.exp(2.5 * sd)
+    a = _path([100.0] * 3 + [dear, dear, 100.0])
+    b = _flat(DAY).iloc[::2]                                             # b misses every other bar
+    t = rv.pair(a, b, a_prev, b_prev, CAP)
+    assert t is None or t["entry_time"] in set(b.index.strftime("%H:%M"))
