@@ -70,3 +70,98 @@ def charges(buy_value: float, sell_value: float) -> float:
         fees = SETTINGS["BROKERAGE"] + v * (SETTINGS["EXCHANGE"] + SETTINGS["SEBI"])
         out += fees * (1 + SETTINGS["GST"]) + (v * SETTINGS["STT_SELL"] if sell else v * SETTINGS["STAMP_BUY"])
     return out
+
+
+# ---------------------------------------------------------------- the estimated test (not real option prices)
+
+import json
+from contextlib import closing
+
+import pandas as pd
+
+_MIN_DAY = 375                                # trading minutes in a session (9:15-15:30)
+_SCHEMA = "CREATE TABLE IF NOT EXISTS options_stats (key TEXT PRIMARY KEY, at TEXT, stats TEXT)"
+SKIP_PLANS = {"vwap", "vwap_s"}               # the index has no traded volume to build VWAP from
+
+
+def _years(day: date, hhmm: str, expiry: date) -> float:
+    h, m = map(int, hhmm.split(":"))
+    left_today = max(0, (15 * 60 + 30) - (h * 60 + m))
+    return (left_today + _trading_days_after(day, expiry) * _MIN_DAY) / (252 * _MIN_DAY)
+
+
+def estimate_trade(kind: str, day: date, vix: float, spot_in: float, spot_out: float, t_in: str, t_out: str) -> dict:
+    """One lot bought at the at-the-money strike at t_in and sold at t_out, priced with Black-Scholes at India VIX, 1% of the
+    premium lost to the bid-ask spread on each side, option charges. {'skipped': why} if the lot costs over MAX_PREMIUM."""
+    lot, k, exp, vol = SETTINGS["LOT"], atm_strike(spot_in), expiry_for(day), vix / 100
+    p_in = bs_price(spot_in, k, _years(day, t_in, exp), vol, kind) * (1 + SETTINGS["BID_ASK"])
+    if p_in * lot > SETTINGS["MAX_PREMIUM"]:
+        return {"skipped": f"one lot costs ₹{p_in * lot:,.0f}, over ₹{SETTINGS['MAX_PREMIUM']:,.0f}"}
+    p_out = bs_price(spot_out, k, _years(day, t_out, exp), vol, kind) * (1 - SETTINGS["BID_ASK"])
+    cost = charges(p_in * lot, p_out * lot)
+    pnl = (p_out - p_in) * lot - cost
+    return {"kind": kind, "strike": k, "expiry": exp.isoformat(), "premium_in": p_in, "premium_out": p_out, "lots": 1,
+            "cost": cost, "pnl": pnl, "r": pnl / (p_in * lot)}
+
+
+def _signals(day: date, bars: pd.DataFrame, prior: pd.DataFrame) -> list[dict]:
+    """The day's index trades in time order (calls on up signals in an uptrend, puts on down signals in a downtrend)."""
+    from stock_research import intraday
+    tr = intraday.trend(prior, prior["close"])
+    if tr == "mixed":
+        return []
+    out = []
+    for p in intraday.plans("^NSEI", prior, SETTINGS["ACCOUNT"], shorts=True):
+        if p["strategy"] in SKIP_PLANS or p.get("no_setup") or (p["side"] == "long") != (tr == "up"):
+            continue
+        res = intraday.replay(p, bars, p["prev_close"])
+        if res["status"] in ("target", "stop", "time") and res.get("entry_time"):
+            out.append({"strategy": p["strategy"], "kind": "call" if p["side"] == "long" else "put", "t_in": res["entry_time"],
+                        "t_out": res["exit_time"], "spot_in": res["entry"], "spot_out": res["exit"]})
+    return sorted(out, key=lambda s: s["t_in"])[:SETTINGS["MAX_TRADES"]]
+
+
+def estimated_test(bars: pd.DataFrame | None = None, daily: pd.DataFrame | None = None, vix: pd.Series | None = None) -> dict:
+    """Every saved 5-minute Nifty day: the signals' option trades with estimated prices, judged in two halves (at least 30
+    trades, average R above zero in both). Saved; read back with estimated_record()."""
+    from datetime import datetime
+    from stock_research import intraday, market_data, practice, storage
+    if bars is None:
+        bars = intraday.history_5m("^NSEI")
+    if daily is None:
+        d = market_data.load_prices("^NSEI")
+        daily = d.set_axis(pd.to_datetime(d.index))
+    if vix is None:
+        v = market_data.load_prices("^INDIAVIX")
+        vix = v.set_axis(pd.to_datetime(v.index))["close"]
+    rows, skipped, per_day, sample, days = [], [], {}, [], []
+    for day, b in bars.groupby(bars.index.date):
+        prior = daily[daily.index.date < day]
+        v = vix[vix.index.date < day]
+        if len(prior) < 60 or v.empty:
+            continue
+        days.append(day)
+        for s in _signals(day, b, prior):
+            t = estimate_trade(s["kind"], day, float(v.iat[-1]), s["spot_in"], s["spot_out"], s["t_in"], s["t_out"])
+            if "skipped" in t:
+                skipped.append({"day": day.isoformat(), **t})
+                continue
+            rows.append((day, t["r"]))
+            per_day[day.isoformat()] = per_day.get(day.isoformat(), 0) + 1
+            if len(sample) < 20:
+                sample.append({"day": day.isoformat(), **s, **t})
+    split = days[len(days) // 2] if days else None
+    st = practice._stats(rows, split)
+    out = st | {"verdict": practice._judge(st, None), "days": len(days), "split_day": split.isoformat() if split else None,
+                "skipped": len(skipped), "per_day": per_day, "sample": sample}
+    with closing(storage.connect(_SCHEMA)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO options_stats VALUES ('estimated', ?, ?)",
+                     (datetime.now().isoformat(timespec="seconds"), json.dumps(out, default=str)))
+    return out
+
+
+def estimated_record() -> dict:
+    from stock_research import storage
+    with closing(storage.connect(_SCHEMA)) as conn:
+        row = conn.execute("SELECT at, stats FROM options_stats WHERE key = 'estimated'").fetchone()
+    return json.loads(row[1]) | {"at": row[0]} if row else {}

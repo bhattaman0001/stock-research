@@ -38,3 +38,59 @@ def test_charges_put_stt_on_the_sale_only():
     only_buy, only_sell = op.charges(10_000, 0), op.charges(0, 10_000)
     assert only_sell - only_buy == pytest.approx(10_000 * op.SETTINGS["STT_SELL"] - 10_000 * op.SETTINGS["STAMP_BUY"], abs=0.5)
     assert only_buy > 20
+
+
+# ---- the estimated test
+
+def test_no_move_loses_only_to_decay_and_costs():
+    t = op.estimate_trade("call", date(2027, 1, 7), 14.0, 24000, 24000, "09:30", "15:15")
+    assert t["pnl"] < 0 and -1 < t["r"] < 0
+
+
+def test_a_good_move_pays_and_a_bad_one_loses_less_than_the_premium():
+    up = op.estimate_trade("call", date(2027, 1, 7), 14.0, 24000, 24300, "09:30", "11:00")
+    down = op.estimate_trade("call", date(2027, 1, 7), 14.0, 24000, 23700, "09:30", "11:00")
+    put = op.estimate_trade("put", date(2027, 1, 7), 14.0, 24000, 23700, "09:30", "11:00")
+    assert up["r"] > 0 and put["r"] > 0 and -1 < down["r"] < 0
+    assert up["strike"] == 24000 and up["expiry"] == "2027-01-12" and up["lots"] == 1
+
+
+def test_a_premium_over_the_cap_is_skipped():
+    t = op.estimate_trade("call", date(2027, 1, 7), 80.0, 24000, 24000, "09:30", "15:15")   # panic-level VIX: dear options
+    assert "skipped" in t
+
+
+def _idx_daily(trend="up", n=90, end="2027-01-06"):
+    idx = pd.bdate_range(end=end, periods=n)
+    c = pd.Series([24000 + (i if trend == "up" else -i) * 20.0 for i in range(n)], index=idx)
+    return pd.DataFrame({"open": c, "high": c + 100, "low": c - 100, "close": c, "volume": 1e6}, index=idx)
+
+
+def _idx_bars(day, path):
+    idx = pd.date_range(f"{day} 09:15", f"{day} 15:25", freq="5min")
+    rows = list(path) + [path[-1]] * (len(idx) - len(path))
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx).assign(volume=0.0)
+
+
+def _breakout_day(day, base):
+    first = [(base, base + 20, base - 20, base)] * 3                                    # 9:15-9:29 range
+    return _idx_bars(day, first + [(base + 10, base + 300, base + 5, base + 290)])      # breaks up, runs 300 points
+
+
+def test_estimated_test_buys_calls_on_up_days_and_is_judged():
+    daily = _idx_daily("up")
+    base = float(daily["close"].iat[-1])
+    bars = pd.concat([_breakout_day(d.date(), base) for d in pd.bdate_range("2027-01-07", periods=6)])
+    vix = pd.Series(14.0, index=daily.index)
+    out = op.estimated_test(bars=bars, daily=daily, vix=vix)
+    assert out["trades"] > 0 and out["days"] == 6 and out["verdict"] in ("passed", "did not help", "too few to judge")
+    assert all(t["kind"] == "call" for t in out["sample"]) and max(out["per_day"].values()) <= op.SETTINGS["MAX_TRADES"]
+    assert op.estimated_record()["trades"] == out["trades"]
+
+
+def test_no_calls_on_a_down_trend_day():
+    daily = _idx_daily("down")
+    base = float(daily["close"].iat[-1])
+    bars = pd.concat([_breakout_day(d.date(), base) for d in pd.bdate_range("2027-01-07", periods=3)])
+    out = op.estimated_test(bars=bars, daily=daily, vix=pd.Series(14.0, index=daily.index))
+    assert all(t["kind"] == "put" for t in out["sample"])
