@@ -165,3 +165,53 @@ def estimated_record() -> dict:
     with closing(storage.connect(_SCHEMA)) as conn:
         row = conn.execute("SELECT at, stats FROM options_stats WHERE key = 'estimated'").fetchone()
     return json.loads(row[1]) | {"at": row[0]} if row else {}
+
+
+# ---------------------------------------------------------------- live prices from NSE's public option chain (saved)
+
+_PRICES = "CREATE TABLE IF NOT EXISTS option_prices (time TEXT, expiry TEXT, strike INTEGER, kind TEXT, price REAL)"
+_NSE = "https://www.nseindia.com"
+
+
+def fetch_chain(expiry: date) -> dict:
+    """NSE's option chain for NIFTY, read the way a browser does (the home page first, for its cookies). The newer address takes
+    the expiry; the older one returns every expiry. Raises on failure."""
+    import requests
+    s = requests.Session()
+    s.headers.update({"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Referer": f"{_NSE}/option-chain"})
+    s.get(_NSE, timeout=10)
+    for url in (f"{_NSE}/api/option-chain-v3?type=Indices&symbol=NIFTY&expiry={expiry.strftime('%d-%b-%Y')}",
+                f"{_NSE}/api/option-chain-indices?symbol=NIFTY"):
+        r = s.get(url, timeout=10)
+        if r.ok and r.headers.get("content-type", "").startswith("application/json"):
+            data = r.json()
+            if (data.get("records") or {}).get("data"):
+                return data
+    raise ConnectionError("NSE option chain unavailable")
+
+
+def live_price(expiry: date, strike: int, kind: str, get=None) -> float | None:
+    """The option's last traded price now, saved; None on any failure or missing strike, never an estimate."""
+    from datetime import datetime
+    from stock_research import storage
+    try:
+        data = (get or fetch_chain)(expiry)
+    except Exception:
+        return None
+    want = expiry.strftime("%d-%b-%Y")
+    for row in (data.get("records") or {}).get("data") or []:
+        if int(row.get("strikePrice", -1)) == strike and row.get("expiryDate") == want:
+            leg = row.get("CE" if kind == "call" else "PE") or {}
+            price = leg.get("lastPrice")
+            if price:
+                with closing(storage.connect(_PRICES)) as conn, conn:
+                    conn.execute("INSERT INTO option_prices VALUES (?, ?, ?, ?, ?)",
+                                 (datetime.now().isoformat(timespec="seconds"), expiry.isoformat(), strike, kind, float(price)))
+                return float(price)
+    return None
+
+
+def saved_prices() -> list[tuple]:
+    from stock_research import storage
+    with closing(storage.connect(_PRICES)) as conn:
+        return conn.execute("SELECT * FROM option_prices ORDER BY time").fetchall()

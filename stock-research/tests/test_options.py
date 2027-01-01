@@ -94,3 +94,23 @@ def test_no_calls_on_a_down_trend_day():
     bars = pd.concat([_breakout_day(d.date(), base) for d in pd.bdate_range("2027-01-07", periods=3)])
     out = op.estimated_test(bars=bars, daily=daily, vix=pd.Series(14.0, index=daily.index))
     assert all(t["kind"] == "put" for t in out["sample"])
+
+
+# ---- live NSE option prices
+
+CHAIN = {"records": {"timestamp": "07-Jan-2027 10:15:00", "underlyingValue": 24012.5, "data": [
+    {"strikePrice": 24000, "expiryDate": "12-Jan-2027", "CE": {"lastPrice": 152.3}, "PE": {"lastPrice": 131.0}},
+    {"strikePrice": 24050, "expiryDate": "12-Jan-2027", "CE": {"lastPrice": 125.0}}]}}
+
+
+def test_live_price_reads_the_chain_and_saves_it():
+    assert op.live_price(date(2027, 1, 12), 24000, "call", get=lambda exp: CHAIN) == 152.3
+    assert op.live_price(date(2027, 1, 12), 24000, "put", get=lambda exp: CHAIN) == 131.0
+    assert len(op.saved_prices()) == 2
+
+
+def test_a_missing_strike_or_a_failed_read_gives_none_never_a_guess():
+    assert op.live_price(date(2027, 1, 12), 24050, "put", get=lambda exp: CHAIN) is None
+    def boom(exp):
+        raise ConnectionError("NSE blocked")
+    assert op.live_price(date(2027, 1, 12), 24000, "call", get=boom) is None

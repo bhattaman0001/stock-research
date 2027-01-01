@@ -139,3 +139,5 @@ def no_background_reading(monkeypatch):
     monkeypatch.setattr(practice, "ensure_checker", lambda *a, **k: None)   # no practice checker loop in tests
     monkeypatch.setattr(practice, "_refresh", lambda symbol: None)          # no price downloads when settling in tests
     monkeypatch.setattr(practice, "_collect_daily", lambda now: None)       # no Nifty 100 downloads from the checker in tests
+    from stock_research import options
+    monkeypatch.setattr(options, "fetch_chain", lambda expiry: (_ for _ in ()).throw(ConnectionError("no NSE in tests")))
