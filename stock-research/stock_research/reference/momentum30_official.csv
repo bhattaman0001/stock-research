@@ -1,0 +1,11 @@
+year,total_return,source
+2017,0.575,"DERIVED, approximate (about ±0.3pp): worked back from the 5Y TRI CAGR of 25.86% in the NSE Index Dashboard for Dec 2021, using the directly read years. Not read directly; text extraction of the Dec 2017 dashboard was too garbled."
+2018,-0.0167,"DERIVED, approximate: worked back from the 3Y TRI CAGR of 9.25% in the NSE Index Dashboard for Dec 2020 (niftyindices.com/Index_Dashboard/Index_Dashboard_DEC2020.pdf). Not read directly."
+2019,0.1056,"DERIVED, approximate: worked back from the 3Y TRI CAGR of 26.82% in the NSE Index Dashboard for Dec 2021. Not read directly."
+2020,0.1995,"NSE Index Dashboard, Dec 2020 (niftyindices.com/Index_Dashboard/Index_Dashboard_DEC2020.pdf), 1Y TRI. Found by matching the figure in the extracted text, and consistent with the 3Y TRI in the Dec 2022 dashboard."
+2021,0.5381,"NSE Index Dashboard, Dec 2021, 1Y TRI 53.81 (3Y 26.82, 5Y 25.86). Found by matching the figure in the extracted text, and consistent with the 3Y/5Y math."
+2022,-0.0545,"NSE Index Dashboard, Dec 2022, 1Y TRI -5.45 (3Y 20.38, 5Y 13.66). Found by matching the figure in the extracted text, and consistent with the 3Y/5Y math."
+2023,0.4171,"NSE Index Dashboard, Dec 2023, 1Y TRI 41.71 (3Y 27.26, 5Y 22.27). Found by matching the figure in the extracted text, and consistent with the 3Y/5Y math."
+2024,0.2133,"NSE Index Dashboard, Dec 2024 (niftyindices.com/Index_Dashboard/Index_Dashboard_DEC2024.pdf), 1Y TRI 21.33 (3Y 17.58, 5Y 24.57), read directly from the Nifty200 Momentum 30 row"
+2025,-0.0457,"NSE Index Dashboard, Dec 2025 (niftyindices.com/Index_Dashboard/Index_Dashboard_DEC2025.pdf), 1Y TRI -4.57 (3Y 17.95, 5Y 19.00). Based on Total Return Index."
+2026,-0.0444,"NSE Index Dashboard, Dec 2026, Nifty200 Momentum 30 row: 1Y -4.44 on a TRI basis. The NSE factsheet dated 31 Dec 2026 confirms it: YTD price return -5.21, total return -4.44."
