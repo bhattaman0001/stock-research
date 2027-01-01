@@ -183,3 +183,82 @@ def test_rsi2_list_always_matches_the_prices_on_the_page(monkeypatch):
     assert swing_view._fired_now() == ["DIP"]
     monkeypatch.setattr(swing_view, "_tested_frames", lambda: (next_day, pd.Series(dtype=float)))
     assert swing_view._fired_now() == []                                              # refreshed with the prices, not 10 min later
+
+
+# ---- batch 2: same results, measured against golden copies recorded from the code before the change
+
+def test_replay_gives_exactly_the_golden_results():
+    import json
+    from pathlib import Path
+    import numpy as np
+    from stock_research import intraday as it
+    gold = json.loads((Path(__file__).parent / "fixtures" / "replay_golden.json").read_text())
+    by_seed = {}
+    for g in gold:
+        by_seed.setdefault(g["seed"], []).append(g)
+    for seed, items in list(by_seed.items())[:120]:
+        r = np.random.default_rng(seed)
+        n = 80
+        idx = pd.bdate_range(end="2026-12-30", periods=n)
+        c = 1000 * np.exp(np.cumsum(r.normal(0, 0.015, n)))
+        daily = pd.DataFrame({"open": c * (1 + r.normal(0, .003, n)), "high": c * (1 + abs(r.normal(0, .01, n))),
+                              "low": c * (1 - abs(r.normal(0, .01, n))), "close": c, "volume": 1e6}, index=idx)
+        bi = pd.date_range("2026-12-31 09:15", "2026-12-31 15:29", freq="1min")
+        bc = c[-1] * np.exp(np.cumsum(r.normal(0, 0.0012, len(bi))))
+        o = np.r_[c[-1] * (1 + r.normal(0, 0.006)), bc[:-1]]
+        bars = pd.DataFrame({"open": o, "high": np.maximum(o, bc) * (1 + abs(r.normal(0, .0006, len(bi)))),
+                             "low": np.minimum(o, bc) * (1 - abs(r.normal(0, .0006, len(bi)))), "close": bc,
+                             "volume": r.integers(100, 5000, len(bi)).astype(float)}, index=bi)
+        ok, lv = it.volume_ok(bars), it.levels(daily)
+        plans = {p["strategy"]: p for p in it.plans("X", daily, 100_000, shorts=True)}
+        for g in items:
+            p = plans[g["strategy"]]
+            res = it.replay(p, bars, p["prev_close"], vol_ok=ok if g["vol"] else None, skip_levels=lv if g["skip"] else None)
+            assert {k: (round(x, 9) if isinstance(x, float) else x) for k, x in res.items()} == g["res"], (seed, g["strategy"])
+
+
+def test_replay_is_faster():
+    import time
+    from stock_research import intraday as it
+    from tests.test_intraday import _bars, _flat_open, _plan
+    b = _bars(_flat_open() + [(100.4, 100.9, 100.3, 100.8)])                             # enters 9:30, held to 15:15
+    p = _plan("orb")
+    t = time.time()
+    for _ in range(200):
+        it.replay(p, b, prev_close=100.0)
+    assert time.time() - t < 0.8                                                       # was ~2.3 s for 200 full-day replays
+
+
+def test_member_lists_and_check_match_the_golden_copy_and_are_fast():
+    import json, time
+    from datetime import date
+    from pathlib import Path
+    from stock_research import members
+    gold = json.loads((Path(__file__).parent / "fixtures" / "members_golden.json").read_text())
+    today = set((Path(__file__).parent / "fixtures" / "nifty200_2026-12-31.txt").read_text().split())
+    for d, names in gold["members"].items():
+        assert sorted(members.members_on(date.fromisoformat(d), today)) == names
+    t = time.time()
+    out = members.check(today, [date(y, m, 1) for y in range(2017, 2027) for m in (6, 12)])
+    assert out == gold["check"] and time.time() - t < 0.8                              # was ~3.3 s
+
+
+def test_saved_history_reads_the_same_frames_faster():
+    import time
+    from io import StringIO
+    from stock_research import intraday as it
+    from tests.test_intraday import _five
+    it.save_5m("ABC", get=lambda s: _five(60))
+    def old(symbol):                                                                   # the read before this change
+        from contextlib import closing
+        from stock_research import storage
+        with closing(storage.connect(it._SCHEMA_5M)) as conn:
+            rows = conn.execute("SELECT data FROM bars_5m WHERE symbol = ? ORDER BY day", (symbol,)).fetchall()
+        return pd.concat([pd.read_json(StringIO(r[0]), orient="split") for r in rows]).sort_index()
+    new = it.load_5m("ABC")
+    pd.testing.assert_frame_equal(new, old("ABC"), check_dtype=False)                  # the same values, every bar
+    assert all(new[c].dtype == "float64" for c in ("open", "high", "low", "close"))    # prices stay decimals (the old reader
+                                                                                       # turned all-round prices into integers)
+    t = time.time(); old("ABC"); slow = time.time() - t
+    t = time.time(); it.load_5m("ABC"); fast = time.time() - t
+    assert fast < slow / 2

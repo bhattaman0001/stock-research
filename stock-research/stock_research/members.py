@@ -34,10 +34,10 @@ def members_on(day: date, today: set[str], ch: pd.DataFrame | None = None, ren: 
     ch = changes() if ch is None else ch
     ren = renames() if ren is None else ren
     out = set(today)
-    later = ch[pd.to_datetime(ch["date"]).dt.date > day].sort_values("date", ascending=False)
-    for _, r in later.iterrows():
-        sym = ren.get(r["symbol"], r["symbol"])
-        (out.discard if r["action"] == "add" else out.add)(sym)
+    later = ch[pd.to_datetime(ch["date"]).dt.date > day].sort_values("date", ascending=False)      # the same sort as before
+    for sym, action in zip(later["symbol"], later["action"]):                  # plain loop: iterrows was most of the time
+        sym = ren.get(sym, sym)
+        (out.discard if action == "add" else out.add)(sym)
     return out
 
 
@@ -47,15 +47,21 @@ def check(today: set[str], dates: list[date], ch: pd.DataFrame | None = None, re
     still a member right after its removal, or an added one missing right after its addition)."""
     ch = changes() if ch is None else ch
     ren = renames() if ren is None else ren
+    memo: dict = {}
+
+    def on(d):                                          # the same day always gives the same list within one check
+        if d not in memo:
+            memo[d] = members_on(d, today, ch, ren)
+        return memo[d]
     out = []
     for d in dates:
-        n = len(members_on(d, today, ch, ren))
+        n = len(on(d))
         if not size[0] <= n <= size[1]:
             out.append({"date": d.isoformat(), "size": n, "problem": f"size {n}"})
     for _, r in ch.iterrows():
         d = pd.Timestamp(r["date"]).date()
         sym = ren.get(r["symbol"], r["symbol"])
-        after = members_on(d, today, ch, ren)          # rebuilt from today, so only the state after a change can disagree
+        after = on(d)          # rebuilt from today, so only the state after a change can disagree
         if r["action"] == "remove" and sym in after:
             out.append({"date": d.isoformat(), "size": None, "problem": f"{sym} removed but still a member afterwards"})
         if r["action"] == "add" and sym not in after:

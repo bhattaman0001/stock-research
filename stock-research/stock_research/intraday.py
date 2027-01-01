@@ -130,18 +130,19 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
     if at_close:
         t = np.where(np.asarray(ok, dtype=bool), t, "")
     k = plan["kind"]
+    bar_o, bar_h, bar_l, bar_c = (b[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))   # read once, not per bar
 
     def up(i, lv):                     # (crossed, fill before slippage) for a break above lv on bar i
         if at_close:
-            c = float(b["close"].iat[i])
+            c = float(bar_c[i])
             return c > lv, c
-        return b["high"].iat[i] >= lv, max(float(b["open"].iat[i]), lv)
+        return bar_h[i] >= lv, max(float(bar_o[i]), lv)
 
     def down(i, lv):
         if at_close:
-            c = float(b["close"].iat[i])
+            c = float(bar_c[i])
             return c < lv, c
-        return b["low"].iat[i] <= lv, min(float(b["open"].iat[i]), lv)
+        return bar_l[i] <= lv, min(float(bar_o[i]), lv)
     if k in ("orb_low", "gap_down"):
         tt = b.index.strftime("%H:%M")
         first = b[(tt >= "09:15") & (tt < ORB_END)]
@@ -166,16 +167,16 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
     if k == "touch_down":
         lv = plan["level"]
         for i in np.flatnonzero(t >= plan["not_before"]):
-            if b["high"].iat[i] >= lv * 0.998 and b["close"].iat[i] < lv:
-                return i, float(b["close"].iat[i]), plan["stop"]
+            if bar_h[i] >= lv * 0.998 and bar_c[i] < lv:
+                return i, float(bar_c[i]), plan["stop"]
         return None
     if k == "vwap_down":
-        vw = vwap(b)
+        vw = vwap(b).to_numpy(dtype=float)
         for i in np.flatnonzero(t >= VWAP_FROM):
             back = max(0, i - 15)
-            c = float(b["close"].iat[i])
-            if vw.iat[i] < vw.iat[back] and b["high"].iat[i] >= vw.iat[i] > c:
-                return i, c, max(float(b["high"].iat[i]), c * 1.002)
+            c = float(bar_c[i])
+            if vw[i] < vw[back] and bar_h[i] >= vw[i] > c:
+                return i, c, max(float(bar_h[i]), c * 1.002)
         return None
     if k in ("orb", "gap"):
         tt = b.index.strftime("%H:%M")                    # the opening range uses every bar, whatever the filter
@@ -201,16 +202,16 @@ def _entry(plan: dict, b: pd.DataFrame, prev_close: float, ok=None) -> tuple | N
     if k == "touch":
         lv = plan["level"]
         for i in np.flatnonzero(t >= plan["not_before"]):
-            if b["low"].iat[i] <= lv * 1.002 and b["close"].iat[i] > lv:
-                return i, float(b["close"].iat[i]), plan["stop"]
+            if bar_l[i] <= lv * 1.002 and bar_c[i] > lv:
+                return i, float(bar_c[i]), plan["stop"]
         return None
     if k == "vwap":
-        vw = vwap(b)
+        vw = vwap(b).to_numpy(dtype=float)
         for i in np.flatnonzero(t >= VWAP_FROM):
             back = max(0, i - 15)
-            c = float(b["close"].iat[i])
-            if vw.iat[i] > vw.iat[back] and b["low"].iat[i] <= vw.iat[i] < c:
-                return i, c, min(float(b["low"].iat[i]), c * 0.998)
+            c = float(bar_c[i])
+            if vw[i] > vw[back] and bar_l[i] <= vw[i] < c:
+                return i, c, min(float(bar_l[i]), c * 0.998)
         return None
     return None
 
@@ -224,9 +225,10 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
     if bars is None or bars.empty:
         return blank
     b = bars.sort_index()
+    bar_o, bar_h, bar_l, bar_c = (b[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))   # read once, not per bar
     found = _entry(plan, b, prev_close, vol_ok)
     t = b.index.strftime("%H:%M")
-    blank |= {"last": float(b["close"].iat[-1]), "last_time": t[-1]}               # the latest price seen, for the page
+    blank |= {"last": float(bar_c[-1]), "last_time": t[-1]}               # the latest price seen, for the page
     if found is None:
         return blank | {"status": "not_triggered" if t[-1] >= EXIT else "waiting"}
     i, raw, stop = found
@@ -245,11 +247,11 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
     first = i if plan["kind"] in _BREAKOUTS and vol_ok is None else i + 1  # a breakout minute's low may come after the entry
     for j in range(first, len(b)):
         if t[j] >= EXIT:
-            ex, why = float(b["open"].iat[j]) * (1 - SLIPPAGE), "time"
-        elif b["low"].iat[j] <= stop:
-            ex, why = (stop if j == i else min(stop, float(b["open"].iat[j]))) * (1 - SLIPPAGE), "stop"
-        elif j > i and b["high"].iat[j] >= target:
-            ex, why = max(target, float(b["open"].iat[j])), "target"
+            ex, why = float(bar_o[j]) * (1 - SLIPPAGE), "time"
+        elif bar_l[j] <= stop:
+            ex, why = (stop if j == i else min(stop, float(bar_o[j]))) * (1 - SLIPPAGE), "stop"
+        elif j > i and bar_h[j] >= target:
+            ex, why = max(target, float(bar_o[j])), "target"
         else:
             continue
         c = costs(qty * entry, qty * ex)
@@ -263,6 +265,7 @@ def replay(plan: dict, bars: pd.DataFrame, prev_close: float, vol_ok=None, skip_
 def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, at_close=False) -> dict:
     """The short side: sold at the entry, bought back at the stop (above), the target (2R below) or 15:15; slippage against the
     trade both ways; STT on the sale, which for a short is the entry."""
+    bar_o, bar_h, bar_l, bar_c = (b[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))   # read once, not per bar
     stop = max(stop, raw * (1 + MIN_STOP))
     entry = raw * (1 - SLIPPAGE)
     risk = stop - entry
@@ -276,11 +279,11 @@ def _replay_short(plan, b, t, i, raw, stop, blank, skip_levels, at_close=False) 
     first = i if plan["kind"] in _BREAKOUTS and not at_close else i + 1     # filled at a close: the bar is over
     for j in range(first, len(b)):
         if t[j] >= EXIT:
-            ex, why = float(b["open"].iat[j]) * (1 + SLIPPAGE), "time"
-        elif b["high"].iat[j] >= stop:
-            ex, why = (stop if j == i else max(stop, float(b["open"].iat[j]))) * (1 + SLIPPAGE), "stop"
-        elif j > i and b["low"].iat[j] <= target:
-            ex, why = min(target, float(b["open"].iat[j])), "target"
+            ex, why = float(bar_o[j]) * (1 + SLIPPAGE), "time"
+        elif bar_h[j] >= stop:
+            ex, why = (stop if j == i else max(stop, float(bar_o[j]))) * (1 + SLIPPAGE), "stop"
+        elif j > i and bar_l[j] <= target:
+            ex, why = min(target, float(bar_o[j])), "target"
         else:
             continue
         c = costs(qty * ex, qty * entry)
@@ -396,12 +399,18 @@ def save_5m(symbol: str, get=None) -> int:
 
 def load_5m(symbol: str) -> pd.DataFrame:
     """Every saved 5-minute day of the share, oldest first."""
-    from io import StringIO
     with closing(storage.connect(_SCHEMA_5M)) as conn:
         rows = conn.execute("SELECT data FROM bars_5m WHERE symbol = ? ORDER BY day", (symbol,)).fetchall()
     if not rows:
         return pd.DataFrame()
-    return pd.concat([pd.read_json(StringIO(r[0]), orient="split") for r in rows]).sort_index()
+    cols, index, data = None, [], []
+    for (text,) in rows:                                # decode the stored days directly: much faster than pd.read_json per day
+        d = json.loads(text)
+        cols = cols or d["columns"]
+        index += d["index"]
+        data += d["data"]
+    df = pd.DataFrame(data, columns=cols, index=pd.to_datetime(index)).apply(pd.to_numeric)
+    return df.sort_index()
 
 
 def history_5m(symbol: str, get=None) -> pd.DataFrame:
