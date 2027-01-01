@@ -148,8 +148,9 @@ def test_live_practice_is_off_until_the_estimate_passes():
 
 def test_an_up_signal_buys_a_call_at_the_live_price_and_sells_at_the_live_price():
     _pass_estimate()
-    daily, bars, price_fn, asked = _live("up", [150.0, 240.0])
+    daily, bars, price_fn, asked = _live("up", [150.0, 150.0, 240.0, 240.0])          # two signals fire at 9:30
     op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 9, 36), bars_fn=lambda: bars[bars.index <= "2027-01-07 09:30"], price_fn=price_fn)
     op.tick(datetime(2027, 1, 7, 16, 0), bars_fn=lambda: bars, price_fn=price_fn)
     t = op.trades(DAY)[0]
     assert asked[0][2] == "call" and t["premium_in"] == 150.0 and t["premium_out"] == 240.0 and t["status"] == "closed"
@@ -160,7 +161,7 @@ def test_no_live_price_waits_and_never_fills():
     _pass_estimate()
     daily, bars, price_fn, _ = _live("up", [])
     op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
-    op.tick(datetime(2027, 1, 7, 10, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    op.tick(datetime(2027, 1, 7, 9, 36), bars_fn=lambda: bars[bars.index <= "2027-01-07 09:30"], price_fn=price_fn)
     assert op.trades(DAY) == [] and "no live price" in op.status(DAY)
 
 
@@ -168,7 +169,7 @@ def test_a_premium_over_the_cap_is_skipped_live():
     _pass_estimate()
     daily, bars, price_fn, _ = _live("up", [400.0])                                   # 400 x 65 = ₹26,000
     op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
-    op.tick(datetime(2027, 1, 7, 10, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    op.tick(datetime(2027, 1, 7, 9, 36), bars_fn=lambda: bars[bars.index <= "2027-01-07 09:30"], price_fn=price_fn)
     assert op.trades(DAY) == [] and "over ₹15,000" in op.status(DAY)
 
 
@@ -176,5 +177,44 @@ def test_at_most_two_trades_a_day():
     _pass_estimate()
     daily, bars, price_fn, _ = _live("up", [100.0, 150.0] * 5)
     op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
-    op.tick(datetime(2027, 1, 7, 16, 0), bars_fn=lambda: bars, price_fn=price_fn)
+    for hhmm in ("09:31", "09:36", "09:41"):
+        h, m = map(int, hhmm.split(":"))
+        op.tick(datetime(2027, 1, 7, h, m), bars_fn=lambda: bars[bars.index <= f"2027-01-07 {hhmm}"], price_fn=price_fn)
     assert len(op.trades(DAY)) <= op.SETTINGS["MAX_TRADES"]
+
+
+# ---- review fixes
+
+def test_a_late_tick_never_buys_a_signal_that_already_came_and_went():
+    _pass_estimate()
+    daily, bars, price_fn, asked = _live("up", [150.0, 240.0])
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 14, 30), bars_fn=lambda: bars, price_fn=price_fn)      # app opened hours after the 9:30 signal
+    assert op.trades(DAY) == [] and asked == [] and "missed" in op.status(DAY)
+
+
+def test_a_fresh_signal_is_bought_within_its_window():
+    _pass_estimate()
+    daily, bars, price_fn, _ = _live("up", [150.0])
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 9, 36), bars_fn=lambda: bars[bars.index <= "2027-01-07 09:30"], price_fn=price_fn)
+    assert op.trades(DAY)[0]["status"] == "open"
+
+
+def test_an_open_trade_from_an_earlier_day_is_closed_next_time():
+    _pass_estimate()
+    daily, bars, price_fn, _ = _live("up", [150.0])
+    op.plan_day(DAY, datetime(2027, 1, 7, 8, 0), daily_fn=lambda: daily)
+    op.tick(datetime(2027, 1, 7, 9, 36), bars_fn=lambda: bars[bars.index <= "2027-01-07 09:30"], price_fn=price_fn)
+    op.tick(datetime(2027, 1, 8, 10, 0), bars_fn=lambda: pd.DataFrame(), price_fn=lambda e, k, kind: 90.0)
+    t = op.trades(DAY)[0]
+    assert t["status"] == "closed" and t["premium_out"] == 90.0 and op.account()["open"] == 0
+
+
+def test_v3_rows_with_expiry_dates_plural_are_read():
+    v3 = {"records": {"data": [{"strikePrice": 24000, "expiryDates": "12-Jan-2027", "CE": {"lastPrice": 99.5}}]}}
+    assert op.live_price(date(2027, 1, 12), 24000, "call", get=lambda e: v3) == 99.5
+
+
+def test_nse_date_text_does_not_depend_on_the_computer_language():
+    assert op.nse_date(date(2027, 1, 12)) == "12-Jan-2027"

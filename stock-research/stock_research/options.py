@@ -173,6 +173,15 @@ _PRICES = "CREATE TABLE IF NOT EXISTS option_prices (time TEXT, expiry TEXT, str
 _NSE = "https://www.nseindia.com"
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+FRESH_MINUTES = 10             # a live entry is bought only within this many minutes of its signal
+
+
+def nse_date(d: date) -> str:
+    """NSE's expiry text, e.g. 12-Jan-2027 (not strftime, whose month names follow the computer's language)."""
+    return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
+
+
 def fetch_chain(expiry: date) -> dict:
     """NSE's option chain for NIFTY, read the way a browser does (the home page first, for its cookies). The newer address takes
     the expiry; the older one returns every expiry. Raises on failure."""
@@ -180,7 +189,7 @@ def fetch_chain(expiry: date) -> dict:
     s = requests.Session()
     s.headers.update({"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Referer": f"{_NSE}/option-chain"})
     s.get(_NSE, timeout=10)
-    for url in (f"{_NSE}/api/option-chain-v3?type=Indices&symbol=NIFTY&expiry={expiry.strftime('%d-%b-%Y')}",
+    for url in (f"{_NSE}/api/option-chain-v3?type=Indices&symbol=NIFTY&expiry={nse_date(expiry)}",
                 f"{_NSE}/api/option-chain-indices?symbol=NIFTY"):
         r = s.get(url, timeout=10)
         if r.ok and r.headers.get("content-type", "").startswith("application/json"):
@@ -198,10 +207,11 @@ def live_price(expiry: date, strike: int, kind: str, get=None) -> float | None:
         data = (get or fetch_chain)(expiry)
     except Exception:
         return None
-    want = expiry.strftime("%d-%b-%Y")
+    want = nse_date(expiry)
     for row in (data.get("records") or {}).get("data") or []:
-        if int(row.get("strikePrice", -1)) == strike and row.get("expiryDate") == want:
-            leg = row.get("CE" if kind == "call" else "PE") or {}
+        leg = row.get("CE" if kind == "call" else "PE") or {}
+        exp = row.get("expiryDate") or row.get("expiryDates") or leg.get("expiryDate")     # legacy and v3 shapes
+        if int(row.get("strikePrice", -1)) == strike and exp == want:
             price = leg.get("lastPrice")
             if price:
                 with closing(storage.connect(_PRICES)) as conn, conn:
@@ -266,6 +276,8 @@ def tick(now, bars_fn=None, price_fn=None) -> None:
     is skipped."""
     from stock_research import intraday
     day = now.date()
+    price_fn = price_fn or (lambda exp, k, kind: live_price(exp, k, kind))
+    _close_leftovers(now, price_fn)
     with closing(_db()) as conn:
         row = conn.execute("SELECT data FROM option_plans WHERE day = ?", (day.isoformat(),)).fetchone()
     if not row:
@@ -274,7 +286,6 @@ def tick(now, bars_fn=None, price_fn=None) -> None:
         def bars_fn():
             b = intraday.bars("^NSEI", day)
             return b[b.index + pd.Timedelta(minutes=1) <= pd.Timestamp(now)] if b is not None and not b.empty else b
-    price_fn = price_fn or (lambda exp, k, kind: live_price(exp, k, kind))
     bars = bars_fn()
     if bars is None or bars.empty:
         return
@@ -285,6 +296,11 @@ def tick(now, bars_fn=None, price_fn=None) -> None:
         have = {t["strategy"]: t for t in trades(day)}
         t = have.get(p["strategy"])
         if t is None:
+            h, m = map(int, res["entry_time"].split(":"))
+            late = (now.hour * 60 + now.minute) - (h * 60 + m) > FRESH_MINUTES
+            if res["status"] != "open" or late or now.strftime("%H:%M") >= "15:15":
+                _note(day, p["strategy"], f"missed: the signal came at {res['entry_time']} while the app was not watching")
+                continue
             if len(have) >= SETTINGS["MAX_TRADES"]:
                 _note(day, p["strategy"], f"skipped: {SETTINGS['MAX_TRADES']} trades already today")
                 continue
@@ -314,6 +330,28 @@ def tick(now, bars_fn=None, price_fn=None) -> None:
                 conn.execute("UPDATE option_trades SET t_out = ?, premium_out = ?, cost = ?, pnl = ?, r = ?, status = 'closed' "
                              "WHERE id = ?", (now.strftime("%H:%M"), out, cost, pnl, pnl / (t["premium_in"] * lot), t["id"]))
             _note(day, p["strategy"], f"sold ({res['status']})")
+
+
+def _close_leftovers(now, price_fn) -> None:
+    """A trade still open from an earlier day (no NSE price at its 15:15 exit) is sold at the next live price, or at its value at
+    expiry (from the Nifty's close that day) once expired, so no loss is ever left uncounted."""
+    from stock_research import market_data
+    for t in [t for t in trades() if t["status"] == "open" and t["day"] < now.date().isoformat()]:
+        exp = date.fromisoformat(t["expiry"])
+        if exp >= now.date():
+            out = price_fn(exp, t["strike"], t["kind"])
+        else:
+            n = market_data.load_prices("^NSEI")
+            close = n[n.index.date <= exp]["close"]
+            out = None if close.empty else bs_price(float(close.iat[-1]), t["strike"], 0, 0, t["kind"])
+        if out is None:
+            continue
+        lot = SETTINGS["LOT"]
+        cost = charges(t["premium_in"] * lot, out * lot)
+        pnl = (out - t["premium_in"]) * lot - cost
+        with closing(_db()) as conn, conn:
+            conn.execute("UPDATE option_trades SET t_out = ?, premium_out = ?, cost = ?, pnl = ?, r = ?, status = 'closed' "
+                         "WHERE id = ?", (f"late {now:%d %b %H:%M}", out, cost, pnl, pnl / (t["premium_in"] * lot), t["id"]))
 
 
 _COLS = ("id", "day", "strategy", "kind", "strike", "expiry", "t_in", "premium_in", "t_out", "premium_out", "cost", "pnl", "r",
