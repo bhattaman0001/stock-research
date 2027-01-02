@@ -70,6 +70,9 @@ For every other module, read the first lines: each has a one-paragraph docstring
 
 - `data/prices.db`: daily prices (`prices`) plus fundamentals (`statements`, `info`, `dividends`, `metrics`). It is
   opened via `market_data._connect` / `fundamentals._connect`.
+- `data/bars.db`: years of outside 5-minute history (`history.py`; table `bars`, zlib JSON per symbol-day, plus
+  `history_runs`). `intraday.load_5m` joins it with `bars_5m`, and the app's own day wins. Downloads go to `data/imports/`
+  and only after the user approves the listed size (`history main download … --yes`).
 - `data/research.db`: everything else, about 55 tables, opened via `storage.connect(*schemas)` or a module's
   `_connect`. Important tables:
   - **practice:** `practice_plans`, `practice_days`

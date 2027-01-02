@@ -158,6 +158,7 @@ def _scoreboard() -> None:
             df = _rows([p for p in every if p["kind"] == kind.lower()])
             df.insert(0, "Day", [p["day"] for p in every if p["kind"] == kind.lower()])
             st.dataframe(df, placeholder="", hide_index=True, width="stretch")
+    _history_note()
     _picker()
     _search()
     _course()
@@ -166,6 +167,32 @@ def _scoreboard() -> None:
 RUN_NAMES = {"baseline": "Today's rules", "volume": "+ volume", "trend": "+ trend", "skip": "+ skip under 1:1",
              "shorts": "Shorts (down-trend days)", "long_all": "All three filters", "all": "All filters, longs and shorts"}
 REMIND_DAYS = 30
+
+
+def _history_note() -> None:
+    """What the years of outside intraday history added (Plan 19): one line per source's latest import."""
+    from stock_research import history
+    latest = {}
+    for r in history.runs():
+        latest.setdefault(r["source"], r)
+    if not latest:
+        return
+    st.markdown("#### Intraday history")
+    names = {"nifty": "Nifty 50, 1-minute (technovusin)", "shares": "F&O shares, 1-minute (aeron7)"}
+    for src, r in latest.items():
+        left = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in r["left_out"].items()) or "none"
+        per = f"{r['period'][0]} to {r['period'][1]}" if r.get("period") else "no days"
+        st.caption(f"{names.get(src, src)}: {r['symbols']} symbols, {r['days_kept']:,} days kept ({per}); left out: {left}; "
+                   f"{len(r['splits'])} split stretch{'es' if len(r['splits']) != 1 else ''} scaled to our daily prices. "
+                   f"Imported {r['at'][:10]}.")
+    st.caption("History files come from public GitHub repos whose sources aren't named; each day is checked against our "
+               "daily prices and left out if it disagrees. No share bars exist from Mar 2023 to Sep 2026. Personal research "
+               "only, never shared. This is research, not advice: I am not a licensed advisor.")
+
+
+def _days_used(rec: dict) -> None:
+    if rec.get("periods"):
+        st.caption("Days used: " + ", ".join(f"{a} to {b}" for a, b in rec["periods"]) + ". Missing stretches are not filled in.")
 
 
 GROUP_NAMES = {"picker": "Picker", "random": "Random (median of 200)", "all": "All shares"}
@@ -213,9 +240,10 @@ def _picker() -> None:
     st.caption(f"Tested {rec['at'][:10]} on {rec['days']} days of saved 5-minute prices, split in two halves at "
                f"{rec['split_day']}, with the 6 live long rules, charges and slippage. Passed: 40+ days and 100+ trades, above "
                "the median random pick in both halves and better than 80% of random picks. 'This rule hurts': switching it off "
-               "raised the average by more than 0.02 R. Limits: a few months is a short sample; today's Nifty 100 list is used for "
-               "every day; all groups share the same market days. The live picker does not change from this test. This is "
+               "raised the average by more than 0.02 R. Limits: a few months is a short sample; today's Nifty 100 on the app's own days, "
+               "the F&O shares that traded then on history days; all groups share the same market days. The live picker does not change from this test. This is "
                "research, not advice: I am not a licensed advisor.")
+    _days_used(rec)
 
 
 CHANGE_NAMES = {"rr3": "Target 3R instead of 2R", "morning": "No new entries after 11:00", "orb30": "30-minute opening range",
@@ -290,6 +318,7 @@ def _search() -> None:
                "lets you short every share for the day, and a broker may not allow every share; inside one 5-minute bar the "
                "order of high and low is unknown, so the stop is counted first. This is research, not advice: I am not a "
                "licensed advisor.")
+    _days_used(rec)
 
 
 def _verdict_text(v: str) -> str:
@@ -345,8 +374,9 @@ def _course() -> None:
                "both halves (shorts: no baseline), and above zero in both halves, so it makes money after charges. 'Still "
                "losing': less bad than today's rules but still losing money. Rules were fixed before the test. Limits: a few months is a short "
                "sample; Yahoo's volume can be missing; the test assumes every short can be placed (brokers may not lend every "
-               "share); today's Nifty 100 members only. Practice plans do not change unless you choose. This is research, not "
+               "share); today's Nifty 100 on the app's own days, and the F&O shares that traded then on history days. Practice plans do not change unless you choose. This is research, not "
                "advice: I am not a licensed advisor.")
+    _days_used(rec)
 
 
 def _swing_record(key: str) -> float | None:
@@ -406,6 +436,7 @@ def _options_tab() -> None:
                     f"days, average {(est.get('avg_r') or 0):+.2f} R (first half {((est.get('first') or {}).get('avg_r') or 0):+.2f}, "
                     f"second half {((est.get('second') or {}).get('avg_r') or 0):+.2f}); {est.get('skipped', 0)} skipped as too dear. "
                     f"Verdict: **{est.get('verdict')}**.")
+        _days_used(est)
     if est.get("verdict") != "passed":
         st.caption("Live practice is off: it starts only when the estimated test passes (at least 30 trades, average R above zero "
                    "in both halves).")

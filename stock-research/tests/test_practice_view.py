@@ -369,3 +369,34 @@ def test_month_review_gives_3r_rows_no_2r_reference_and_shows_rr(monkeypatch):
     assert by["2R"] == "Worked sensibly" and by["3R"] == "Promising, keep testing"   # no 3R longer test yet
     board = next(d.value for d in at.dataframe if "60-day test (avg R)" in d.value.columns)
     assert board.loc[board["R:R"] == "3R", "60-day test (avg R)"].isna().all()
+# ---- Intraday history (Plan 19)
+
+def _history_run():
+    import json
+    from contextlib import closing
+    from stock_research import history
+    rep = {"source": "shares", "at": "2027-01-02T12:00:00", "symbols": 97, "days_kept": 123456,
+           "left_out": {"daily_mismatch": 40, "short_day": 12}, "splits": [{"symbol": "INFY", "from": "2014-01-01",
+           "to": "2014-12-02", "ratio": 0.5, "days": 230}], "period": ["2013-01-01", "2023-02-28"]}
+    with closing(history._connect()) as conn, conn:
+        conn.execute("INSERT INTO history_runs VALUES (?, ?, ?)", (rep["at"], "shares", json.dumps(rep)))
+
+
+def test_history_note_shows_each_import():
+    _history_run()
+    t = _text(_app().run())
+    for words in ("Intraday history", "97 symbols", "123,456 days", "2013-01-01 to 2023-02-28", "40 daily mismatch",
+                  "1 split stretch scaled"):
+        assert words in t, words
+
+
+def test_picker_caption_names_the_periods_used():
+    import json
+    from contextlib import closing
+    from stock_research import picker_test
+    _picker_saved()
+    with closing(practice._connect()) as conn, conn:
+        rec = json.loads(conn.execute("SELECT stats FROM picker_test").fetchone()[0])
+        rec["periods"] = [["2017-04-03", "2023-02-28"], ["2026-10-05", "2027-01-01"]]
+        conn.execute("UPDATE picker_test SET stats = ?", (json.dumps(rec),))
+    assert "Days used: 2017-04-03 to 2023-02-28, 2026-10-05 to 2027-01-01" in _text(_app().run())
