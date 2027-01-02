@@ -215,12 +215,15 @@ def _rsi2_passed(rec: dict) -> bool:
 _RANKS: dict = {}                # score Series per (asof, shares scored): a lookup never rescores the same day twice
 
 
-def momentum_rank(symbol: str, frames: dict | None = None, asof=None) -> dict:
-    """Where one share stands in today's momentum scores (Door 1): scored across the Nifty 200's saved prices (no download),
-    using closes up to the newest day. Display only: never touches the paper momentum book."""
-    if frames is None:
-        from stock_research import market_data, scanner
-        frames = market_data.load_prices_many(m["symbol"] for m in scanner.members("nifty200"))
+def _saved_universe() -> dict:
+    from stock_research import market_data, scanner
+    return market_data.load_prices_many(m["symbol"] for m in scanner.members("nifty200"))
+
+
+def today_scores(frames: dict | None = None, asof=None) -> tuple[pd.Series, pd.Timestamp]:
+    """Today's momentum scores over the Nifty 200's saved prices (no download), as of the newest day, scored once per day
+    and set of shares: Door 1's rank and Door 3's picks read the same numbers."""
+    frames = _saved_universe() if frames is None else frames
     frames = {s: (d if isinstance(d.index, pd.DatetimeIndex) else d.set_axis(pd.to_datetime(d.index))) for s, d in frames.items()
               if d is not None and not d.empty}
     if asof is None:
@@ -229,7 +232,15 @@ def momentum_rank(symbol: str, frames: dict | None = None, asof=None) -> dict:
     key = (pd.Timestamp(asof), tuple(sorted(frames)))
     if key not in _RANKS:
         _RANKS[key] = momentum_scores(frames, pd.Timestamp(asof))
-    scores = _RANKS[key]
+    return _RANKS[key], pd.Timestamp(asof)
+
+
+def momentum_rank(symbol: str, frames: dict | None = None, asof=None) -> dict:
+    """Where one share stands in today's momentum scores (Door 1): scored across the Nifty 200's saved prices (no download),
+    using closes up to the newest day. Display only: never touches the paper momentum book."""
+    frames = _saved_universe() if frames is None else frames
+    frames = {s: d for s, d in frames.items() if d is not None and not d.empty}
+    scores, asof = today_scores(frames, asof)
     out = {"rank": None, "of": len(scores), "in_top": False, "asof": pd.Timestamp(asof).date().isoformat()}
     if symbol not in frames:
         return out | {"status": "not_listed"}
