@@ -76,3 +76,13 @@ def test_a_mentor_answer_is_dropped_when_the_amount_changes(monkeypatch):
     assert at.session_state["door3_turn"]["about"]
     at.number_input(key="door3_capital").set_value(1_000_000).run()
     assert "door3_turn" not in at.session_state                    # the old answer was about another amount
+
+
+def test_the_grow_mentor_uses_the_installed_model(monkeypatch):
+    from stock_research import app, assistant
+    used = []
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(app, "_question_answer", lambda t, model, subject: used.append(model))
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.button(key="door3_ask").click().run()
+    assert used and used[-1] == "gemma4:12b"

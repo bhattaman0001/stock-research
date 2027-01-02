@@ -44,7 +44,7 @@ def _mentor(out: dict, verdict: str, capital: float) -> None:
                  f"{out['n']} shares, ₹{out['per_share']:,.0f} each."] + [
                     f"Rank {r['rank']}: {r['symbol']}, 6-month {_pct(r['ret6'])}, 12-month {_pct(r['ret12'])}, "
                     f"price ₹{r['price']:,.2f}, buy {r['qty']}" for r in out["rows"]]
-        app._question_answer(t, st.session_state.get("ask_model", ""),
+        app._question_answer(t, app.chosen_model(),
                              {"symbol": None, "name": "Momentum picks", "sector": "", "kind": "stock", "notes": notes})
 
 

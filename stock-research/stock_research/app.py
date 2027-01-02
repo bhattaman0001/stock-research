@@ -810,6 +810,18 @@ def _models_cached() -> list[str]:
     return assistant.chat_models()
 
 
+def chosen_model() -> str:
+    """The model to write with on any page: the Settings choice when this page knows it (Streamlit forgets a widget's value
+    on pages that don't draw it), else the same default as Look up: the configured model if installed, else the first."""
+    if picked := st.session_state.get("ask_model"):
+        return picked
+    try:
+        models = _models_cached()
+    except Exception:
+        return ""
+    return config.ASK_MODEL if config.ASK_MODEL in models else (models[0] if models else "")
+
+
 def _models() -> list[str] | None:
     try:
         models = _models_cached()

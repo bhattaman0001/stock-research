@@ -45,7 +45,7 @@ def _mentor(style: str, c: dict, lines: list[str], banner: str) -> None:
         from stock_research import app
         subject = {"symbol": c["symbol"], "name": f"{c['symbol']} {style} plan", "sector": "", "kind": "stock",
                    "notes": lines + [banner, f"Strategy: {c['name']}"]}
-        app._question_answer(t, st.session_state.get("ask_model", ""), subject)
+        app._question_answer(t, app.chosen_model(), subject)
 
 
 def page_trade() -> None:

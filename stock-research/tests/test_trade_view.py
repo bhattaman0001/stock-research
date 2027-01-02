@@ -111,3 +111,14 @@ def test_a_mentor_answer_is_dropped_when_the_card_changes(monkeypatch):
     at.session_state["door2_turn_intraday"]["about"] = "2026-12-30|OTHER|pdh"      # as if asked about another day's card
     at.run()
     assert "door2_turn_intraday" not in at.session_state
+
+
+def test_the_mentor_uses_the_installed_model_without_the_settings_box(monkeypatch):
+    from stock_research import app, assistant
+    used = []
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["qwen2.5:7b-instruct", "gemma4:12b"])
+    monkeypatch.setattr(app, "_question_answer", lambda t, model, subject: used.append(model))
+    _book()
+    at = _at(monkeypatch, datetime(2026, 12, 31, 8, 30))            # this page has no Settings box: no ask_model set
+    at.button(key="door2_ask_intraday").click().run()
+    assert used and used[-1] == "gemma4:12b"
