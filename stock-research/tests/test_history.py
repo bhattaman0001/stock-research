@@ -275,3 +275,9 @@ def test_a_file_appears_only_when_complete():
     assert not (root / "X.txt").exists() and not list(root.glob("*.part")) if root.exists() else True
     history.download("shares", files, get=lambda u: b"full")
     assert (root / "X.txt").read_bytes() == b"full" and not list(root.glob("*.part"))
+
+
+def test_a_row_with_a_garbled_number_is_skipped_not_fatal():
+    bad = _aeron(n=20) + "INFY,20210301,09:40,-1.#R,1,1,1,10,0\nINFY,20210301,09:41,nan,1,1,1,10,0\n"
+    m = history.parse_aeron(bad)
+    assert len(m) == 20 and m["open"].notna().all()

@@ -115,12 +115,23 @@ def parse_nifty(text: str) -> pd.DataFrame:
 def parse_aeron(text: str) -> pd.DataFrame:
     """aeron7's 1-minute rows (SYMBOL,YYYYMMDD,HH:MM,O,H,L,C,V[,OI]), stamped at the minute's END: moved back one minute so
     09:16 becomes the 09:15 minute, then pre-open and after-hours minutes dropped."""
-    rows = [r.split(",") for r in text.splitlines() if r.count(",") >= 7]
+    rows, stamps = [], []
+    for line in text.splitlines():
+        r = line.split(",")
+        if len(r) < 8:
+            continue
+        try:                                             # a garbled value ('-1.#R', 'nan') loses its minute, never the import
+            vals = [float(x) for x in r[3:8]]
+        except ValueError:
+            continue
+        if all(v == v and v != float("inf") for v in vals):
+            rows.append(vals)
+            stamps.append(f"{r[1]} {r[2]}")
     if not rows:
         return pd.DataFrame()
-    idx = pd.to_datetime([f"{r[1]} {r[2]}" for r in rows], format="%Y%m%d %H:%M") - pd.Timedelta(minutes=1)
-    df = pd.DataFrame([[float(x) for x in r[3:8]] for r in rows], columns=["open", "high", "low", "close", "volume"], index=idx)
-    return _minutes(df)
+    idx = pd.to_datetime(stamps, format="%Y%m%d %H:%M", errors="coerce") - pd.Timedelta(minutes=1)   # all at once: fast
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close", "volume"], index=idx)
+    return _minutes(df[df.index.notna()])
 
 
 def to_5m(minutes: pd.DataFrame) -> dict:
