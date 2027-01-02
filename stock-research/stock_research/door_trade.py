@@ -29,9 +29,14 @@ def intraday_card(now: datetime) -> dict | None:
         p = mine.get(key)
         pl = (p or {}).get("plan") or {}
         if p and not pl.get("no_setup") and all(pl.get(k) is not None for k in ("level", "stop", "target", "qty")) and pl["qty"] > 0:
+            rr = pl.get("rr", intraday.RR)
+            stop = min(pl["stop"], pl["level"] * (1 - intraday.MIN_STOP))   # exactly what settling does if it fills at the level:
+            entry = pl["level"] * (1 + intraday.SLIPPAGE)                    # a stop at least 0.5% away, entry slippage, and the
+            risk = entry - stop                                              # quantity and target worked out from that fill
+            qty = intraday._qty(entry, risk, pl["capital"]) if pl.get("capital") else pl["qty"]
             return {"style": "intraday", "symbol": sym, "strategy": key, "name": intraday.NAMES[key], "plan_id": p["id"],
-                    "entry": pl["level"], "stop": pl["stop"], "target": pl["target"], "qty": pl["qty"],
-                    "rr": pl.get("rr", intraday.RR), "capital": pl.get("capital"), "risk": pl.get("risk"),
+                    "entry": round(entry, 2), "stop": round(stop, 2), "target": round(entry + rr * risk, 2), "qty": qty,
+                    "rr": rr, "capital": pl.get("capital"), "risk": pl.get("risk"),
                     "logged": pl.get("logged"), "waiting": waiting, "day": day.isoformat(),
                     "others": [intraday.NAMES[k] for k in FIXED if k != key and k in mine]}
     return {"style": "intraday", "symbol": sym, "entry": None, "waiting": waiting, "day": day.isoformat(),
@@ -48,8 +53,18 @@ def swing_card(now: datetime) -> dict | None:
     return {"style": "swing", "symbol": p["symbol"], "strategy": p["strategy"], "name": swing_setups.NAMES.get(p["strategy"], p["strategy"]),
             "day": p["day"], "entry": p["entry_ref"], "stop": p["stop"], "target": target, "qty": p["quantity"],
             "rr": config.PRACTICE_RR, "hold": p.get("hold"), "stale": p["day"] < paper.latest_session(now),
+            "logged": _swing_logged(p),
             "pick": p | {"target": target}, "others": [f"{x['symbol']} · {swing_setups.NAMES.get(x['strategy'], x['strategy'])}"
                                                        for x in picks if x is not p]}
+
+
+def _swing_logged(p: dict) -> str | None:
+    """When this pick was logged from Door 2, read from the paper trades themselves, so it survives a reload."""
+    from contextlib import closing
+    with closing(paper._connect()) as conn:
+        row = conn.execute("SELECT day FROM paper_trades WHERE day = ? AND symbol = ? AND strategy = ? AND source = 'door'",
+                           (p["day"], p["symbol"], p["strategy"])).fetchone()
+    return f"{row[0]}T00:00:00" if row else None
 
 
 def _rs(x: float) -> str:
@@ -118,5 +133,7 @@ def log_swing(card: dict, now: datetime) -> int:
     if not ok:
         raise ValueError(why)
     if not paper.record([card["pick"]], source="door", now=now):
-        raise ValueError("Already logged.")
+        if _swing_logged(card["pick"]):
+            raise ValueError("Already logged.")
+        raise ValueError(f"Not logged: {card['symbol']} with this setup already has a paper trade waiting or open.")
     return 1

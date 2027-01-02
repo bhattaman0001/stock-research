@@ -356,3 +356,16 @@ def test_scoreboard_shows_rr_and_the_divider_caption(monkeypatch):
     df = next(d.value for d in at.dataframe if "R:R" in d.value.columns)
     assert list(df["R:R"]) == ["2R", "3R"]
     assert "2R and 3R results are kept apart: 3R targets began with Door 2." in _text(at)
+
+
+def test_month_review_gives_3r_rows_no_2r_reference_and_shows_rr(monkeypatch):
+    rows = [{"kind": "intraday", "strategy": "pdh", "rr": rr, "plans": 20, "triggered": 20, "trades": 20, "win_pct": 0.6,
+             "avg_r": 0.3, "worst_r": -1.0, "kept_pct": 1.0, "pnl": 100.0, "judge": "enough to judge"} for rr in (2.0, 3.0)]
+    monkeypatch.setattr(practice, "scoreboard", lambda: rows)
+    monkeypatch.setattr(practice, "replay_record", lambda: {"pdh": {"avg_r": 0.2}})
+    at = _app().run()
+    review = next(d.value for d in at.dataframe if "Verdict" in d.value.columns and "R:R" in d.value.columns)
+    by = dict(zip(review["R:R"], review["Verdict"]))
+    assert by["2R"] == "Worked sensibly" and by["3R"] == "Promising, keep testing"   # no 3R longer test yet
+    board = next(d.value for d in at.dataframe if "60-day test (avg R)" in d.value.columns)
+    assert board.loc[board["R:R"] == "3R", "60-day test (avg R)"].isna().all()

@@ -127,7 +127,8 @@ def _scoreboard() -> None:
         "Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
         "R:R": f"{r.get('rr', 2.0):g}R", "Plans": r["plans"], "Entered": r["triggered"], "Closed trades": r["trades"], "Win %": r["win_pct"],
         "Average R": r["avg_r"], "Worst R": r["worst_r"], "Kept to plan %": r["kept_pct"], "Result ₹": r["pnl"],
-        "60-day test (avg R)": (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else None,
+        "60-day test (avg R)": (replay.get(r["strategy"]) or {}).get("avg_r")
+        if r["kind"] == "intraday" and r.get("rr", intraday.RR) == intraday.RR else None,       # that test ran at 2R
         "Judge": r["judge"]} for r in board]), placeholder="", hide_index=True, width="stretch",
         column_config={"Win %": st.column_config.NumberColumn(format="percent"),
                        "Kept to plan %": st.column_config.NumberColumn(format="percent"),
@@ -364,8 +365,12 @@ def _review() -> None:
                 "verdicts are early.")
     rows = []
     for r in [r for r in practice.scoreboard() if r["kind"] != "experiment"]:
-        ref = (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else _swing_record(r["strategy"])
+        if r["kind"] == "intraday":                      # the 60-day test ran at 2R: a 3R row has no longer test yet
+            ref = (replay.get(r["strategy"]) or {}).get("avg_r") if r.get("rr", intraday.RR) == intraday.RR else None
+        else:
+            ref = _swing_record(r["strategy"])
         rows.append({"Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
+                     "R:R": f"{r.get('rr', 2.0):g}R",
                      "Verdict": practice.verdict(r, ref), "Rests on": f"{r['trades']} trades", "Average R": r["avg_r"]})
     rows.sort(key=lambda x: -(x["Average R"] if x["Average R"] is not None else -9))
     st.dataframe(pd.DataFrame(rows), placeholder="", hide_index=True, width="stretch",

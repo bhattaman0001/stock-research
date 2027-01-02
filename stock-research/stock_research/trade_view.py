@@ -19,19 +19,17 @@ def _metrics(c: dict, style: str) -> None:
 
 def _log(style: str, c: dict, now) -> None:
     if c.get("logged"):
-        st.success(f"Logged {c['logged'][11:16]} — the app follows it on paper.", icon=":material/check_circle:")
+        when = f" at {c['logged'][11:16]}" if style == "intraday" else ""       # swing trades keep only the day
+        st.success(f"Logged{when} — the app follows it on paper.", icon=":material/check_circle:")
         return
     ok, why = dt.can_log(style, c, now)
     if st.button("Log paper trade", icon=":material/add_task:", key=f"door2_log_{style}", disabled=not ok, type="primary"):
         try:
             practice.log_plan(c["plan_id"], dt._now()) if style == "intraday" else dt.log_swing(c, dt._now())
-            st.session_state[f"door2_logged_{style}"] = f"{c['day']}|{c['symbol']}"
             st.rerun()
         except ValueError as e:
             st.warning(str(e))
-    if st.session_state.get(f"door2_logged_{style}") == f"{c['day']}|{c['symbol']}" and style == "swing":
-        st.success("Logged — the app follows it on paper.", icon=":material/check_circle:")
-    elif not ok:
+    if not ok:
         st.caption(why)
 
 

@@ -127,3 +127,34 @@ def test_log_swing_window_crosses_a_weekend():
     assert dt.log_swing(c, datetime(2027, 1, 2, 10, 0)) == 1
     with pytest.raises(ValueError, match="Already logged"):
         dt.log_swing(c, datetime(2027, 1, 2, 10, 0))
+
+
+# ---- review fixes
+
+def test_intraday_card_shows_what_settling_would_do_at_the_planned_price():
+    _book()
+    _edit_plans(lambda sym, strat, p: p | ({"level": 1000.0, "stop": 997.0, "target": 1009.0, "capital": 100_000.0}
+                                           if sym == "I1" and strat == "pdh" else {}))
+    c = dt.intraday_card(BEFORE)
+    entry = 1000.0 * (1 + it.SLIPPAGE)
+    stop = 1000.0 * (1 - it.MIN_STOP)                          # a 0.3% stop is widened to 0.5%, as replay does
+    assert c["entry"] == pytest.approx(entry) and c["stop"] == pytest.approx(stop)
+    assert c["target"] == pytest.approx(entry + 3 * (entry - stop))
+    assert c["qty"] == it._qty(entry, entry - stop, 100_000.0)
+
+
+def test_a_logged_swing_pick_shows_as_logged_after_a_reload():
+    _save_picks(PICK | {"day": "2027-01-01"})
+    now = datetime(2027, 1, 2, 10, 0)
+    dt.log_swing(dt.swing_card(now), now)
+    c = dt.swing_card(now)                                     # a fresh read, as after a reload
+    assert c["logged"] and not dt.can_log("swing", c, now)[0]
+
+
+def test_a_swing_pick_already_open_says_why_not_already_logged():
+    from stock_research import paper
+    _save_picks(PICK | {"day": "2027-01-01"})
+    paper.record([PICK | {"day": "2026-12-28"}], source="door", now=datetime(2026, 12, 28, 18, 0))   # an earlier trade, still pending
+    now = datetime(2027, 1, 2, 10, 0)
+    with pytest.raises(ValueError, match="already has a paper trade waiting or open"):
+        dt.log_swing(dt.swing_card(now), now)
