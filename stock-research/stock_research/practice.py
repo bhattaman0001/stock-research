@@ -129,6 +129,26 @@ def plans(day: date | None = None) -> list[dict]:
              "result": json.loads(r) if r else None} for i, d, k, s, st, p, status, r in rows]
 
 
+def log_plan(plan_id: int, now: datetime) -> None:
+    """Mark a saved practice plan as logged by you (Door 2), only before 09:15 on its day: after that the trade could have
+    started, and logging would let hindsight pick the winners."""
+    with closing(_connect()) as conn, conn:
+        row = conn.execute("SELECT day, plan FROM practice_plans WHERE id = ?", (plan_id,)).fetchone()
+        if row is None:
+            raise ValueError("No such plan.")
+        day, plan = date.fromisoformat(row[0]), json.loads(row[1])
+        if now >= datetime.combine(day, OPEN):
+            raise ValueError("Logging closed at 09:15: the trade could already have started.")
+        if plan.get("logged"):
+            raise ValueError("Already logged.")
+        conn.execute("UPDATE practice_plans SET plan = ? WHERE id = ?", (json.dumps(plan | {"logged": now.isoformat(timespec="seconds")}), plan_id))
+
+
+def logged() -> list[dict]:
+    """The plans you logged from Door 2, oldest first."""
+    return [p for p in plans() if p["plan"].get("logged")]
+
+
 def days() -> list[dict]:
     with closing(_connect()) as conn:
         return [{"day": d, "made_at": m, "shares": json.loads(s)} for d, m, s in conn.execute("SELECT * FROM practice_days ORDER BY day")]
