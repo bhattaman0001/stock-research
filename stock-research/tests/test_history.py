@@ -196,3 +196,9 @@ def test_jobs_include_shares_that_exist_only_in_the_history(monkeypatch):
     for start in (swing_jobs.picker_start, swing_jobs.search_start, swing_jobs.course_start):
         start()
     assert set(got) == {"picker", "search", "course"}
+
+
+def test_a_month_held_both_as_a_bundle_and_as_day_folders_uses_only_the_day_folders():
+    paths = ["2021/MAR/B/B/INFY.txt", "2021/MAR/01MAR/01MAR/INFY.txt", "2019/JAN/B/B/INFY.txt"]
+    got = history.listing("shares", tree=lambda: _tree(paths), wanted={"INFY"}, ren={})
+    assert [f["path"] for f in got] == ["2019/JAN/B/B/INFY.txt", "2021/MAR/01MAR/01MAR/INFY.txt"]

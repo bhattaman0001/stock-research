@@ -185,7 +185,7 @@ _FUTURES = re.compile(r"_F\d+$")
 
 def _get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "stock-research"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=60, context=config.SSL_CONTEXT) as r:
         return json.loads(r.read())
 
 
@@ -239,12 +239,15 @@ def listing(source: str, tree=None, wanted: set | None = None, ren: dict | None 
         sym = INDEX.get(name) or ren.get(name, name)
         if name in INDEX or sym in wanted:
             out.append({"path": path, "size": e.get("size", 0), "symbol": sym})
+    day_months = {tuple(f["path"].split("/")[:2]) for f in out if f["path"].count("/") >= 3 and f["path"].split("/")[2][:2].isdigit()}
+    out = [f for f in out if tuple(f["path"].split("/")[:2]) not in day_months   # a month held twice: the day folders only
+           or (f["path"].count("/") >= 3 and f["path"].split("/")[2][:2].isdigit())]
     return sorted(out, key=lambda f: f["path"])
 
 
 def _raw(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "stock-research"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=120, context=config.SSL_CONTEXT) as r:
         return r.read()
 
 
