@@ -47,7 +47,7 @@ def test_too_little_money_shows_the_note_and_no_table():
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.number_input(key="door3_capital").set_value(10_000).run()
     t = _text(at)
-    assert not at.exception and ("costs more than" in t or "less spread out" in t)
+    assert not at.exception and ("costs more than" in t or "Closest whole-share version" in t)   # the planner (Plan 24)
 
 
 def test_paper_portfolio_summary_when_started(monkeypatch):

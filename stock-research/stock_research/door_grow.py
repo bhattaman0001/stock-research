@@ -6,7 +6,7 @@ import math
 
 import pandas as pd
 
-from stock_research import tested
+from stock_research import config, tested
 
 
 def next_swap(newest: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
@@ -32,6 +32,8 @@ def picks(capital: float, frames: dict | None = None) -> dict:
     closes = {s: frames[s]["close"][frames[s].index < asof].dropna() for s in scores.index}
     price = {s: float(c.iat[-1]) for s, c in closes.items()}
     order = list(scores.index)
+    if order and capital <= config.PLANNER_MAX:          # small amounts: the closest whole-share plan (Plan 24)
+        return _planned(capital, order, price, closes, newest, swap, cutoff)
     top = order[: tested.MOM_TOP]
     n = next((k for k in range(len(top), 0, -1) if capital / k >= max(price[s] for s in top[:k])), 0)   # the tested portfolio
     chosen, affordable = top[:n], False
@@ -42,7 +44,8 @@ def picks(capital: float, frames: dict | None = None) -> dict:
             break
     skipped = [s for s in top[: top.index(chosen[-1]) + 1] if s not in chosen] if affordable else []
     out = {"asof": newest.date().isoformat(), "next_swap": swap.date().isoformat(), "cutoff": cutoff.date().isoformat(),
-           "n": n, "per_share": capital / n if n else 0.0, "rows": [], "note": "", "affordable": affordable, "skipped": skipped}
+           "n": n, "per_share": capital / n if n else 0.0, "rows": [], "note": "", "affordable": affordable, "skipped": skipped,
+           "planner": False}
     if not order:
         out["note"] = "The Nifty 200's saved prices aren't ready to score yet."
         return out
@@ -66,6 +69,26 @@ def picks(capital: float, frames: dict | None = None) -> dict:
     return out
 
 
+LABEL = "Closest whole-share version of the tested portfolio your amount allows — not the tested portfolio."
+
+
+def _planned(capital, order, price, closes, newest, swap, cutoff) -> dict:
+    top = [(s, price[s], i + 1) for i, s in enumerate(order[: tested.MOM_TOP])]
+    p = plan_small(capital, top)
+    rows = [r | {"ret6": _ret(closes[r["symbol"]], 126), "ret12": _ret(closes[r["symbol"]], 252)} for r in p["rows"]]
+    tested_fit = len(rows) == tested.MOM_TOP and [r["symbol"] for r in rows] == [t[0] for t in top]
+    if rows:
+        note = " ".join(x for x in ("" if tested_fit else LABEL,
+                                    f"Selling these later costs about ₹{p['sell_cost']:,.0f} ({p['sell_cost_pct']:.1%} of the money) "
+                                    "each swap.", p["why"]) if x)
+    else:
+        note = p["note"]
+    return {"asof": newest.date().isoformat(), "next_swap": swap.date().isoformat(), "cutoff": cutoff.date().isoformat(),
+            "n": len(rows), "per_share": p["used"] / len(rows) if rows else 0.0, "rows": rows, "note": note,
+            "affordable": False, "skipped": [], "planner": True, "used": p["used"], "left": p["left"],
+            "sell_cost": p["sell_cost"], "sell_cost_pct": p["sell_cost_pct"], "why": p["why"]}
+
+
 def verdict_line(rec: dict | None = None) -> str:
     """The saved 10-year momentum test in one line: members of each date when that run exists, else the older run."""
     rec = tested.record() if rec is None else rec
@@ -82,3 +105,132 @@ def verdict_line(rec: dict | None = None) -> str:
         return "Not tested yet."
     head = "Beat the Nifty in its 10-year test" if m.get("passed") else "Did not beat the Nifty in its 10-year test"
     return f"{head} — " + "; ".join(parts) + "."
+
+
+# ---- the small-amount planner (Plan 24)
+
+EVEN_LOW, EVEN_HIGH = 0.5, 1.5           # "even enough": every position between 0.5x and 1.5x the plan's average position
+
+
+def _fit(names: list[tuple], capital: float) -> list[int] | None:
+    """Whole-share quantities putting about capital/k into each name (at least 1 share each), then the money left one share
+    at a time on the smallest position while it stays under 1.5x the slice; None when even 1 share each doesn't fit."""
+    k = len(names)
+    slice_ = capital / k
+    qty = [max(1, math.floor(slice_ / p)) for _, p, _ in names]
+    while sum(q * p for q, (_, p, _) in zip(qty, names)) > capital:
+        big = max((i for i in range(k) if qty[i] > 1), key=lambda i: qty[i] * names[i][1], default=None)
+        if big is None:
+            return None
+        qty[big] -= 1
+    while True:
+        left = capital - sum(q * p for q, (_, p, _) in zip(qty, names))
+        order = sorted(range(k), key=lambda i: qty[i] * names[i][1])
+        i = next((i for i in order if names[i][1] <= left and (qty[i] + 1) * names[i][1] <= EVEN_HIGH * slice_), None)
+        if i is None:
+            return qty
+        qty[i] += 1
+
+
+def _even(amounts: list[float]) -> bool:
+    avg = sum(amounts) / len(amounts)
+    return all(EVEN_LOW * avg <= a <= EVEN_HIGH * avg for a in amounts)
+
+
+def _rank_order_one_each(capital: float, top: list[tuple]) -> list[tuple]:
+    out, left = [], capital
+    for t in top:
+        if t[1] <= left:
+            out.append(t)
+            left -= t[1]
+    return out
+
+
+def _best_even(top: list[tuple], k: int, capital: float, limit: int = 200_000):
+    """The even-enough plan of k names with the lowest rank sum (then least money left, then most even): branch and bound
+    over the names one slice can carry, in rank order, pruning branches that can't beat the best found or can't be afforded."""
+    elig = [t for t in top if t[1] <= EVEN_HIGH * capital / k]
+    if len(elig) < k:
+        return None
+    n = len(elig)
+    suffix_min = [min(t[1] for t in elig[i:]) for i in range(n)] + [float("inf")]
+    best = {"key": None, "plan": None}
+    nodes = [0]
+
+    def dfs(i: int, chosen: list, rsum: int, cost: float) -> None:
+        nodes[0] += 1
+        need = k - len(chosen)
+        if need == 0:
+            qty = _fit(chosen, capital)
+            if not qty:
+                return
+            amounts = [q * t[1] for q, t in zip(qty, chosen)]
+            if not _even(amounts):
+                return
+            key = (rsum, capital - sum(amounts), max(amounts) / min(amounts))
+            if best["key"] is None or key < best["key"]:
+                best["key"], best["plan"] = key, (list(chosen), qty)
+            return
+        if n - i < need or nodes[0] > limit:
+            return
+        if best["key"] is not None and rsum + sum(t[2] for t in elig[i:i + need]) > best["key"][0]:
+            return                                        # even the best-ranked rest can't beat the best plan found
+        if cost + need * suffix_min[i] > capital + 1e-9:
+            return                                        # not even one share each of the cheapest rest fits
+        dfs(i + 1, chosen + [elig[i]], rsum + elig[i][2], cost + elig[i][1])
+        dfs(i + 1, chosen, rsum, cost)
+    dfs(0, [], 0, 0.0)
+    return best["plan"]
+
+
+def _best_any(top: list[tuple], k: int, capital: float) -> list[tuple] | None:
+    """k names, best ranks first, that still leave room for one share each of the cheapest of the rest."""
+    names, left = [], capital
+    for i, t in enumerate(top):
+        rest = sorted(p for _, p, _ in top[i + 1:])[: k - len(names) - 1]
+        if len(rest) < k - len(names) - 1:
+            break
+        if t[1] <= left - sum(rest) + 1e-9:
+            names.append(t)
+            left -= t[1]
+        if len(names) == k:
+            return names
+    return None
+
+
+def plan_small(capital: float, top: list[tuple], dp_fee: float | None = None) -> dict:
+    """The whole-share plan of today's top names closest to the tested portfolio: most different shares, then even enough,
+    then the best ranks, then the least money left. `top` is [(symbol, price, rank)] in rank order."""
+    from stock_research import technicals
+    dp_fee = config.DP_FEE if dp_fee is None else dp_fee
+    top = sorted(top, key=lambda t: t[2])
+    empty = {"rows": [], "used": 0.0, "left": capital, "sell_cost": 0.0, "sell_cost_pct": 0.0, "even_enough": False, "why": ""}
+    cheap = min(top, key=lambda t: t[1]) if top else None
+    if cheap is None or capital < cheap[1] - 1e-9:
+        return empty | {"note": (f"Nothing fits yet: the cheapest of today's momentum shares is {cheap[0]} at ₹{cheap[1]:,.2f}, "
+                                 f"which costs more than ₹{capital:,.0f}.") if cheap else "No momentum shares to plan with."}
+    prices = sorted(p for _, p, _ in top)
+    kmax = max(k for k in range(1, len(prices) + 1) if sum(prices[:k]) <= capital + 1e-9)
+    best = None
+    for k in range(kmax, 0, -1):                          # more different shares first
+        found = _best_even(top, k, capital)
+        if found:
+            best = found + (True,)
+            break
+        names = _best_any(top, k, capital)                 # not even enough at this count: still more shares than k-1
+        if names:
+            qty = _fit(names, capital) or [1] * k
+            best = (names, qty, _even([q * t[1] for q, t in zip(qty, names)]))
+            break
+    names, qty, even = best
+    rows = [{"rank": r, "symbol": s, "price": p, "qty": q, "amount": q * p} for q, (s, p, r) in zip(qty, names)]
+    used = sum(r["amount"] for r in rows)
+    sell = sum(dp_fee + technicals.charges_rupees(0, r["amount"]) for r in rows)
+    simple = _rank_order_one_each(capital, top)
+    why = ""
+    if {t[0] for t in simple} != {r["symbol"] for r in rows}:
+        reason = "more shares" if len(rows) > len(simple) else "money more even" if even else "better ranks"
+        why = (f"{len(rows)} shares ({', '.join(r['symbol'] for r in rows)}) rather than {len(simple)} "
+               f"({', '.join(t[0] for t in simple)}): {reason}.")
+    return {"rows": rows, "used": used, "left": capital - used, "sell_cost": sell, "sell_cost_pct": sell / used if used else 0.0,
+            "even_enough": even, "why": why, "note": ""}
