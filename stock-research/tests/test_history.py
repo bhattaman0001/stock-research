@@ -43,3 +43,85 @@ def test_on_a_shared_day_the_apps_own_bars_win():
 def test_load_5m_unchanged_without_history():
     intraday.save_5m("INFY", get=lambda s: _day("2026-12-30", 1600.0))
     pd.testing.assert_frame_equal(intraday.load_5m("INFY"), _day("2026-12-30", 1600.0), check_freq=False)
+
+
+# ---- Task 2: minutes to checked 5-minute bars
+
+NIFTY_TXT = "Epoch,Timestamp,Open,High,Low,Close\n" + "".join(
+    f"0,2021-03-01T{9 + (15 + k) // 60:02d}:{(15 + k) % 60:02d}:00,{100 + k},{100.5 + k},{99.5 + k},{100.2 + k}\n" for k in range(375))
+
+
+def _aeron(day="20210301", sym="INFY", n=375, start_min=16, price=100.0, extra=""):
+    rows = [f"{sym},{day},09:08,1,1,1,1,5,0\n"]                               # pre-open row
+    for k in range(n):
+        m = start_min + k
+        rows.append(f"{sym},{day},{9 + m // 60:02d}:{m % 60:02d},"                 # m minutes after 09:00
+                    f"{price + k},{price + k + 0.5},{price + k - 0.5},{price + k + 0.2},10,0\n")
+    return "".join(rows) + extra
+
+
+def test_nifty_minute_stamps_are_starts():
+    m = history.parse_nifty(NIFTY_TXT)
+    assert m.index[0] == pd.Timestamp("2021-03-01 09:15") and m["open"].iloc[0] == 100
+
+
+def test_aeron_stamps_shift_back_one_minute_and_pre_open_and_1530_go():
+    m = history.parse_aeron(_aeron(n=376))                                     # 09:16 … 15:31 end stamps
+    assert m.index[0] == pd.Timestamp("2021-03-01 09:15") and m["open"].iloc[0] == 100.0
+    assert m.index[-1] == pd.Timestamp("2021-03-01 15:29")
+    assert (m.index.time >= pd.Timestamp("09:15").time()).all()
+
+
+def test_duplicate_minutes_keep_one():
+    dup = _aeron(n=10) + "INFY,20210301,09:16,100,100.5,99.5,100.2,10,0\n"
+    assert history.parse_aeron(dup).index.is_unique
+
+
+def test_five_minute_bars_have_the_right_values():
+    days = history.to_5m(history.parse_nifty(NIFTY_TXT))
+    b = days[date(2021, 3, 1)]
+    assert len(b) == 75 and b.index[0] == pd.Timestamp("2021-03-01 09:15")
+    first = b.iloc[0]
+    assert (first["open"], first["high"], first["low"], first["close"]) == (100, 104.5, 99.5, 104.2)
+
+
+def test_a_short_day_is_left_out():
+    m = history.parse_nifty("Epoch,Timestamp,Open,High,Low,Close\n" + NIFTY_TXT.split("\n", 1)[1].split("\n")[0] + "\n")
+    assert history.to_5m(m) == {}
+
+
+def _days(n, ratio=1.0, start="2021-03-01"):
+    out = {}
+    for d in pd.bdate_range(start, periods=n).date:
+        idx = pd.date_range(f"{d} 09:15", periods=75, freq="5min")
+        out[d] = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0}, index=idx)
+    daily = pd.DataFrame({"close": [100.0 * ratio] * n}, index=pd.to_datetime(list(out)))
+    return out, daily
+
+
+def test_days_matching_the_daily_close_are_kept_as_they_are():
+    days, daily = _days(3)
+    kept, left, stretches = history.align("X", days, daily)
+    assert len(kept) == 3 and left == [] and stretches == []
+
+
+def test_a_steady_ratio_over_3_days_is_scaled_and_reported():
+    days, daily = _days(5, ratio=0.5)                                          # raw prices before a 1:1 bonus
+    kept, left, stretches = history.align("X", days, daily)
+    assert len(kept) == 5 and left == []
+    d0 = min(kept)
+    assert kept[d0]["close"].iloc[-1] == pytest.approx(50.0) and kept[d0]["volume"].iloc[0] == pytest.approx(2000.0)
+    assert stretches == [{"symbol": "X", "from": "2021-03-01", "to": "2021-03-05", "ratio": pytest.approx(0.5), "days": 5}]
+
+
+def test_a_one_off_mismatch_is_left_out():
+    days, daily = _days(5)
+    daily.iloc[2] = 102.0                                                      # 2% off on one day
+    kept, left, _ = history.align("X", days, daily)
+    assert len(kept) == 4 and left == [{"day": "2021-03-03", "reason": "daily_mismatch"}]
+
+
+def test_a_day_without_a_daily_price_is_left_out():
+    days, daily = _days(3)
+    kept, left, _ = history.align("X", days, daily.iloc[:2])
+    assert len(kept) == 2 and left[0]["reason"] == "no_daily"
