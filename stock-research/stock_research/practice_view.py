@@ -183,7 +183,8 @@ def _history_note() -> None:
         left = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in r["left_out"].items()) or "none"
         per = f"{r['period'][0]} to {r['period'][1]}" if r.get("period") else "no days"
         st.caption(f"{names.get(src, src)}: {r['symbols']} symbols, {r['days_kept']:,} days kept ({per}); left out: {left}; "
-                   f"{len(r['splits'])} split stretch{'es' if len(r['splits']) != 1 else ''} scaled to our daily prices. "
+                   f"{len(r['splits'])} stretch{'es' if len(r['splits']) != 1 else ''} put on our daily prices' basis (dividends "
+                   "and splits: our daily prices are adjusted for both, so the bars must be too). "
                    f"Imported {r['at'][:10]}.")
     st.caption("History files come from public GitHub repos whose sources aren't named; each day is checked against our "
                "daily prices and left out if it disagrees. No share bars exist from Mar 2023 to Sep 2026. Personal research "

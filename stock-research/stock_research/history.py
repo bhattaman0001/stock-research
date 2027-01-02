@@ -148,7 +148,8 @@ def to_5m(minutes: pd.DataFrame) -> dict:
 
 
 def align(symbol: str, days: dict, daily: pd.DataFrame) -> tuple[dict, list, list]:
-    """Check each day's last close against our daily close (Yahoo, split-adjusted, with the app's ADJUSTMENTS): within 1%
+    """Check each day's last close against our daily close (Yahoo, adjusted for dividends and splits, plus the app's
+    ADJUSTMENTS): within 1%
     it is kept as it is. Raw bars before a split or bonus differ by one steady ratio: a run of 3+ days whose ratio agrees
     within 0.5% is scaled to the daily prices (prices x ratio, volume / ratio) and reported. Anything else is left out."""
     close = daily["close"].groupby(daily.index.date).last() if daily is not None and not daily.empty else pd.Series(dtype=float)

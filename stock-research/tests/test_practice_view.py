@@ -386,7 +386,7 @@ def test_history_note_shows_each_import():
     _history_run()
     t = _text(_app().run())
     for words in ("Intraday history", "97 symbols", "123,456 days", "2013-01-01 to 2023-02-28", "40 daily mismatch",
-                  "1 split stretch scaled"):
+                  "1 stretch put on our daily prices' basis (dividends and splits"):
         assert words in t, words
 
 
