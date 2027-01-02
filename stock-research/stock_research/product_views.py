@@ -4,13 +4,15 @@ import uuid
 import pandas as pd
 import streamlit as st
 from stock_research import config, fixed_income, storage
-from stock_research.card_view import DECISION_NOTE, _note_decision, render_card  # noqa: F401
+from stock_research.card_view import DECISION_NOTE, _note_decision, render_card, render_mentor_card  # noqa: F401
 from stock_research.sidebar_tools import _slab  # noqa: F401
 
 
 def _listed_view(t: dict) -> None:
     if card := st.session_state.get("cards", {}).get(t.get("symbol")):
-        render_card(card, t["id"])
+        def explain():
+            t["question"] = f"Explain {card['name']}'s card in plain words: what these numbers mean together."
+        render_mentor_card(card, t["id"], on_explain=explain if not t.get("question") else None)
 
 
 def _fund_view(t: dict) -> None:

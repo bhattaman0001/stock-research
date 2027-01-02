@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 
+from tests.test_home import full as full_report
 from stock_research import portfolio
 
 
@@ -62,7 +63,7 @@ def test_the_screen_shows_the_decision_panel_and_quantities_follow_your_capital(
     monkeypatch.setattr(products, "search_funds", lambda q: [])
     monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
     at = AppTest.from_string("from stock_research import app\napp.page_home()", default_timeout=30).run()
-    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("ABC").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("ABC").run(); full_report(at)
     text = " ".join(m.value for m in at.markdown)
     assert not at.exception and any("Should you buy, and how many?" in e.label for e in at.expander) and "When not to sell" not in text
     assert any("Planned for" in c.value for c in at.caption) and at.segmented_control(key="hz_0").value == "medium"

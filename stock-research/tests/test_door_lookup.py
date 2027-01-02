@@ -61,3 +61,58 @@ def test_facts_hold_the_same_numbers_as_the_lines(monkeypatch):
     for line in m["financials"] + m["technicals"] + [m["verdict"]["amount_line"], m["momentum_line"]]:
         for num in re.findall(r"\d[\d,.]*", line):
             assert num in facts, (num, line)
+
+
+# ---- drawing it on the home page (AppTest)
+
+from streamlit.testing.v1 import AppTest
+
+from stock_research import assistant, products, research, tested
+from tests.test_home import SCRIPT, card as home_card
+
+
+@pytest.fixture
+def looked_up(monkeypatch):
+    calls = []
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(products, "search_funds", lambda q: [])
+    monkeypatch.setattr(research, "analyse_listed",
+                        lambda sym, name, kind, info=None, progress=None: calls.append(sym) or home_card(kind) | {"symbol": sym, "name": name})
+    monkeypatch.setattr(tested, "momentum_rank", lambda sym, **k: RANKED)
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.selectbox(key="inv_type").set_value("share").run()
+    at.chat_input(key="chat_input").set_value("RELIANCE").run()
+    return at, calls
+
+
+def _text(at):
+    return " ".join([m.value for m in at.markdown] + [c.value for c in at.caption])
+
+
+def test_lookup_shows_the_mentor_card_by_default(looked_up):
+    at, _ = looked_up
+    t = _text(at)
+    assert not at.exception
+    for part in ("Financials", "Technicals", "rank 12 of 196", "not a licensed advisor"):
+        assert part in t, part
+    assert "Headline 0" not in t                                           # the full card stays behind the switch
+
+
+def test_full_report_switch_shows_todays_card_without_a_new_analysis(looked_up):
+    at, calls = looked_up
+    sc = next(s for s in at.get("button_group") if "Full report" in s.options)
+    sc.set_value("Full report").run()
+    assert "Headline 0" in _text(at) and len(calls) == 1
+
+
+def test_explain_this_card_asks_the_question_path(looked_up):
+    at, _ = looked_up
+    btn = next(b for b in at.button if b.key and b.key.startswith("door1_explain_"))
+    btn.click().run()
+    turns = at.session_state["turns"]
+    assert any(t.get("question", "").startswith("Explain") for t in turns)
+
+
+def test_no_expander_on_the_first_screen_still_holds(looked_up):
+    at, _ = looked_up
+    assert not at.main.expander

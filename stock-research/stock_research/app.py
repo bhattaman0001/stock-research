@@ -264,7 +264,10 @@ def _subject_of(t: dict) -> dict | None:
     if t.get("kind") != "investment":
         return None
     if t.get("view") == "listed" and (c := st.session_state.get("cards", {}).get(t.get("symbol"))):
-        return {"symbol": c["symbol"], "name": c["name"], "sector": c["sector"], "kind": c["kind"], "notes": research.card_lines(c)}
+        from stock_research import card_view, door_lookup            # the mentor card's numbers join the fact sheet, so the check covers them
+        rank = card_view._momentum_rank(c["symbol"], str((c.get("facts") or {}).get("as_of")))
+        return {"symbol": c["symbol"], "name": c["name"], "sector": c["sector"], "kind": c["kind"],
+                "notes": research.card_lines(c) + door_lookup.mentor_card(c, rank)["facts"]}
     if t.get("view") == "fund" and (f := st.session_state.get("funds", {}).get(t.get("fund"))):
         return {"symbol": None, "name": f["name"], "sector": f"Mutual fund, {f['category']}", "kind": assistant.kind_of_fund(f["category"]), "notes": f["notes"]}
     if t.get("view") == "scheme":

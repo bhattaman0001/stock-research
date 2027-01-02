@@ -483,6 +483,46 @@ def _verdict_box(card: dict) -> None:
         _call_box("Long run", ":material/forest:", v)
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _momentum_rank(symbol: str, as_of: str) -> dict | None:
+    """Today's momentum rank, once per share per price day (Door 1); None when the prices can't be scored."""
+    from stock_research import tested
+    try:
+        return tested.momentum_rank(symbol)
+    except Exception:
+        return None
+
+
+def render_mentor_card(card: dict, key=0, on_explain=None) -> None:
+    """Door 1: one calm card (verdict, amount, momentum, financials, technicals) with the mentor one click away and today's
+    full card one switch away. Every number comes from the card; the mentor only explains them."""
+    from stock_research import door_lookup
+    m = door_lookup.mentor_card(card, _momentum_rank(card["symbol"], str((card.get("facts") or {}).get("as_of"))))
+    h, v = m["headline"], m["verdict"]
+    view = st.segmented_control("View", ["Summary", "Full report"], default="Summary", key=f"door1_view_{key}",
+                                label_visibility="collapsed") or "Summary"
+    if view == "Full report":
+        render_card(card, key)
+        return
+    with st.container(border=True):
+        price = f" · ₹{door_lookup._inr(h['price'])}" if h.get("price") else ""
+        st.markdown(f"### {h['symbol']}{price}")
+        st.caption(f"{h['name']}" + (f" · prices as of {h['as_of']}" if h.get("as_of") else ""))
+        st.markdown(f"**:{v['colour']}[{v['call']}]**" + (f" · hold {v['hold']}" if v["hold"] else "")
+                    + (f" · {v['amount_line']}" if v["amount_line"] else ""))
+        st.markdown(m["momentum_line"])
+        left, right = st.columns(2)
+        for col, title, lines, icon in ((left, "Financials", m["financials"], ":material/account_balance:"),
+                                        (right, "Technicals", m["technicals"], ":material/show_chart:")):
+            with col, st.container(border=True, height="stretch"):
+                st.markdown(f"**{title}**")
+                st.markdown("\n".join(f"- {x}" for x in lines) if lines else "Not enough data yet.")
+        if on_explain is not None:
+            st.button("Explain this card", icon=":material/psychology:", key=f"door1_explain_{key}", on_click=on_explain)
+    st.caption("Numbers are worked out by the app's rules; the mentor only explains them. This is research, not advice: "
+               "I am not a licensed advisor.")
+
+
 def _at_a_glance(card: dict) -> None:
     """One friendly sentence for the next few months, then three small tags: the company, the news, the last year."""
     f, setup = card.get("facts") or {}, card.get("setup") or {}

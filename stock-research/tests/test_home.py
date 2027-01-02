@@ -26,6 +26,14 @@ def card(kind="stock"):
     }
 
 
+def full(at):
+    """Door 1 shows the mentor card first; tests of the full card switch every share to "Full report" (Plan 20)."""
+    for s in at.get("button_group"):
+        if "Full report" in (s.options or []) and s.value != "Full report":
+            s.set_value("Full report")
+    return at.run()
+
+
 @pytest.fixture
 def app(monkeypatch):
     monkeypatch.setattr(assistant, "chat_models", lambda: ["qwen2.5:7b-instruct", "gemma4:12b"])
@@ -51,7 +59,7 @@ def test_the_screen_opens_with_one_chat_box_and_every_local_model_listed(app):
 
 def test_a_typed_name_gives_the_full_card_with_two_paths_and_hover_text(app, monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run(); full(app)
     assert not app.exception
     text_ = " ".join(m.value for m in app.markdown)
     assert "Last stored close · 11 Dec 2026" in text_ and "## ₹102.50" in text_ and "company · " in text_ and "news" in text_.lower()
@@ -72,9 +80,9 @@ def test_an_unclear_name_asks_which_one_and_picking_runs_the_analysis(app, monke
     found = [{"symbol": "ITC", "name": "ITC Limited", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"},
              {"symbol": "ITCHOTELS", "name": "ITC Hotels Limited", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}]
     monkeypatch.setattr(market_data, "search_listed", lambda q: found)
-    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("itc ltd").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("itc ltd").run(); full(app)
     assert "Pick the one you mean" in md(app) and not app.metric
-    app.button(key="choice_0_1").click().run()
+    app.button(key="choice_0_1").click().run(); full(app)
     assert not app.exception and "## ₹" in md(app) and "ITC Hotels Limited" in " ".join(s.value for s in app.subheader)
 
 
@@ -82,7 +90,7 @@ def test_an_exact_ticker_skips_the_question(app, monkeypatch):
     found = [{"symbol": "ITC", "name": "ITC Limited", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"},
              {"symbol": "ITCHOTELS", "name": "ITC Hotels", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}]
     monkeypatch.setattr(market_data, "search_listed", lambda q: found)
-    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("itc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("itc").run(); full(app)
     assert "## ₹" in md(app) and "Pick the one" not in md(app)
 
 
@@ -107,7 +115,7 @@ def test_a_failed_search_or_analysis_is_explained_not_a_crash(app, monkeypatch):
 def test_every_query_and_its_answer_stay_on_the_page_like_a_chat(app, monkeypatch):
     for sym in ("AAA", "BBB"):
         monkeypatch.setattr(market_data, "search_listed", lambda q, s=sym: [{"symbol": s, "name": s + " Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-        app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value(sym).run()
+        app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value(sym).run(); full(app)
     assert not app.exception
     assert [m.name for m in app.chat_message] == ["user", "assistant", "user", "assistant"]
     heads = " ".join(s.value for s in app.subheader)
@@ -233,7 +241,7 @@ def test_good_to_know_shows_the_one_concern_that_needs_care(app, monkeypatch):
                                 {"q": "Is the price fair?", "light": "con", "answer": "Near its high.", "help": "", "strength": 1}]}
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: strong | {"symbol": sym, "name": name})
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
-    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run(); full(app)
     text = md(app)
     assert not app.exception and "**Good to know**" in text
     good = next(m.value for m in app.markdown if m.value.startswith("**Good to know**"))
@@ -304,7 +312,7 @@ def test_the_fair_value_and_checklist_sections_draw_for_every_kind_of_value(monk
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None:
                         card(kind) | {"symbol": sym, "name": name, "value": value, "checklists": checks})
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run(); full(at)
     assert not at.exception
     bars = [e.label for e in at.expander]
     assert any(b.startswith(("④ What would famous investors say?", "③ What would famous investors say?")) for b in bars)
@@ -342,7 +350,7 @@ def test_a_share_opens_with_one_verdict_and_no_time_frames(monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | VERDICT_CARD | {"symbol": sym, "name": name})
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run(); full(at)
     text = md(at)
     assert not at.exception and "#### :green[Buy in parts over 3 months" in text and "Hold 5+ years" in text and "30% above it" in text
     assert "52%" in text and "no dividend in the last year" in text and "Business health 80/100" in text
@@ -363,7 +371,7 @@ def test_a_verdict_card_has_no_old_checklist_bar(monkeypatch):
     wait = {"verdict": {**VERDICT_CARD["verdict"], "call": "Wait", "colour": "gray", "hold": "", "timing": None}, "metrics": VERDICT_CARD["metrics"]}
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | wait | {"symbol": sym, "name": name})
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run(); full(at)
     assert not at.exception and "#### :gray[Wait" in md(at) and not at.main.expander and "Before you decide" not in md(at)
     assert "" not in [m.value for m in at.markdown]                                       # no empty line when there is no hold or timing
 
@@ -374,7 +382,7 @@ def test_the_6_month_verdict_comes_before_the_long_run_one(monkeypatch):
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
     monkeypatch.setattr(research, "analyse_listed", lambda sym, name, kind, info=None, progress=None: card(kind) | VERDICT_CARD | {"symbol": sym, "name": name})
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run()
+    at.selectbox(key="inv_type").set_value("share"); at.chat_input(key="chat_input").set_value("abc").run(); full(at)
     text = " ".join(m.value for m in at.markdown)
     assert not at.exception and text.index("Up to 6 months") < text.index("Long run")
     assert ":red[Don't invest]" in text and ":green[Invest]" in text and "better than 40%" in text
