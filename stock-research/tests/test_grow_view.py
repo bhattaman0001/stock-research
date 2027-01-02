@@ -65,3 +65,14 @@ def test_page_never_changes_the_paper_book(monkeypatch):
         monkeypatch.setattr(tested, name, boom)
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     assert not at.exception
+
+
+def test_a_mentor_answer_is_dropped_when_the_amount_changes(monkeypatch):
+    from stock_research import app
+    seen = []
+    monkeypatch.setattr(app, "_question_answer", lambda t, model, subject: seen.append(subject["notes"][2]))
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.button(key="door3_ask").click().run()
+    assert at.session_state["door3_turn"]["about"]
+    at.number_input(key="door3_capital").set_value(1_000_000).run()
+    assert "door3_turn" not in at.session_state                    # the old answer was about another amount

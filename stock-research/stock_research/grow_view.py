@@ -31,9 +31,12 @@ def _paper(frames: dict) -> None:
                f"{_pct(status['ret'])} (Nifty {_pct(status.get('nifty_ret'))}) · next rebalance {status['next_rebalance']}")
 
 
-def _mentor(out: dict, verdict: str) -> None:
+def _mentor(out: dict, verdict: str, capital: float) -> None:
+    about = f"{out['asof']}|{capital:.0f}"               # an answer belongs to one amount and one price day
+    if (st.session_state.get("door3_turn") or {}).get("about", about) != about:
+        del st.session_state["door3_turn"]
     if st.button("Ask the mentor", icon=":material/psychology:", key="door3_ask"):
-        st.session_state["door3_turn"] = {"id": 0, "kind": "door3", "question":
+        st.session_state["door3_turn"] = {"id": 0, "kind": "door3", "about": about, "question":
                                           "Explain these momentum picks in plain words: how momentum works, why these shares, and what to expect."}
     if t := st.session_state.get("door3_turn"):
         from stock_research import app
@@ -64,7 +67,7 @@ def page_grow() -> None:
                                     "Amount": st.column_config.NumberColumn(format="₹%.0f")})
     if out["note"]:
         st.warning(out["note"], icon=":material/info:")
-    _mentor(out, verdict)
+    _mentor(out, verdict, float(capital))
     _paper(frames)
     st.caption("A display of today's momentum list, not an instruction. The app never places orders. This is research, not "
                "advice: I am not a licensed advisor.")

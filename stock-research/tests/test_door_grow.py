@@ -94,3 +94,14 @@ def test_verdict_line_prefers_members_of_each_date_and_flags_uncertain():
 def test_verdict_line_falls_back_and_handles_no_record():
     assert "32.1% a year" in dg.verdict_line({"momentum": REC["momentum"]})
     assert dg.verdict_line({}) == "Not tested yet."
+
+
+def test_verdict_line_with_no_numbers_says_not_tested():
+    empty = {"periods": {"2016–2022": _period(None, None, False), "2023–today": _period(None, None, False)}, "passed": False}
+    assert dg.verdict_line({"momentum_pit": empty}) == "Not tested yet."
+
+
+def test_next_swap_steps_back_over_a_holiday(monkeypatch):
+    from stock_research import config
+    monkeypatch.setattr(config, "MARKET_HOLIDAYS", set(config.MARKET_HOLIDAYS) | {"2027-06-30"})
+    assert dg.next_swap(pd.Timestamp("2027-01-01"))[0] == pd.Timestamp("2027-06-29")

@@ -35,8 +35,11 @@ def _log(style: str, c: dict, now) -> None:
 
 def _mentor(style: str, c: dict, lines: list[str], banner: str) -> None:
     key = f"door2_turn_{style}"
+    about = f"{c['day']}|{c['symbol']}|{c['strategy']}"    # an answer belongs to one card
+    if (st.session_state.get(key) or {}).get("about", about) != about:
+        del st.session_state[key]
     if st.button("Ask the mentor", icon=":material/psychology:", key=f"door2_ask_{style}"):
-        st.session_state[key] = {"id": 0, "kind": "door2", "question":
+        st.session_state[key] = {"id": 0, "kind": "door2", "about": about, "question":
                                  f"Explain this {style} paper plan for {c['symbol']} in plain words: why these numbers, and what would cancel it."}
     if t := st.session_state.get(key):
         from stock_research import app

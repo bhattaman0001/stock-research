@@ -11,7 +11,10 @@ from stock_research import tested
 
 def next_swap(newest: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
     """(the next swap day: last trading day of June or December after `newest`; its scores' cutoff: the 1st of that month)."""
+    from stock_research import config
     day = next(d for d in (tested._last_weekday(y, m) for y in (newest.year, newest.year + 1) for m in (6, 12)) if d > newest)
+    while day.weekday() >= 5 or day.date().isoformat() in config.MARKET_HOLIDAYS:     # the last TRADING day of the month
+        day -= pd.Timedelta(days=1)
     return day, tested.score_cutoff(day)
 
 
@@ -64,5 +67,7 @@ def verdict_line(rec: dict | None = None) -> str:
             continue
         parts.append(f"{name}: {p['cagr'] * 100:.1f}% a year vs the Nifty's {p['nifty_cagr'] * 100:.1f}%"
                      + (" (uncertain: prices missing for some old members)" if p.get("unreliable") else ""))
+    if not parts:
+        return "Not tested yet."
     head = "Beat the Nifty in its 10-year test" if m.get("passed") else "Did not beat the Nifty in its 10-year test"
     return f"{head} — " + "; ".join(parts) + "."

@@ -100,3 +100,14 @@ def test_an_old_2r_plan_is_labelled_1_to_2(monkeypatch):
     assert "Target (1:2)" in labels and "Target (1:3)" not in labels
     box = next(e for e in at.expander if e.label == "How these were worked out")
     assert "entry + 2 × risk" in " ".join(m.value for m in box.markdown)
+
+
+def test_a_mentor_answer_is_dropped_when_the_card_changes(monkeypatch):
+    from stock_research import app
+    monkeypatch.setattr(app, "_question_answer", lambda t, model, subject: None)
+    _book()
+    at = _at(monkeypatch, datetime(2026, 12, 31, 8, 30))
+    at.button(key="door2_ask_intraday").click().run()
+    at.session_state["door2_turn_intraday"]["about"] = "2026-12-30|OTHER|pdh"      # as if asked about another day's card
+    at.run()
+    assert "door2_turn_intraday" not in at.session_state
