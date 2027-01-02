@@ -442,5 +442,18 @@ def test_main_uses_navigation_with_the_look_up_page(monkeypatch):
     monkeypatch.setattr(st, "Page", lambda fn, **k: {"fn": fn} | k)
     monkeypatch.setattr(st, "navigation", lambda pages, **k: got.update(pages=pages, kw=k) or Nav())
     home.main()
-    assert got["ran"] and len(got["pages"]) == 1
-    assert got["pages"][0]["title"] == "Look up a share" and got["pages"][0]["fn"] is home.page_home
+    assert got["ran"] and got["pages"][0]["title"] == "Look up a share" and got["pages"][0]["fn"] is home.page_home
+
+
+def test_main_has_look_up_and_find_a_trade_pages(monkeypatch):
+    import streamlit as st
+    got = {}
+
+    class Nav:
+        def run(self):
+            pass
+    monkeypatch.setattr(st, "set_page_config", lambda **k: None)
+    monkeypatch.setattr(st, "Page", lambda fn, **k: {"fn": fn} | k)
+    monkeypatch.setattr(st, "navigation", lambda pages, **k: got.update(pages=pages) or Nav())
+    home.main()
+    assert [p["title"] for p in got["pages"]] == ["Look up a share", "Find a trade"]

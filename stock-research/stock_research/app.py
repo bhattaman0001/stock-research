@@ -886,8 +886,12 @@ def door_cards() -> None:
             st.markdown(f"**{title}**")
             st.caption(says)
             if flag:
-                st.button("Open", icon=icon, key="door_trade" if flag == "reopen_practice" else "door_grow",
-                          on_click=_door, args=(flag,), width="stretch")
+                page = (st.session_state.get("_pages") or {}).get("trade" if flag == "reopen_practice" else "grow")
+                if page is not None:                     # its own page exists: go there
+                    st.page_link(page, label="Open", icon=icon, width="stretch")
+                else:                                    # until then (or when page_home runs alone): today's screen
+                    st.button("Open", icon=icon, key="door_trade" if flag == "reopen_practice" else "door_grow",
+                              on_click=_door, args=(flag,), width="stretch")
 
 
 def page_home() -> None:
@@ -938,7 +942,11 @@ def page_home() -> None:
 def main() -> None:
     """The app's start: page settings, then the pages. Navigation lives only here, so tests can run page_home() on its own."""
     st.set_page_config(layout="wide", page_title="Stock helper", page_icon=":material/candlestick_chart:")
-    st.navigation([st.Page(page_home, title="Look up a share", icon=":material/search:", default=True)], position="top").run()
+    from stock_research import trade_view
+    pages = {"lookup": st.Page(page_home, title="Look up a share", icon=":material/search:", default=True),
+             "trade": st.Page(trade_view.page_trade, title="Find a trade", icon=":material/swap_vert:")}
+    st.session_state["_pages"] = pages                  # the home doors switch to these pages
+    st.navigation(list(pages.values()), position="top").run()
 
 
 if __name__ == "__main__":      # Streamlit runs this file as __main__ (stock_research/run_dashboard.sh); importing it in tests does not start the app
