@@ -14,8 +14,10 @@ def _card(**over):
             "size": {"line": "Put in ₹40,000 (8%)", "shares": 11},
             "metrics": {"eps_cagr_all": 0.11, "roe": 0.24, "debt_equity": 0.1},
             "value": {"fair": 3300.0}, "flags": ["a", "b"],
-            "snap": {"close": 3412.0, "trend": "up", "sma": {20: 3390.0, 50: 3350.0, 200: 3200.0}, "volatility_pct": 1.4,
-                     "levels": {"support": [{"level": 3320.0, "touches": 3}], "resistance": [{"level": 3560.0, "touches": 2}]}}}
+            "snap": {"close": 3412.0, "trend": "uptrend", "sma": {20: 3390.0, 50: 3350.0, 200: 3200.0}, "volatility_pct": 1.4,
+                     # the real shape (technicals.support_resistance): three zones each side, lowest first
+                     "levels": {"support": [{"level": 3100.0, "touches": 2}, {"level": 3250.0, "touches": 2}, {"level": 3320.0, "touches": 3}],
+                                "resistance": [{"level": 3560.0, "touches": 2}, {"level": 3700.0, "touches": 1}, {"level": 3900.0, "touches": 1}]}}}
     return card | over
 
 
@@ -48,8 +50,9 @@ def test_price_vs_worth_uses_the_apps_own_fair_and_stretched_rules(monkeypatch, 
 
 def test_technicals_include_trend_averages_levels_and_volatility():
     text = " ".join(dl.mentor_card(_card(), RANKED)["technicals"])
-    for part in ("up", "50-day", "200-day", "3,320", "3,560", "1.4%"):
+    for part in ("Trend: uptrend", "50-day", "200-day", "Nearest support ₹3,320", "Nearest resistance ₹3,560", "1.4%"):
         assert part in text, part
+    assert "3,100" not in text and "3,900" not in text
 
 
 def test_missing_values_drop_their_lines():
@@ -130,3 +133,8 @@ def test_explain_this_card_asks_the_question_path(looked_up):
 def test_no_expander_on_the_first_screen_still_holds(looked_up):
     at, _ = looked_up
     assert not at.main.expander
+
+
+def test_a_card_without_a_verdict_says_not_enough_data():
+    m = dl.mentor_card(_card(verdict=None, short=None), RANKED)
+    assert m["verdict"]["call"] == "Not enough data" and "None" not in " ".join(m["facts"])

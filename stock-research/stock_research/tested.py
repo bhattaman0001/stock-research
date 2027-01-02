@@ -233,6 +233,8 @@ def momentum_rank(symbol: str, frames: dict | None = None, asof=None) -> dict:
     out = {"rank": None, "of": len(scores), "in_top": False, "asof": pd.Timestamp(asof).date().isoformat()}
     if symbol not in frames:
         return out | {"status": "not_listed"}
+    if scores.empty:
+        return out | {"status": "not_scored"}
     if symbol not in scores.index:
         return out | {"status": "short_history"}
     rank = list(scores.index).index(symbol) + 1

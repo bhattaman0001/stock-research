@@ -25,6 +25,8 @@ def _momentum(rank: dict | None) -> str:
     if st == "ranked":
         where = "in the top 30" if rank.get("in_top") else "outside the top 30"
         return f"Momentum: rank {rank['rank']} of {rank['of']} — {where} (if the swap were today)"
+    if st == "not_scored":
+        return "Momentum: not scored (the Nifty 200's saved prices aren't ready)"
     if st == "short_history":
         return "Momentum: not scored (too little history)"
     return "Momentum: not scored (not in the Nifty 200 list)"
@@ -62,7 +64,7 @@ def _technicals(card: dict) -> list[str]:
             out.append(f"Price {'above' if close > avg else 'below'} its {n}-day average (₹{_inr(avg)})")
     lv = s.get("levels") or {}
     if lv.get("support"):
-        out.append(f"Nearest support ₹{_inr(lv['support'][0]['level'])}")
+        out.append(f"Nearest support ₹{_inr(lv['support'][-1]['level'])}")       # zones come lowest first: the nearest is last
     if lv.get("resistance"):
         out.append(f"Nearest resistance ₹{_inr(lv['resistance'][0]['level'])}")
     if s.get("volatility_pct") is not None:
@@ -81,7 +83,8 @@ def mentor_card(card: dict, rank: dict | None) -> dict:
     price = (card.get("quote") or {}).get("price") or (card.get("facts") or {}).get("close")
     out = {"headline": {"symbol": card.get("symbol"), "name": card.get("name"), "price": price,
                         "as_of": (card.get("facts") or {}).get("as_of")},
-           "verdict": {"call": act.get("action") or v.get("call"), "colour": act.get("colour") or v.get("colour", "gray"),
+           "verdict": {"call": act.get("action") or v.get("call") or "Not enough data",
+                       "colour": act.get("colour") or v.get("colour", "gray"),
                        "hold": hold, "amount_line": size.get("line", "")},
            "momentum_line": _momentum(rank), "financials": _financials(card), "technicals": _technicals(card)}
     out["facts"] = ([f"Price ₹{_inr(price)}" if price else "", f"Verdict: {out['verdict']['call']}",

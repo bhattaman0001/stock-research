@@ -311,3 +311,9 @@ def test_momentum_rank_scores_once_per_date(monkeypatch):
     tested.momentum_rank("UP", frames=frames)
     tested.momentum_rank("DOWN", frames=frames)
     assert len(calls) == 1
+
+
+def test_momentum_rank_with_nothing_scorable_says_not_scored():
+    tested._RANKS.clear()
+    r = tested.momentum_rank("NEW", frames={"NEW": _trend(0.001, 0.01, seed=4).iloc[-100:]})
+    assert r["status"] == "not_scored"
