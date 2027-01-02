@@ -51,7 +51,7 @@ cd stock-research
 
 | Area | Logic (no Streamlit) | UI |
 |---|---|---|
-| Entry, home search | `app.py` (`page_home()`) | `app.py`, `card_view.py`, `product_views.py`, `report_view.py` |
+| Entry, home search | `app.py` (`main()` holds `st.navigation`; pages call `page_home()`, which tests run directly), `door_lookup.py` (Door 1's mentor card lines) | `app.py`, `card_view.py`, `product_views.py`, `report_view.py` |
 | Dialogs (sidebar) | — | `sidebar_tools.py` (every `@st.dialog`: holdings, swing, practice, IPOs, find investments) |
 | Prices | `market_data.py` (download, `_glitches`, `ADJUSTMENTS`, `_clean`, `load_prices(_many)`) | — |
 | Fundamentals, valuation | `fundamentals.py`, `valuation.py`, `annual_results.py`, `checklists.py` | `report.py` → `report_view.py` |

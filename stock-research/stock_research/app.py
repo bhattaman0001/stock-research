@@ -869,6 +869,27 @@ section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[
 </style>"""
 
 
+DOORS = (("Look up a share", ":material/search:", "Any share: the long-term verdict, financials and technicals, with the "
+           "mentor to explain. Type it in the box below.", None),
+         ("Find a trade", ":material/swap_vert:", "One intraday or swing share with its full plan, on paper.", "reopen_practice"),
+         ("Grow long-term", ":material/trending_up:", "Momentum picks to hold, and the next swap date.", "reopen_swing"))
+
+
+def _door(flag: str) -> None:
+    st.session_state[flag] = True                       # the sidebar opens that screen in this same run
+
+
+def door_cards() -> None:
+    """Home's three doors. Find a trade and Grow long-term open today's Practice and Swing screens until their own pages ship."""
+    for col, (title, icon, says, flag) in zip(st.columns(3), DOORS):
+        with col, st.container(border=True, height="stretch"):
+            st.markdown(f"**{title}**")
+            st.caption(says)
+            if flag:
+                st.button("Open", icon=icon, key="door_trade" if flag == "reopen_practice" else "door_grow",
+                          on_click=_door, args=(flag,), width="stretch")
+
+
 def page_home() -> None:
     from stock_research import reading, storage
     storage.enable_wal()                                # once per file; readers stop waiting for the background writers
@@ -894,6 +915,8 @@ def page_home() -> None:
         from stock_research import sources
         st.caption("Data sources this session (as of the last result shown):")
         st.markdown("  \n".join(sources.lines()))
+    if not _turns() and not st.session_state.get("open_history"):
+        door_cards()                                    # the three doors, until something has been looked up
     rows = _history_rows()
     _history_sidebar(rows)
     prompt = _prompt()
@@ -912,6 +935,11 @@ def page_home() -> None:
             _history_view(r, model)
 
 
-if __name__ == "__main__":      # Streamlit runs this file as __main__ (stock_research/run_dashboard.sh); importing it in tests does not start the app
+def main() -> None:
+    """The app's start: page settings, then the pages. Navigation lives only here, so tests can run page_home() on its own."""
     st.set_page_config(layout="wide", page_title="Stock helper", page_icon=":material/candlestick_chart:")
-    page_home()
+    st.navigation([st.Page(page_home, title="Look up a share", icon=":material/search:", default=True)], position="top").run()
+
+
+if __name__ == "__main__":      # Streamlit runs this file as __main__ (stock_research/run_dashboard.sh); importing it in tests does not start the app
+    main()

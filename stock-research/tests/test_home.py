@@ -406,3 +406,41 @@ def test_a_bond_shows_a_fact_table_with_after_tax_pay_and_maturity(app, monkeypa
     assert facts["Rating"] == "A+ stable · CARE, India Ratings agree" and facts["Pays"] == "10.5% a year · 7.2% after your 30% tax · Monthly"
     assert facts["Until"] == "May 2028 (about 1.4 years)" and facts["vs govt bond"].startswith("+3.3 points before tax · +2.2 after")
     assert "hard to sell" in facts["Selling early"] and "Put in up to ₹20,000" in md(app)
+
+
+# ---- Door 1: the three doors and page navigation (Plan 20)
+
+def test_home_shows_three_door_cards_until_something_is_looked_up(app, monkeypatch):
+    text = md(app)
+    for title in ("Look up a share", "Find a trade", "Grow long-term"):
+        assert title in text, title
+    assert {"door_trade", "door_grow"} <= {b.key for b in app.button}
+    monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
+    app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
+    assert "door_trade" not in {b.key for b in app.button}                 # the doors step aside once there is an answer
+
+
+def test_find_a_trade_door_opens_practice_and_grow_opens_swing(monkeypatch):
+    opened = []
+    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
+    monkeypatch.setattr(home, "_practice_dialog", lambda: opened.append("practice"))
+    monkeypatch.setattr(home, "_swing_dialog", lambda: opened.append("swing"))
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.button(key="door_trade").click().run()
+    at.button(key="door_grow").click().run()
+    assert opened == ["practice", "swing"]
+
+
+def test_main_uses_navigation_with_the_look_up_page(monkeypatch):
+    import streamlit as st
+    got = {}
+
+    class Nav:
+        def run(self):
+            got["ran"] = True
+    monkeypatch.setattr(st, "set_page_config", lambda **k: None)
+    monkeypatch.setattr(st, "Page", lambda fn, **k: {"fn": fn} | k)
+    monkeypatch.setattr(st, "navigation", lambda pages, **k: got.update(pages=pages, kw=k) or Nav())
+    home.main()
+    assert got["ran"] and len(got["pages"]) == 1
+    assert got["pages"][0]["title"] == "Look up a share" and got["pages"][0]["fn"] is home.page_home
