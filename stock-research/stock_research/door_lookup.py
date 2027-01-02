@@ -39,7 +39,11 @@ def _financials(card: dict) -> list[str]:
     if m.get("debt_equity") is not None:
         out.append(f"Debt to equity {m['debt_equity']:.1f}")
     if card.get("value") and (st := valuation.stretch(card["value"])):
-        out.append(f"Price vs worth: {st[1]}")
+        word = ("stretched" if valuation.is_stretched(card["value"]) else "fair" if valuation.is_fair(card["value"])
+                else "a little dear")                 # the app's own fair and stretched rules
+        what = "growth" if st[1] == "growth" else "return on equity"
+        gap = f"{abs(st[0]) * 100:.0f}% {'more' if st[0] >= 0 else 'less'} {what} than it has shown"
+        out.append(f"Price vs worth: {word} (the price assumes {gap})")
     flags = card.get("flags") or []
     out.append(f"{len(flags)} red flag{'s' if len(flags) != 1 else ''}" if flags else "No red flags")
     return out

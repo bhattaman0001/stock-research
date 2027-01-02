@@ -28,10 +28,22 @@ def test_verdict_line_uses_the_action_hold_and_amount(monkeypatch):
 
 
 def test_financials_include_growth_roe_debt_valuation_and_flags(monkeypatch):
-    monkeypatch.setattr(dl.valuation, "stretch", lambda v: (0.03, "fair"))
+    monkeypatch.setattr(dl.valuation, "stretch", lambda v: (0.03, "growth"))       # the real shape: (gap, method)
+    monkeypatch.setattr(dl.valuation, "is_stretched", lambda v: False)
+    monkeypatch.setattr(dl.valuation, "is_fair", lambda v: True)
     text = " ".join(dl.mentor_card(_card(), RANKED)["financials"])
-    for part in ("11%", "24%", "0.1", "fair", "2 red flags"):
+    for part in ("11%", "24%", "0.1", "Price vs worth: fair", "3% more growth than it has shown", "2 red flags"):
         assert part in text, part
+    assert "worth: growth" not in text
+
+
+@pytest.mark.parametrize("fair, stretched, word", [(True, False, "fair"), (False, True, "stretched"), (False, False, "a little dear")])
+def test_price_vs_worth_uses_the_apps_own_fair_and_stretched_rules(monkeypatch, fair, stretched, word):
+    monkeypatch.setattr(dl.valuation, "stretch", lambda v: (0.12, "roe"))
+    monkeypatch.setattr(dl.valuation, "is_fair", lambda v: fair)
+    monkeypatch.setattr(dl.valuation, "is_stretched", lambda v: stretched)
+    text = " ".join(dl.mentor_card(_card(), RANKED)["financials"])
+    assert f"Price vs worth: {word}" in text and "12% more return on equity than it has shown" in text
 
 
 def test_technicals_include_trend_averages_levels_and_volatility():
@@ -55,7 +67,9 @@ def test_momentum_line_for_each_status(rank, words):
 
 
 def test_facts_hold_the_same_numbers_as_the_lines(monkeypatch):
-    monkeypatch.setattr(dl.valuation, "stretch", lambda v: (0.03, "fair"))
+    monkeypatch.setattr(dl.valuation, "stretch", lambda v: (0.03, "growth"))
+    monkeypatch.setattr(dl.valuation, "is_fair", lambda v: True)
+    monkeypatch.setattr(dl.valuation, "is_stretched", lambda v: False)
     m = dl.mentor_card(_card(), RANKED)
     facts = " ".join(m["facts"])
     for line in m["financials"] + m["technicals"] + [m["verdict"]["amount_line"], m["momentum_line"]]:
