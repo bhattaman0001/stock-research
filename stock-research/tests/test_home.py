@@ -456,4 +456,4 @@ def test_main_has_look_up_and_find_a_trade_pages(monkeypatch):
     monkeypatch.setattr(st, "Page", lambda fn, **k: {"fn": fn} | k)
     monkeypatch.setattr(st, "navigation", lambda pages, **k: got.update(pages=pages) or Nav())
     home.main()
-    assert [p["title"] for p in got["pages"]] == ["Look up a share", "Find a trade"]
+    assert [p["title"] for p in got["pages"]] == ["Look up a share", "Find a trade", "Grow long-term"]

@@ -942,9 +942,10 @@ def page_home() -> None:
 def main() -> None:
     """The app's start: page settings, then the pages. Navigation lives only here, so tests can run page_home() on its own."""
     st.set_page_config(layout="wide", page_title="Stock helper", page_icon=":material/candlestick_chart:")
-    from stock_research import trade_view
+    from stock_research import grow_view, trade_view
     pages = {"lookup": st.Page(page_home, title="Look up a share", icon=":material/search:", default=True),
-             "trade": st.Page(trade_view.page_trade, title="Find a trade", icon=":material/swap_vert:")}
+             "trade": st.Page(trade_view.page_trade, title="Find a trade", icon=":material/swap_vert:"),
+             "grow": st.Page(grow_view.page_grow, title="Grow long-term", icon=":material/trending_up:")}
     st.session_state["_pages"] = pages                  # the home doors switch to these pages
     st.navigation(list(pages.values()), position="top").run()
 
