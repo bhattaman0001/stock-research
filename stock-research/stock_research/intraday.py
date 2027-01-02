@@ -424,12 +424,15 @@ def save_5m(symbol: str, get=None) -> int:
 
 def load_5m(symbol: str) -> pd.DataFrame:
     """Every saved 5-minute day of the share, oldest first."""
+    from stock_research import history
     with closing(storage.connect(_SCHEMA_5M)) as conn:
-        rows = conn.execute("SELECT data FROM bars_5m WHERE symbol = ? ORDER BY day", (symbol,)).fetchall()
+        rows = conn.execute("SELECT day, data FROM bars_5m WHERE symbol = ? ORDER BY day", (symbol,)).fetchall()
+    own = {d for d, _ in rows}
+    rows = sorted(rows + [(d, t) for d, t in history.rows(symbol) if d not in own])      # the app's own day wins
     if not rows:
         return pd.DataFrame()
     cols, index, data = None, [], []
-    for (text,) in rows:                                # decode the stored days directly: much faster than pd.read_json per day
+    for _, text in rows:                                # decode the stored days directly: much faster than pd.read_json per day
         d = json.loads(text)
         cols = cols or d["columns"]
         index += d["index"]

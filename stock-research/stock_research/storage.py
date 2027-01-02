@@ -51,7 +51,7 @@ def enable_wal() -> None:
     write while pages read. The mode is stored in the file, so once is enough; every later connection uses it. Back up a
     database with its -wal and -shm files, or with sqlite's .backup, never by copying the .db file alone."""
     config.DATA_DIR.mkdir(exist_ok=True)
-    for path in (config.RESEARCH_DB, config.DB_PATH):
+    for path in (config.RESEARCH_DB, config.DB_PATH, config.BARS_DB):
         with closing(sqlite3.connect(path)) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
 

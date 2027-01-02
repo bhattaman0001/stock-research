@@ -20,6 +20,7 @@ def isolated_query_log(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "BACKGROUND_ANSWERS", False)     # answers written in-line so AppTest sees them in one run
     monkeypatch.setattr(storage, "LOG_FILE", tmp_path / "queries.log")
     monkeypatch.setattr(config, "RESEARCH_DB", tmp_path / "research.db")
+    monkeypatch.setattr(config, "BARS_DB", tmp_path / "bars.db")               # nor the real intraday history
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "prices.db")              # nor the real price store
 
 
