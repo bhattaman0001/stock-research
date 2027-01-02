@@ -113,6 +113,75 @@ EVEN_LOW, EVEN_HIGH = 0.5, 1.5           # "even enough": every position between
 
 
 def _fit(names: list[tuple], capital: float) -> list[int] | None:
+    """Whole-share quantities for these names: the even-enough split that uses the most money, when one exists; else the
+    simple fill below. Targets are position sizes near an equal slice; each name gets the nearest whole number of shares."""
+    k = len(names)
+    slice_ = capital / k
+    prices = [p for _, p, _ in names]
+    if k <= EXACT_UPTO:                                    # few names: search every split exactly (band-pruned)
+        exact = _exact_even(prices, capital)
+        return exact if exact is not None else _fill(names, capital)
+    targets = {slice_ * (1 / 3) ** (i / 40) for i in range(41)} | {q * p for p in prices for q in range(1, 4) if q * p <= slice_ * 1.5}
+    best, best_used = None, -1.0
+    for tgt in sorted(targets, reverse=True):
+        qty = [max(1, round(tgt / p)) for p in prices]
+        for _ in range(4 * k + 8):                       # repair: nudge the worst position one share at a time
+            amounts = [q * p for q, p in zip(qty, prices)]
+            used = sum(amounts)
+            avg = used / k
+            if used > capital + 1e-9:
+                i = max((i for i in range(k) if qty[i] > 1), key=lambda i: amounts[i], default=None)
+                if i is None:
+                    break
+                qty[i] -= 1
+                continue
+            lo = [i for i in range(k) if amounts[i] < EVEN_LOW * avg]
+            hi = [i for i in range(k) if amounts[i] > EVEN_HIGH * avg]
+            if not lo and not hi:
+                if used > best_used:
+                    best, best_used = list(qty), used
+                break
+            if lo:
+                i = min(lo, key=lambda i: amounts[i])
+                if used + prices[i] <= capital + 1e-9:
+                    qty[i] += 1
+                    continue
+            j = max((i for i in range(k) if qty[i] > 1), key=lambda i: amounts[i], default=None)
+            if j is None:
+                break
+            qty[j] -= 1
+    return best if best is not None else _fill(names, capital)
+
+
+EXACT_UPTO = 6                          # up to this many names the even split is found exactly
+
+
+def _exact_even(prices: list[float], capital: float) -> list[int] | None:
+    """The even-enough split using the most money, searched exactly: names priciest first; any branch whose positions
+    already differ by more than 3x (which no even plan allows) is cut."""
+    order = sorted(range(len(prices)), key=lambda i: -prices[i])
+    best = {"qty": None, "used": -1.0}
+
+    def dfs(j: int, qty: dict, used: float, lo: float, hi: float) -> None:
+        if j == len(order):
+            amounts = [qty[i] * prices[i] for i in range(len(prices))]
+            if used > best["used"] and _even(amounts):
+                best["qty"], best["used"] = [qty[i] for i in range(len(prices))], used
+            return
+        i = order[j]
+        p = prices[i]
+        q_lo = 1 if j == 0 else max(1, math.ceil(hi / 3 / p - 1e-9))
+        q_hi = math.floor((capital - used) / p + 1e-9)
+        if j:
+            q_hi = min(q_hi, math.floor(3 * lo / p + 1e-9))
+        for q in range(q_lo, q_hi + 1):
+            pos = q * p
+            dfs(j + 1, qty | {i: q}, used + pos, min(lo, pos), max(hi, pos))
+    dfs(0, {}, 0.0, float("inf"), 0.0)
+    return best["qty"]
+
+
+def _fill(names: list[tuple], capital: float) -> list[int] | None:
     """Whole-share quantities putting about capital/k into each name (at least 1 share each), then the money left one share
     at a time on the smallest position while it stays under 1.5x the slice; None when even 1 share each doesn't fit."""
     k = len(names)

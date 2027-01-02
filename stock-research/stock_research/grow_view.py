@@ -41,7 +41,8 @@ def _mentor(out: dict, verdict: str, capital: float) -> None:
     if t := st.session_state.get("door3_turn"):
         from stock_research import app
         notes = [verdict, f"Next swap {out['next_swap']}; scores use prices to {out['cutoff']}.",
-                 f"{out['n']} shares, ₹{out['per_share']:,.0f} each."] + [
+                 (f"{out['n']} shares, ₹{out.get('used', 0):,.0f} used." if out.get("planner")
+                  else f"{out['n']} shares, ₹{out['per_share']:,.0f} each.")] + ([out["note"]] if out.get("note") else []) + [
                     f"Rank {r['rank']}: {r['symbol']}, 6-month {_pct(r['ret6'])}, 12-month {_pct(r['ret12'])}, "
                     f"price ₹{r['price']:,.2f}, buy {r['qty']}" for r in out["rows"]]
         app._question_answer(t, app.chosen_model(),
@@ -56,7 +57,8 @@ def page_grow() -> None:
     frames = _universe()
     out = door_grow.picks(float(capital), frames)
     st.caption(f"If the swap were today (prices to {out['asof']}) · next swap {out['next_swap']} (scores use prices to "
-               f"{out['cutoff']}). Equal money in each share, held until the next swap.")
+               f"{out['cutoff']}). " + ("Whole shares, money as even as your amount allows, held until the next swap."
+                                         if out.get("planner") else "Equal money in each share, held until the next swap."))
     if out["rows"]:
         st.dataframe(pd.DataFrame([{"Rank": r["rank"], "Share": r["symbol"], "6-month": r["ret6"], "12-month": r["ret12"],
                                     "Price": r["price"], "Shares": r["qty"], "Amount": r["amount"]} for r in out["rows"]]),

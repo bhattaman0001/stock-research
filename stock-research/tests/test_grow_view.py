@@ -113,3 +113,16 @@ def test_fifty_thousand_keeps_todays_behaviour():
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.number_input(key="door3_capital").set_value(50_000).run()
     assert "Closest whole-share version" not in _text(at)
+
+
+def test_planner_caption_and_mentor_notes_describe_the_real_plan(monkeypatch):
+    from stock_research import app
+    notes = []
+    monkeypatch.setattr(app, "chosen_model", lambda: "m")
+    monkeypatch.setattr(app, "_question_answer", lambda t, model, subject: notes.extend(subject["notes"]))
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.number_input(key="door3_capital").set_value(1000).run()
+    assert "Equal money in each share" not in _text(at) and "as even as your amount allows" in _text(at)
+    at.button(key="door3_ask").click().run()
+    joined = " ".join(notes)
+    assert "Closest whole-share version" in joined and "Selling these later costs" in joined and " each." not in joined

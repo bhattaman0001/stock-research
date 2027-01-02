@@ -228,3 +228,29 @@ def test_the_search_matches_brute_force_on_small_amounts(cash):
     got = {r["symbol"] for r in out["rows"]}
     assert len(got) == -key[0] and out["even_enough"] == (not key[1])
     assert sum(r["rank"] for r in out["rows"]) == key[2]
+
+
+# ---- review fixes (Plan 24)
+
+@pytest.mark.parametrize("prices, capital", [((80.2, 350.3, 907.9, 813.7), 2921.0), ((945.5, 377.1, 393.5), 2480.0)])
+def test_fit_finds_an_even_split_when_one_exists(prices, capital):
+    names = [(f"S{i}", p, i + 1) for i, p in enumerate(prices)]
+    qty = dg._fit(names, capital)
+    amounts = [q * p for q, p in zip(qty, prices)]
+    assert sum(amounts) <= capital and dg._even(amounts)
+
+
+def test_fit_never_misses_an_even_split_on_random_small_sets():
+    import itertools
+    import random
+    rng = random.Random(7)
+    for _ in range(400):
+        k = rng.randint(2, 4)
+        prices = [round(rng.uniform(50, 1000), 1) for _ in range(k)]
+        capital = round(rng.uniform(sum(prices), sum(prices) * 4), 0)
+        names = [(f"S{i}", p, i + 1) for i, p in enumerate(prices)]
+        exists = any(sum(q * p for q, p in zip(qs, prices)) <= capital and dg._even([q * p for q, p in zip(qs, prices)])
+                     for qs in itertools.product(range(1, 13), repeat=k))
+        qty = dg._fit(names, capital)
+        if exists:
+            assert qty and dg._even([q * p for q, p in zip(qty, prices)]), (prices, capital)
