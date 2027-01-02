@@ -32,26 +32,37 @@ def picks(capital: float, frames: dict | None = None) -> dict:
     closes = {s: frames[s]["close"][frames[s].index < asof].dropna() for s in scores.index}
     price = {s: float(c.iat[-1]) for s, c in closes.items()}
     order = list(scores.index)
-    n = 0
-    for k in range(min(tested.MOM_TOP, len(order)), 0, -1):       # the largest count whose every pick one share's money can buy
-        if capital / k >= max(price[s] for s in order[:k]):
-            n = k
+    top = order[: tested.MOM_TOP]
+    n = next((k for k in range(len(top), 0, -1) if capital / k >= max(price[s] for s in top[:k])), 0)   # the tested portfolio
+    chosen, affordable = top[:n], False
+    for k in range(len(top), n, -1):     # more shares by skipping the ones one equal slice can't buy (your choice): labelled
+        fit = [s for s in top if price[s] <= capital / k][:k]
+        if len(fit) == k:
+            chosen, n, affordable = fit, k, True
             break
+    skipped = [s for s in top[: top.index(chosen[-1]) + 1] if s not in chosen] if affordable else []
     out = {"asof": newest.date().isoformat(), "next_swap": swap.date().isoformat(), "cutoff": cutoff.date().isoformat(),
-           "n": n, "per_share": capital / n if n else 0.0, "rows": [], "note": ""}
+           "n": n, "per_share": capital / n if n else 0.0, "rows": [], "note": "", "affordable": affordable, "skipped": skipped}
     if not order:
         out["note"] = "The Nifty 200's saved prices aren't ready to score yet."
         return out
     if n == 0:
-        out["note"] = (f"One share of today's top pick ({order[0]}) costs more than ₹{capital:,.0f}, so no portfolio fits this "
-                       "amount.")
+        out["note"] = (f"One share of even the cheapest of today's top {len(top)} costs more than ₹{capital:,.0f}, so no "
+                       "portfolio fits this amount.")
         return out
-    for rank, s in enumerate(order[:n], 1):
+    for s in chosen:
+        rank = order.index(s) + 1
         qty = math.floor(out["per_share"] / price[s])
         out["rows"].append({"rank": rank, "symbol": s, "ret6": _ret(closes[s], 126), "ret12": _ret(closes[s], 252),
                             "price": price[s], "qty": qty, "amount": qty * price[s]})
+    notes = []
+    if affordable:
+        notes.append(f"Not the tested portfolio: to fit ₹{capital:,.0f}, it skips {', '.join(skipped)} (one share costs more "
+                     f"than the ₹{out['per_share']:,.0f} slice) and takes the next-ranked shares instead. The 10-year result "
+                     "above was for the top 30 in exact order.")
     if n < 10:
-        out["note"] = f"With this amount the portfolio holds only {n} shares, so it is less spread out than the tested 30."
+        notes.append(f"With this amount the portfolio holds only {n} shares, so it is less spread out than the tested 30.")
+    out["note"] = " ".join(notes)
     return out
 
 

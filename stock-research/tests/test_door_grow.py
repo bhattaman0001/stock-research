@@ -58,8 +58,8 @@ def test_each_pick_has_rank_returns_price_qty_amount():
 def test_too_little_money_gives_no_picks_and_says_so():
     frames = _frames()
     scores, _ = tested.today_scores(frames)
-    top_price = float(frames[scores.index[0]]["close"].iat[-1])
-    out = dg.picks(top_price * 0.5, frames)
+    cheapest = min(float(frames[s]["close"].iat[-1]) for s in scores.index[:30])
+    out = dg.picks(cheapest * 0.5, frames)                        # not even one share of the cheapest of the 30
     assert out["n"] == 0 and out["rows"] == [] and "costs more than" in out["note"]
 
 
@@ -105,3 +105,23 @@ def test_next_swap_steps_back_over_a_holiday(monkeypatch):
     from stock_research import config
     monkeypatch.setattr(config, "MARKET_HOLIDAYS", set(config.MARKET_HOLIDAYS) | {"2027-06-30"})
     assert dg.next_swap(pd.Timestamp("2027-01-01"))[0] == pd.Timestamp("2027-06-29")
+
+
+# ---- affordable version for small amounts (user's choice)
+
+def test_small_money_skips_unaffordable_picks_and_says_so():
+    frames = _frames()
+    scores, _ = tested.today_scores(frames)
+    price = {s: float(frames[s]["close"].iat[-1]) for s in scores.index}
+    capital = price[scores.index[0]] * 0.5                           # can't buy even one share of the top pick
+    out = dg.picks(capital, frames)
+    assert out["n"] > 0 and out["affordable"] and out["skipped"]
+    per = capital / out["n"]
+    assert all(r["price"] <= per for r in out["rows"]) and scores.index[0] in out["skipped"]
+    assert [r["symbol"] for r in out["rows"]] == [s for s in scores.index if s not in out["skipped"]][: out["n"]]
+    assert "Not the tested portfolio" in out["note"] and scores.index[0] in out["note"]
+
+
+def test_when_the_tested_portfolio_fits_nothing_is_skipped():
+    out = dg.picks(10_000_000.0, _frames())
+    assert out["n"] == 30 and not out["affordable"] and out["skipped"] == []
