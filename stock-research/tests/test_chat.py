@@ -51,6 +51,8 @@ def test_chat_stream_parses_ollama_lines_and_raises_its_errors(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def __iter__(self): return iter(self.lines)
+    from tests.conftest import REAL_LLM
+    monkeypatch.setattr(llm, "chat_stream", REAL_LLM["chat_stream"])       # the real function, with urlopen faked below
     ok = [json.dumps({"message": {"content": "Hi "}}).encode(), b"", json.dumps({"message": {"content": "there"}, "done": True}).encode()]
     monkeypatch.setattr(llm.urllib.request, "urlopen", lambda req, timeout: Resp(ok))
     assert "".join(llm.chat_stream("m", [])) == "Hi there"

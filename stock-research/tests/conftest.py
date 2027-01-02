@@ -1,5 +1,10 @@
 import pytest
 
+from stock_research import llm as _llm
+
+LLM_CALLS = ("chat_json", "chat_stream", "embed", "_call")
+REAL_LLM = {name: getattr(_llm, name) for name in LLM_CALLS}     # for the few tests of llm.py itself, with the network faked
+
 from stock_research import config, storage
 
 
@@ -125,7 +130,8 @@ def no_model_calls(monkeypatch):
     from stock_research import llm
     def offline(*a, **k):
         raise ConnectionError("tests do not call the local model")
-    monkeypatch.setattr(llm, "chat_json", offline, raising=False)
+    for name in LLM_CALLS:                                          # every way llm.py reaches Ollama, even when it is running
+        monkeypatch.setattr(llm, name, offline, raising=False)
 
 
 @pytest.fixture(autouse=True)

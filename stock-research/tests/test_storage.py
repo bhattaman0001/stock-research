@@ -23,3 +23,14 @@ def test_wal_mode_is_on_for_both_databases_and_readers_do_not_wait_for_a_writer(
     assert r.execute("SELECT count(*) FROM t").fetchone()[0] == 0   # old mode: 'database is locked' is possible here
     w.execute("COMMIT")
     r.close(), w.close()
+
+
+def test_tests_never_call_the_local_model():
+    """AGENTS.md: tests never touch the network or the model. Every way llm.py reaches Ollama is blocked by conftest."""
+    import pytest
+    from stock_research import llm
+    for call in (lambda: llm.chat_stream("m", []), lambda: llm.chat_json("m", [], {}), lambda: llm.embed("m", ["x"]),
+                 lambda: llm._call("/api/tags")):
+        with pytest.raises(ConnectionError):
+            r = call()
+            list(r) if r is not None and hasattr(r, "__iter__") and not isinstance(r, (dict, list)) else r
