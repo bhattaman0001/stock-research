@@ -1,3 +1,5 @@
+Read AGENTS.md first: it describes this project, its hard rules and known gotchas.
+
 # Tool usage rules
 
 - When calling `mcp__claude_ai_Claude_Docs__guide`, request only the specific topics the
