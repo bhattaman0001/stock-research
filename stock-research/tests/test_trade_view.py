@@ -82,3 +82,21 @@ def test_the_page_starts_the_daily_swing_settling(monkeypatch):
     monkeypatch.setattr(swing_view, "_settle_daily", lambda: called.append(1))
     _at(monkeypatch, datetime(2026, 12, 31, 18, 0))
     assert called
+
+
+def test_an_old_2r_plan_is_labelled_1_to_2(monkeypatch):
+    import json
+    from contextlib import closing
+    from stock_research import practice
+    _book()
+    with closing(practice._connect()) as conn, conn:            # plans made before Door 2 have no rr: they are 2R
+        for pid, plan in conn.execute("SELECT id, plan FROM practice_plans WHERE kind='intraday'").fetchall():
+            p = json.loads(plan)
+            p.pop("rr")
+            p["target"] = round(p["level"] + 2 * (p["level"] - p["stop"]), 2) if p.get("level") is not None else None
+            conn.execute("UPDATE practice_plans SET plan = ? WHERE id = ?", (json.dumps(p), pid))
+    at = _at(monkeypatch, datetime(2026, 12, 31, 8, 30))
+    labels = {m.label for m in at.metric}
+    assert "Target (1:2)" in labels and "Target (1:3)" not in labels
+    box = next(e for e in at.expander if e.label == "How these were worked out")
+    assert "entry + 2 × risk" in " ".join(m.value for m in box.markdown)

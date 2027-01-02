@@ -13,7 +13,7 @@ def _metrics(c: dict, style: str) -> None:
     max_loss = c["qty"] * risk + cost(c["qty"] * c["entry"], c["qty"] * c["stop"])
     with st.container(horizontal=True):
         for label, value in (("Entry", f"₹{c['entry']:,.2f}"), ("Stop", f"₹{c['stop']:,.2f}"),
-                             ("Target (1:3)", f"₹{c['target']:,.2f}"), ("Qty", f"{c['qty']:,}"), ("Max loss", f"₹{max_loss:,.0f}")):
+                             (f"Target (1:{c['rr']:g})", f"₹{c['target']:,.2f}"), ("Qty", f"{c['qty']:,}"), ("Max loss", f"₹{max_loss:,.0f}")):
             st.metric(label, value, border=True)
 
 
