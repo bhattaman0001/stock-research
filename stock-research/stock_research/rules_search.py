@@ -9,7 +9,7 @@ from datetime import date, datetime
 import numpy as np
 import pandas as pd
 
-from stock_research import intraday, practice, reversals
+from stock_research import history, intraday, practice, reversals
 
 CHANGES = ("rr3", "morning", "orb30", "breakeven", "nifty_dir", "vix_skip", "best_only")
 NEW = ("boll", "rsi", "candle", "pairs")
@@ -202,7 +202,7 @@ def run(symbols: list[str], bars_fn=None, daily_fn=None, capital: float | None =
     else:
         verdict = "passed: " + ", ".join(passed) if passed else "nothing passed"
     out = {"breakdown": bd_choose, "base": {k: _part_stats(base, p[k]) for k in p}, "changes": changes, "combined": combined,
-           "new": new, "verdict": verdict, "days": len(days),
+           "new": new, "verdict": verdict, "days": len(days), "periods": history.periods(days),
            "parts": {k: [v[0].isoformat(), v[-1].isoformat()] if v else None for k, v in p.items()},
            "at": datetime.now().isoformat(timespec="seconds")}
     with closing(practice._connect()) as conn, conn:

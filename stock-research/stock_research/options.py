@@ -152,7 +152,8 @@ def estimated_test(bars: pd.DataFrame | None = None, daily: pd.DataFrame | None 
                 sample.append({"day": day.isoformat(), **s, **t})
     split = days[len(days) // 2] if days else None
     st = practice._stats(rows, split)
-    out = st | {"verdict": practice._judge(st, None), "days": len(days), "split_day": split.isoformat() if split else None,
+    from stock_research import history
+    out = st | {"verdict": practice._judge(st, None), "days": len(days), "periods": history.periods(days), "split_day": split.isoformat() if split else None,
                 "skipped": len(skipped), "per_day": per_day, "sample": sample}
     with closing(storage.connect(_SCHEMA)) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO options_stats VALUES ('estimated', ?, ?)",

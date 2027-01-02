@@ -100,3 +100,9 @@ def test_run_saves_and_record_returns_it(monkeypatch):
     assert set(out["groups"]) == {"picker", "random", "all", "off_range", "off_setup", "off_turnover", "off_sector"}
     assert out["groups"]["all"]["trades"] == 4 * 3 * len(intraday.STRATEGIES)
     assert pt.record()["days"] == 3
+
+
+def test_the_picker_chooses_only_among_shares_with_bars_that_day():
+    frames = {"A": _daily(1, turnover=9), "B": _daily(2, turnover=5)}
+    d = date(2026, 12, 31)
+    assert pt.choose(frames, {"A": "x", "B": "y"}, [d], n=1, avail={d: ["B"]}) == {d: ["B"]}

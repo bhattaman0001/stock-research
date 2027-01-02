@@ -9,7 +9,7 @@ from datetime import date, datetime, time
 
 import pandas as pd
 
-from stock_research import intraday, practice
+from stock_research import history, intraday, practice
 
 SEED, DRAWS, PICKS = 17, 200, 3
 MIN_DAYS, MIN_TRADES, BEAT, HURT = 40, 100, 0.8, 0.02
@@ -51,10 +51,13 @@ def results(loaded: list[tuple], capital: float) -> dict[tuple, list[float]]:
 
 
 def choose(frames: dict[str, pd.DataFrame], sectors: dict[str, str], days: list[date], n: int = PICKS,
-           off: str | None = None) -> dict[date, list[str]]:
-    """What the picker would have chosen each morning, from daily prices before that day only."""
-    return {d: intraday.pick({s: practice._before(f, d) for s, f in frames.items()}, sectors, n=n,
-                             now=datetime.combine(d, time(9, 0)), off=off) for d in days}
+           off: str | None = None, avail: dict | None = None) -> dict[date, list[str]]:
+    """What the picker would have chosen each morning, from daily prices before that day only; with `avail`, only among
+    the shares that have 5-minute bars that day (the list of that time, not today's)."""
+    def pool(d):
+        keep = set(avail.get(d, [])) if avail is not None else None
+        return {s: practice._before(f, d) for s, f in frames.items() if keep is None or s in keep}
+    return {d: intraday.pick(pool(d), sectors, n=n, now=datetime.combine(d, time(9, 0)), off=off) for d in days}
 
 
 def draws(avail: dict[date, list[str]], sectors: dict[str, str], n_draws: int = DRAWS, k: int = PICKS) -> list[dict]:
@@ -134,16 +137,16 @@ def run(symbols: list[str], sectors: dict[str, str], bars_fn=None, daily_fn=None
     for d, s in res:
         avail.setdefault(d, []).append(s)
     days = sorted(avail)
-    picked = gather(res, choose(frames, sectors, days))
+    picked = gather(res, choose(frames, sectors, days, avail=avail))
     draw_rows = [gather(res, c) for c in draws(avail, sectors, n_draws)]
     groups = {"picker": stats(picked), "all": stats(gather(res, avail))}
     draw_stats = [stats(rows) for rows in draw_rows]
     groups["random"] = {k: statistics.median(v) if (v := [s[k] for s in draw_stats if s[k] is not None]) else None
                         for k in ("avg_r", "trades", "win_rate")}
     for r in intraday.PICK_RULES:
-        groups[f"off_{r}"] = stats(gather(res, choose(frames, sectors, days, off=r)))
+        groups[f"off_{r}"] = stats(gather(res, choose(frames, sectors, days, off=r, avail=avail)))
     out = judge(picked, draw_rows, days) | {
-        "groups": groups, "days": len(days), "draws": n_draws, "at": datetime.now().isoformat(timespec="seconds"),
+        "groups": groups, "days": len(days), "periods": history.periods(days), "draws": n_draws, "at": datetime.now().isoformat(timespec="seconds"),
         "hurts": hurts({k: v["avg_r"] for k, v in groups.items()})}
     with closing(practice._connect()) as conn, conn:
         conn.execute(_SCHEMA)

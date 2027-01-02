@@ -68,6 +68,22 @@ def load(symbol: str) -> pd.DataFrame:
     return pd.DataFrame(data, columns=cols, index=pd.to_datetime(index)).astype(float).sort_index()
 
 
+def periods(days) -> list[list[str]]:
+    """The stretches of days actually used, split wherever more than a week is missing: [[first, last], ...]."""
+    out = []
+    for d in sorted(set(days)):
+        if out and (d - date.fromisoformat(out[-1][1])).days <= 7:
+            out[-1][1] = d.isoformat()
+        else:
+            out.append([d.isoformat(), d.isoformat()])
+    return out
+
+
+def test_symbols(base: list[str]) -> list[str]:
+    """The shares an intraday test runs on: today's list plus every share held only in the history (indices stay out)."""
+    return sorted(set(base) | {s for s in symbols() if not s.startswith("^")})
+
+
 def symbols() -> list[str]:
     if not config.BARS_DB.exists():
         return []

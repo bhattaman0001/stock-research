@@ -206,23 +206,26 @@ def tested_start() -> bool:
 
 def course_start() -> bool:
     """The course-ideas intraday test on the Nifty 100, in the background."""
-    from stock_research import practice, scanner
-    return _start("course", lambda **k: practice.course_test([m["symbol"] for m in scanner.members("nifty100")]))
+    from stock_research import history, practice, scanner
+    return _start("course", lambda **k: practice.course_test(history.test_symbols([m["symbol"] for m in scanner.members("nifty100")])))
 
 
 def picker_start() -> bool:
     """The intraday picker test on the Nifty 100's saved 5-minute prices, in the background."""
-    from stock_research import picker_test, scanner
-    members = scanner.members("nifty100")
-    return _start("picker", lambda **k: picker_test.run([m["symbol"] for m in members],
-                                                        {m["symbol"]: m["industry"] for m in members}))
+    from stock_research import history, picker_test, scanner
+
+    def job(**k):                                        # the member list is read inside the job: a failed fetch is its error
+        members = scanner.members("nifty100")
+        return picker_test.run(history.test_symbols([m["symbol"] for m in members]),
+                               {m["symbol"]: m["industry"] for m in members})
+    return _start("picker", job)
 
 
 def search_start() -> bool:
     """The intraday rules search on the Nifty 100's saved 5-minute prices, in the background; the member list is read inside
     the job, so a failed fetch shows as the job's error, not on the page."""
-    from stock_research import rules_search, scanner
-    return _start("search", lambda **k: rules_search.run([m["symbol"] for m in scanner.members("nifty100")]))
+    from stock_research import history, rules_search, scanner
+    return _start("search", lambda **k: rules_search.run(history.test_symbols([m["symbol"] for m in scanner.members("nifty100")])))
 
 
 def options_start() -> bool:

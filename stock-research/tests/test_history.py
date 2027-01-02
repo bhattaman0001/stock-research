@@ -176,3 +176,23 @@ def test_import_saves_kept_days_under_current_names_and_writes_a_report(monkeypa
     rep = history.import_source("shares", files)
     assert history.symbols() == ["TATACONSUM"] and rep["symbols"] == 1 and rep["days_kept"] == 1
     assert rep["left_out"] == {} and history.runs()[0]["source"] == "shares"
+
+
+# ---- Task 4: history days in the tests
+
+def test_periods_split_at_gaps_longer_than_a_week():
+    days = [date(2023, 2, 27), date(2023, 2, 28), date(2026, 10, 5), date(2026, 10, 6)]
+    assert history.periods(days) == [["2023-02-27", "2023-02-28"], ["2026-10-05", "2026-10-06"]]
+    assert history.periods([]) == []
+
+
+def test_jobs_include_shares_that_exist_only_in_the_history(monkeypatch):
+    from stock_research import scanner, swing_jobs
+    got = {}
+    monkeypatch.setattr(scanner, "members", lambda k: [{"symbol": "INFY", "industry": "IT"}])
+    monkeypatch.setattr(history, "symbols", lambda: ["INFY", "HDFC", "^NSEI"])
+    monkeypatch.setattr(swing_jobs, "_start", lambda kind, fn, **k: got.setdefault(kind, fn) and True)
+    assert history.test_symbols(["INFY"]) == ["HDFC", "INFY"]                  # index symbols stay out
+    for start in (swing_jobs.picker_start, swing_jobs.search_start, swing_jobs.course_start):
+        start()
+    assert set(got) == {"picker", "search", "course"}

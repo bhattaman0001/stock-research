@@ -607,7 +607,8 @@ def course_test(symbols: list[str], bars_fn=None, daily_fn=None, nifty=None, cap
     runs = {run: {k: _stats(v, split) for k, v in per.items()} for run, per in found.items()}
     verdict = {run: {k: _judge(runs[run][k], None if run == "shorts" else runs["baseline"][k]) for k in intraday.STRATEGIES}
                for run in JUDGED}
-    out = {"runs": runs, "verdict": verdict, "days": len(days), "split_day": split.isoformat() if split else None,
+    from stock_research import history
+    out = {"runs": runs, "verdict": verdict, "days": len(days), "periods": history.periods(days), "split_day": split.isoformat() if split else None,
            "symbols": len(symbols), "failed": failed}
     with closing(storage.connect(_COURSE_SCHEMA)) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO practice_course_test VALUES ('result', ?, ?)",
