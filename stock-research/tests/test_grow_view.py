@@ -86,3 +86,30 @@ def test_the_grow_mentor_uses_the_installed_model(monkeypatch):
     at = AppTest.from_string(SCRIPT, default_timeout=30).run()
     at.button(key="door3_ask").click().run()
     assert used and used[-1] == "gemma4:12b"
+
+
+# ---- the small-amount planner on the page (Plan 24)
+
+def test_ten_rupees_says_nothing_fits_yet():
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.number_input(key="door3_capital").set_value(10).run()
+    assert not at.exception and "Nothing fits yet" in _text(at) and not [d for d in at.dataframe if "Rank" in d.value.columns]
+
+
+def test_a_thousand_shows_the_plan_label_costs_and_table():
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.number_input(key="door3_capital").set_value(1000).run()
+    t = _text(at)
+    assert "Closest whole-share version of the tested portfolio" in t and "Selling these later costs about" in t
+    assert any("Rank" in d.value.columns for d in at.dataframe)
+
+
+def test_the_box_accepts_ten_rupees():
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    assert at.number_input(key="door3_capital").min == 10
+
+
+def test_fifty_thousand_keeps_todays_behaviour():
+    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
+    at.number_input(key="door3_capital").set_value(50_000).run()
+    assert "Closest whole-share version" not in _text(at)

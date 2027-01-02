@@ -52,7 +52,7 @@ def page_grow() -> None:
     st.title("Grow long-term", icon=":material/trending_up:")
     verdict = door_grow.verdict_line()
     st.info(verdict, icon=":material/fact_check:")
-    capital = st.number_input("Money to invest (₹)", min_value=10_000, step=10_000, value=100_000, key="door3_capital")
+    capital = st.number_input("Money to invest (₹)", min_value=10, step=100, value=100_000, key="door3_capital")
     frames = _universe()
     out = door_grow.picks(float(capital), frames)
     st.caption(f"If the swap were today (prices to {out['asof']}) · next swap {out['next_swap']} (scores use prices to "
