@@ -53,6 +53,7 @@ MODEL_HORIZON = "medium"               # short | medium | long
 
 # ---- Local model (Ollama) and research store ----
 RESEARCH_DB = DATA_DIR / "research.db"
+PRACTICE_RR = 3.0                                       # new intraday practice plans aim for 1:3 (Door 2); every test and backtest keeps 2R
 FILINGS_DIR = DATA_DIR / "filings"                     # drop PDFs in data/filings/<SYMBOL>/
 VECTOR_DIR = DATA_DIR / "vectors"                       # LanceDB: the embedded vector database for retrieval (free, a folder of files)
 # Official documents fetched per share for retrieval: NSE filings (results, investor presentations, concall transcripts, annual report).

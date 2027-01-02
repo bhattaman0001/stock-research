@@ -60,7 +60,7 @@ def _atr(daily: pd.DataFrame, n: int = 14) -> float:
     return float(tr.tail(n).mean())
 
 
-def plans(symbol: str, daily: pd.DataFrame, capital: float, shorts: bool = False) -> list[dict]:
+def plans(symbol: str, daily: pd.DataFrame, capital: float, shorts: bool = False, rr: float = RR) -> list[dict]:
     """One plan per strategy for the next session, from daily bars up to the last close; with shorts, the six mirror shorts too."""
     last, atr = daily.iloc[-1], _atr(daily)
     h, lo, c = float(last["high"]), float(last["low"]), float(last["close"])
@@ -68,7 +68,7 @@ def plans(symbol: str, daily: pd.DataFrame, capital: float, shorts: bool = False
     narrow = bool(rng.iloc[-1] < rng.iloc[-7:-1].min()) or bool(h < daily["high"].iloc[-2] and lo > daily["low"].iloc[-2])
     pp = (h + lo + c) / 3
     s1 = 2 * pp - h
-    base = {"symbol": symbol, "capital": capital, "risk": RISK, "atr": atr, "prev_close": c, "side": "long"}
+    base = {"symbol": symbol, "capital": capital, "risk": RISK, "atr": atr, "prev_close": c, "side": "long", "rr": rr}
     out = [base | {"strategy": "orb", "kind": "orb", "not_before": ORB_END},
            base | {"strategy": "pdh", "kind": "above", "level": h, "stop": round(max(lo, h - 0.5 * atr), 2), "not_before": "09:15"},
            base | {"strategy": "vwap", "kind": "vwap", "not_before": VWAP_FROM},
@@ -91,7 +91,7 @@ def plans(symbol: str, daily: pd.DataFrame, capital: float, shorts: bool = False
         if p.get("level") is not None:                  # a fixed entry: show its numbers before the open
             risk = abs(p["level"] - p["stop"])
             sign = 1 if p["side"] == "long" else -1
-            p["target"] = round(p["level"] + sign * RR * risk, 2) if risk > 0 else None
+            p["target"] = round(p["level"] + sign * p["rr"] * risk, 2) if risk > 0 else None
             p["qty"] = _qty(p["level"], risk, capital)
     return out
 

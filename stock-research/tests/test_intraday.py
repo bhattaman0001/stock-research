@@ -412,3 +412,13 @@ def test_orb30_uses_the_first_30_minutes_as_the_range():
     p = _plan("orb") | {"not_before": "09:45"}
     r = it.replay(p, _bars(path), prev_close=100.0)
     assert r["entry_time"] == "09:45" and r["entry"] == pytest.approx(101.0 * (1 + it.SLIPPAGE))   # above 9:15-9:44's high
+
+
+# ---- Door 2: 3R practice plans (Plan 21)
+
+def test_plans_rr_sets_the_target():
+    d = _daily(last={"high": 103.0})
+    p3 = next(p for p in it.plans("ABC", d, 1_000_000, rr=3.0) if p["strategy"] == "pdh")
+    assert p3["rr"] == 3.0 and p3["target"] == round(p3["level"] + 3 * (p3["level"] - p3["stop"]), 2)
+    p2 = _plan("pdh", d)
+    assert p2["rr"] == 2.0 and p2["target"] == round(p2["level"] + 2 * (p2["level"] - p2["stop"]), 2)

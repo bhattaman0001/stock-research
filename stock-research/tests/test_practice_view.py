@@ -344,3 +344,15 @@ def test_search_with_too_few_days_shows_not_enough_days_and_readable_names():
     assert not at.exception and "Not enough days yet (2 days" in _text(at)
     from stock_research import practice_view as pv
     assert pv._verdict_text("passed: boll, combined") == "Passed: Bollinger Band reversal, Combined version"
+
+
+# ---- Door 2: the Scoreboard keeps 2R and 3R apart (Plan 21)
+
+def test_scoreboard_shows_rr_and_the_divider_caption(monkeypatch):
+    rows = [{"kind": "intraday", "strategy": "pdh", "rr": rr, "plans": 1, "triggered": 1, "trades": 1, "win_pct": 1.0,
+             "avg_r": 1.0, "worst_r": 1.0, "kept_pct": 1.0, "pnl": 100.0, "judge": "too few trades to judge"} for rr in (2.0, 3.0)]
+    monkeypatch.setattr(practice, "scoreboard", lambda: rows)
+    at = _app().run()
+    df = next(d.value for d in at.dataframe if "R:R" in d.value.columns)
+    assert list(df["R:R"]) == ["2R", "3R"]
+    assert "2R and 3R results are kept apart: 3R targets began with Door 2." in _text(at)

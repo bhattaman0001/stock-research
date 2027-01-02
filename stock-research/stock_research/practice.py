@@ -8,7 +8,7 @@ from datetime import date, datetime, time
 
 import pandas as pd
 
-from stock_research import intraday, storage
+from stock_research import config, intraday, storage
 
 OPEN, CLOSE = time(9, 15), time(15, 30)
 MONTH_DAYS, MIN_JUDGE, SENSIBLE_TRADES = 30, 20, 15
@@ -48,7 +48,7 @@ def plan_day(day: date, intraday_syms: list[str], swing_syms: list[str], daily_f
         nifty = pd.Series(dtype=float)                     # no Nifty prices: the trend is 'mixed', trend experiments sit out
     for sym in intraday_syms:
         prior = _before(daily_fn(sym), day)
-        for p in intraday.plans(sym, prior, capital):
+        for p in intraday.plans(sym, prior, capital, rr=config.PRACTICE_RR):     # new practice plans aim for 3R (Door 2)
             rows.append(("intraday", sym, p["strategy"], p))
         try:                                                # an experiment can never stop the main plans
             rows += [("experiment", sym, key, p) for key, p in _experiments(sym, prior, nifty, capital)]
@@ -219,7 +219,7 @@ def settle(now: datetime | None = None, bars_fn=None, daily_fn=None, refresh_fn=
             if p["kind"] == "experiment":
                 res = _replay_experiment(p, b, day, bars_fn)
             else:
-                res = intraday.replay(p["plan"], b, p["plan"]["prev_close"])
+                res = intraday.replay(p["plan"], b, p["plan"]["prev_close"], tweak={"rr": p["plan"].get("rr", intraday.RR)})
             if res["status"] == "no_data" and (now.date() - day).days > NO_PRICES_AFTER:
                 res["status"] = "no_prices"
         else:
@@ -264,13 +264,14 @@ def scoreboard() -> list[dict]:
     out = []
     every = plans()
     for kind, keys in (("intraday", intraday.STRATEGIES), ("swing", ("rsi2",) + tuple(ss.STRATEGIES)), ("experiment", EXPERIMENTS)):
-        for key in keys:
-            ps = [p for p in every if p["kind"] == kind and p["strategy"] == key]
+        for key, rr in ((k, r) for k in keys for r in sorted({p["plan"].get("rr", intraday.RR) for p in every
+                                                              if p["kind"] == kind and p["strategy"] == k} or {intraday.RR})):
+            ps = [p for p in every if p["kind"] == kind and p["strategy"] == key and p["plan"].get("rr", intraday.RR) == rr]
             if (kind == "swing" and key != "rsi2" or kind == "experiment") and not ps:
                 continue                                 # the old six show only where they have practice history
             closed = [p["result"] for p in ps if p["status"] in CLOSED]
             rs = [r["r"] for r in closed if r.get("r") is not None]
-            out.append({"kind": kind, "strategy": key, "plans": len(ps),
+            out.append({"kind": kind, "strategy": key, "rr": rr, "plans": len(ps),
                         "triggered": sum(1 for p in ps if (p["result"] or {}).get("entry") is not None),
                         "trades": len(closed), "win_pct": sum(r["pnl"] > 0 for r in closed) / len(closed) if closed else None,
                         "avg_r": sum(rs) / len(rs) if rs else None, "worst_r": min(rs) if rs else None,

@@ -1,5 +1,6 @@
 """The daily practice plan: picks, the practice book, scoreboard and month review."""
 
+import json
 from datetime import datetime
 
 import numpy as np
@@ -490,3 +491,52 @@ def test_pick_off_turnover_breaks_ties_by_symbol():
 def test_pick_rejects_an_unknown_off():
     with pytest.raises(ValueError):
         it.pick({"A": _daily(1)}, {"A": "x"}, now=NOW9, off="colour")
+
+
+# ---- Door 2: 3R on new intraday practice plans, the Scoreboard split by R:R (Plan 21)
+
+def test_plan_day_gives_intraday_plans_3r_and_experiments_2r():
+    from stock_research import config
+    _book()
+    ps = practice.plans(DAY)
+    assert all(p["plan"]["rr"] == config.PRACTICE_RR for p in ps if p["kind"] == "intraday")
+    assert all(p["plan"].get("rr", 2.0) == 2.0 for p in ps if p["kind"] == "experiment")
+
+
+def test_settle_uses_the_plans_rr(monkeypatch):
+    _, daily = _book()
+    seen = []
+    real = it.replay
+    monkeypatch.setattr(it, "replay", lambda plan, b, pc, **k: seen.append((plan.get("rr"), (k.get("tweak") or {}).get("rr"))) or real(plan, b, pc, **k))
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    assert (3.0, 3.0) in seen and all((t or it.RR) == (p or it.RR) for p, t in seen)   # no rr given means 2R
+
+
+def test_an_old_plan_without_rr_settles_at_2r(monkeypatch):
+    _, daily = _book()
+    from contextlib import closing
+    with closing(practice._connect()) as conn, conn:           # make one saved plan look like an old one
+        pid, plan = next((r[0], json.loads(r[1])) for r in conn.execute("SELECT id, plan FROM practice_plans WHERE kind='intraday'"))
+        plan.pop("rr")
+        conn.execute("UPDATE practice_plans SET plan = ? WHERE id = ?", (json.dumps(plan), pid))
+    seen = []
+    real = it.replay
+
+    def spy(plan, b, pc, **k):
+        seen.append((plan.get("rr"), (k.get("tweak") or {}).get("rr")))
+        return real(plan, b, pc, **k)
+    monkeypatch.setattr(it, "replay", spy)
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    assert (None, it.RR) in seen
+
+
+def test_scoreboard_keeps_2r_and_3r_apart():
+    _, daily = _book()
+    practice.settle(now=datetime(2026, 12, 31, 18, 0), bars_fn=_bars_fn, daily_fn=lambda s: daily[s])
+    from contextlib import closing
+    with closing(practice._connect()) as conn, conn:            # one orb plan becomes an old 2R plan
+        pid, plan = next((r[0], json.loads(r[1])) for r in conn.execute("SELECT id, plan FROM practice_plans WHERE kind='intraday' AND strategy='orb'"))
+        plan.pop("rr")
+        conn.execute("UPDATE practice_plans SET plan = ? WHERE id = ?", (json.dumps(plan), pid))
+    rows = [r for r in practice.scoreboard() if r["kind"] == "intraday" and r["strategy"] == "orb"]
+    assert sorted(r["rr"] for r in rows) == [2.0, 3.0] and sum(r["plans"] for r in rows) == 3

@@ -125,7 +125,7 @@ def _scoreboard() -> None:
     board = [r for r in every if r["kind"] != "experiment"]
     st.dataframe(pd.DataFrame([{
         "Type": r["kind"].title(), "Strategy": practice.strategy_name(r["kind"], r["strategy"]),
-        "Plans": r["plans"], "Entered": r["triggered"], "Closed trades": r["trades"], "Win %": r["win_pct"],
+        "R:R": f"{r.get('rr', 2.0):g}R", "Plans": r["plans"], "Entered": r["triggered"], "Closed trades": r["trades"], "Win %": r["win_pct"],
         "Average R": r["avg_r"], "Worst R": r["worst_r"], "Kept to plan %": r["kept_pct"], "Result ₹": r["pnl"],
         "60-day test (avg R)": (replay.get(r["strategy"]) or {}).get("avg_r") if r["kind"] == "intraday" else None,
         "Judge": r["judge"]} for r in board]), placeholder="", hide_index=True, width="stretch",
@@ -135,7 +135,8 @@ def _scoreboard() -> None:
                        "60-day test (avg R)": st.column_config.NumberColumn(format="%.2f"),
                        "Result ₹": st.column_config.NumberColumn(format="₹%.0f")})
     st.caption("R = the result divided by the money the plan risked: +2 R is a full target, about −1 R a stop. Average R after "
-               f"charges is what matters. Under {practice.MIN_JUDGE} closed trades a strategy is too few trades to judge.")
+               f"charges is what matters. Under {practice.MIN_JUDGE} closed trades a strategy is too few trades to judge. "
+               "2R and 3R results are kept apart: 3R targets began with Door 2.")
     exp = [r for r in every if r["kind"] == "experiment"]
     if exp:
         st.markdown("#### Experiments (tested: still losing)")
