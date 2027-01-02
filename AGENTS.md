@@ -51,8 +51,8 @@ cd stock-research
 
 | Area | Logic (no Streamlit) | UI |
 |---|---|---|
-| Entry, home search | `app.py` (`main()` holds `st.navigation`; pages call `page_home()`, which tests run directly), `door_lookup.py` (Door 1's mentor card lines), `door_grow.py` + `grow_view.py` (Door 3, display only; shares `tested.today_scores` with Door 1), `door_trade.py` + `trade_view.py` (Door 2; `config.PRACTICE_RR`=3 applies only to new intraday practice plans, every test and backtest keeps 2R) | `app.py`, `card_view.py`, `product_views.py`, `report_view.py` |
-| Dialogs (sidebar) | — | `sidebar_tools.py` (every `@st.dialog`: holdings, swing, practice, IPOs, find investments) |
+| Entry, home search | `app.py` (`main()` starts the background loops, then `st.navigation` over 4 pages; pages call `page_home()`, which tests run directly), `door_lookup.py` (Door 1's mentor card lines), `door_grow.py` + `grow_view.py` (Door 3, display only; shares `tested.today_scores` with Door 1), `door_trade.py` + `trade_view.py` (Door 2; `config.PRACTICE_RR`=3 applies only to new intraday practice plans, every test and backtest keeps 2R) | `app.py`, `card_view.py`, `product_views.py`, `report_view.py` |
+| Dialogs and tools | — | `sidebar_tools.py` (every `@st.dialog` and inline tool), shown on the More page (`more_view.py`); the Look up sidebar keeps History, Settings, My holdings |
 | Prices | `market_data.py` (download, `_glitches`, `ADJUSTMENTS`, `_clean`, `load_prices(_many)`) | — |
 | Fundamentals, valuation | `fundamentals.py`, `valuation.py`, `annual_results.py`, `checklists.py` | `report.py` → `report_view.py` |
 | NSE access | `nse_gateway.py` (NSE requests go through it; other sites such as Google News, mfapi and bond pages use `urllib` directly in their own modules), `nse_data.py`, `news.py` | — |

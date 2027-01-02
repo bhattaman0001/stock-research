@@ -68,7 +68,8 @@ def test_a_scheme_amount_respects_its_limit_and_the_lock_in_cap():
 def test_fund_and_scheme_screens_open_with_the_verdict(monkeypatch):
     from streamlit.testing.v1 import AppTest
     from stock_research import assistant, market_data, products
-    monkeypatch.setattr(allocation, "profile", lambda: PROFILE)
+    # the money split is stated here: the sidebar's My money tool used to add it to this dict as a side effect (Plan 23)
+    monkeypatch.setattr(allocation, "profile", lambda: PROFILE | {"split": dict(allocation.DEFAULT_SPLIT)})
     monkeypatch.setattr(allocation, "holdings_now", lambda: [])
     monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
     monkeypatch.setattr(market_data, "search_listed", lambda q: [])

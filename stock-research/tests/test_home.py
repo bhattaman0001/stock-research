@@ -414,21 +414,19 @@ def test_home_shows_three_door_cards_until_something_is_looked_up(app, monkeypat
     text = md(app)
     for title in ("Look up a share", "Find a trade", "Grow long-term"):
         assert title in text, title
-    assert {"door_trade", "door_grow"} <= {b.key for b in app.button}
+    assert not {"door_trade", "door_grow"} & {b.key for b in app.button}        # no pages registered: cards only, no fallback
     monkeypatch.setattr(market_data, "search_listed", lambda q: [{"symbol": "ABC", "name": "Abc Ltd", "kind": "stock", "exchange": "NSE", "quote_type": "EQUITY"}])
     app.selectbox(key="inv_type").set_value("share"); app.chat_input(key="chat_input").set_value("abc").run()
-    assert "door_trade" not in {b.key for b in app.button}                 # the doors step aside once there is an answer
+    assert "Grow long-term" not in md(app)                                  # the doors step aside once there is an answer
 
 
-def test_find_a_trade_door_opens_practice_and_grow_opens_swing(monkeypatch):
-    opened = []
-    monkeypatch.setattr(assistant, "chat_models", lambda: ["gemma4:12b"])
-    monkeypatch.setattr(home, "_practice_dialog", lambda: opened.append("practice"))
-    monkeypatch.setattr(home, "_swing_dialog", lambda: opened.append("swing"))
-    at = AppTest.from_string(SCRIPT, default_timeout=30).run()
-    at.button(key="door_trade").click().run()
-    at.button(key="door_grow").click().run()
-    assert opened == ["practice", "swing"]
+def test_door_cards_link_to_their_pages(monkeypatch):
+    import streamlit as st
+    linked = []
+    monkeypatch.setattr(st, "page_link", lambda page, **k: linked.append(page))
+    monkeypatch.setattr(st, "session_state", {"_pages": {"trade": "TRADE-PAGE", "grow": "GROW-PAGE"}})
+    home.door_cards()
+    assert linked == ["TRADE-PAGE", "GROW-PAGE"]
 
 
 def test_main_uses_navigation_with_the_look_up_page(monkeypatch):
@@ -456,4 +454,28 @@ def test_main_has_look_up_and_find_a_trade_pages(monkeypatch):
     monkeypatch.setattr(st, "Page", lambda fn, **k: {"fn": fn} | k)
     monkeypatch.setattr(st, "navigation", lambda pages, **k: got.update(pages=pages) or Nav())
     home.main()
-    assert [p["title"] for p in got["pages"]] == ["Look up a share", "Find a trade", "Grow long-term"]
+    assert [p["title"] for p in got["pages"]][:3] == ["Look up a share", "Find a trade", "Grow long-term"]
+
+
+def test_main_has_four_pages_and_starts_the_background_loops(monkeypatch):
+    import streamlit as st
+    from stock_research import practice, reading, storage
+    got, started = {}, []
+
+    class Nav:
+        def run(self):
+            got["ran_after"] = list(started)
+    monkeypatch.setattr(st, "set_page_config", lambda **k: None)
+    monkeypatch.setattr(st, "Page", lambda fn, **k: {"fn": fn} | k)
+    monkeypatch.setattr(st, "navigation", lambda pages, **k: got.update(pages=pages) or Nav())
+    monkeypatch.setattr(storage, "enable_wal", lambda: started.append("wal"))
+    monkeypatch.setattr(reading, "ensure_auto", lambda: started.append("reading"))
+    monkeypatch.setattr(practice, "ensure_checker", lambda: started.append("checker"))
+    home.main()
+    assert [p["title"] for p in got["pages"]] == ["Look up a share", "Find a trade", "Grow long-term", "More"]
+    assert set(got["ran_after"]) == {"wal", "reading", "checker"}          # started before any page runs
+
+
+def test_look_up_sidebar_keeps_only_history_settings_and_holdings(app):
+    keys = {b.key for b in app.sidebar.button}
+    assert "open_holdings" in keys and not keys & {"open_discover", "open_ipos", "open_swing", "open_practice"}

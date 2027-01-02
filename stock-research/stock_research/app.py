@@ -708,29 +708,8 @@ def _history_sidebar(rows: list[dict]) -> None:
         if rows and head[1].button("Clear", icon=":material/delete_sweep:", key="clear_history",
                                                                               help="Delete every saved query and answer"):
             _confirm_clear()
-        c = st.columns(2)
-        if c[0].button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
-            _holdings_dialog()
-        if c[1].button("Find investments", icon=":material/travel_explore:", key="open_discover", width="stretch",
-                       help="Every investment type in one window: Nifty shares, A to AAA bonds, mutual funds, ETFs, REITs and InvITs, "
-                            "and government schemes") or st.session_state.pop("reopen_discover", False):
-            _discover_dialog()
-        _reading_tool()
-        _my_money()
-        if st.button("IPOs: apply or skip?", icon=":material/rocket_launch:", key="open_ipos", width="stretch") \
-                or st.session_state.pop("reopen_ipos", False):
-            _ipo_dialog()
-        if st.button("Swing setups and paper trading", icon=":material/swap_vert:", key="open_swing", width="stretch",
-                     help="Today's famous swing setups among Nifty 500 leaders with the full trade plan, each strategy's 10-year record, "
-                          "and paper trades settled after each close") \
-                or st.session_state.pop("reopen_swing", False):
-            _swing_dialog()
-        if st.button("Practice: plan a trade", icon=":material/event_available:", key="open_practice", width="stretch",
-                     help="Each morning: 3 intraday and 3 swing shares with every strategy's plan, paper-traded by the app, scored "
-                          "over 20-30 days") or st.session_state.pop("reopen_practice", False):
-            _practice_dialog()
-        _track_record()
-        _my_journal()
+        if st.button("My holdings", icon=":material/account_balance_wallet:", key="open_holdings", width="stretch"):
+            _holdings_dialog()                          # every other tool lives on the More page
         if not rows:
             st.caption("Nothing saved yet.")
         seen, shown = set(), []
@@ -871,12 +850,8 @@ section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[
 
 DOORS = (("Look up a share", ":material/search:", "Any share: the long-term verdict, financials and technicals, with the "
            "mentor to explain. Type it in the box below.", None),
-         ("Find a trade", ":material/swap_vert:", "One intraday or swing share with its full plan, on paper.", "reopen_practice"),
-         ("Grow long-term", ":material/trending_up:", "Momentum picks to hold, and the next swap date.", "reopen_swing"))
-
-
-def _door(flag: str) -> None:
-    st.session_state[flag] = True                       # the sidebar opens that screen in this same run
+         ("Find a trade", ":material/swap_vert:", "One intraday or swing share with its full plan, on paper.", "trade"),
+         ("Grow long-term", ":material/trending_up:", "Momentum picks to hold, and the next swap date.", "grow"))
 
 
 def door_cards() -> None:
@@ -885,13 +860,9 @@ def door_cards() -> None:
         with col, st.container(border=True, height="stretch"):
             st.markdown(f"**{title}**")
             st.caption(says)
-            if flag:
-                page = (st.session_state.get("_pages") or {}).get("trade" if flag == "reopen_practice" else "grow")
-                if page is not None:                     # its own page exists: go there
-                    st.page_link(page, label="Open", icon=icon, width="stretch")
-                else:                                    # until then (or when page_home runs alone): today's screen
-                    st.button("Open", icon=icon, key="door_trade" if flag == "reopen_practice" else "door_grow",
-                              on_click=_door, args=(flag,), width="stretch")
+            page = (st.session_state.get("_pages") or {}).get(flag) if flag else None
+            if page is not None:                         # its own page: go there (no link when page_home runs alone)
+                st.page_link(page, label="Open", icon=icon, width="stretch")
 
 
 def page_home() -> None:
@@ -942,10 +913,14 @@ def page_home() -> None:
 def main() -> None:
     """The app's start: page settings, then the pages. Navigation lives only here, so tests can run page_home() on its own."""
     st.set_page_config(layout="wide", page_title="Stock helper", page_icon=":material/candlestick_chart:")
-    from stock_research import grow_view, trade_view
+    from stock_research import grow_view, more_view, reading, storage, trade_view
+    storage.enable_wal()                                # whichever page opens first, the background work starts
+    reading.ensure_auto()
+    practice.ensure_checker()
     pages = {"lookup": st.Page(page_home, title="Look up a share", icon=":material/search:", default=True),
              "trade": st.Page(trade_view.page_trade, title="Find a trade", icon=":material/swap_vert:"),
-             "grow": st.Page(grow_view.page_grow, title="Grow long-term", icon=":material/trending_up:")}
+             "grow": st.Page(grow_view.page_grow, title="Grow long-term", icon=":material/trending_up:"),
+             "more": st.Page(more_view.page_more, title="More", icon=":material/more_horiz:")}
     st.session_state["_pages"] = pages                  # the home doors switch to these pages
     st.navigation(list(pages.values()), position="top").run()
 

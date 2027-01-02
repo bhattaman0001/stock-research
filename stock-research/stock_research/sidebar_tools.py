@@ -562,7 +562,7 @@ def horizon_label(h: str) -> str:
 def _my_money() -> None:
     """Your investable money and tax slab, set once: every verdict then says how much to put in."""
     from stock_research import allocation
-    prof = allocation.profile()
+    prof = dict(allocation.profile())                   # a copy: this form never changes the profile it was given
     prof["split"] = prof.get("split") or dict(allocation.DEFAULT_SPLIT)
     label = f"My money · {portfolio.indian(prof['investable'])}" if prof["investable"] else "My money · not set"
     with st.expander(label, icon=":material/savings:"):
