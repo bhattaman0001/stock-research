@@ -46,6 +46,16 @@ def connect(*schemas: str) -> sqlite3.Connection:
     return conn
 
 
+def enable_wal() -> None:
+    """Both databases in WAL mode: readers no longer wait for a writer, so the checker, the reading loop and the jobs can
+    write while pages read. The mode is stored in the file, so once is enough; every later connection uses it. Back up a
+    database with its -wal and -shm files, or with sqlite's .backup, never by copying the .db file alone."""
+    config.DATA_DIR.mkdir(exist_ok=True)
+    for path in (config.RESEARCH_DB, config.DB_PATH):
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+
+
 def make_id(*parts: str) -> str:
     return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
 

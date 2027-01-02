@@ -867,7 +867,8 @@ section[data-testid="stSidebar"] [data-testid="stSidebarResizeHandle"], section[
 
 
 def page_home() -> None:
-    from stock_research import reading
+    from stock_research import reading, storage
+    storage.enable_wal()                                # once per file; readers stop waiting for the background writers
     reading.ensure_auto()                               # new filings and news read in the background every 3 minutes
     practice.ensure_checker()                           # practice plans moved every 10 s in market hours
     st.session_state["_sig_n"] = 0
