@@ -47,6 +47,7 @@ def no_live_prices(monkeypatch):
 def isolated_vectors(tmp_path, monkeypatch):
     """Tests use their own vector store, never data/vectors."""
     monkeypatch.setattr(config, "VECTOR_DIR", tmp_path / "vectors")
+    monkeypatch.setattr(config, "IMPORTS_DIR", tmp_path / "imports")           # nor the real downloaded history
 
 
 @pytest.fixture(autouse=True)

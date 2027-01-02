@@ -57,6 +57,7 @@ PLANNER_MAX = 20_000                                    # Grow long-term: the wh
 DP_FEE = 15.0                                           # ₹ per share name per sell day (depository charge), for small-plan costs
 PRACTICE_RR = 3.0                                       # new intraday practice plans aim for 1:3 (Door 2); every test and backtest keeps 2R
 BARS_DB = DATA_DIR / "bars.db"                          # years of 5-minute history from outside repos (Plan 19)
+IMPORTS_DIR = DATA_DIR / "imports"                      # downloaded history files, kept so nothing is fetched twice
 FILINGS_DIR = DATA_DIR / "filings"                     # drop PDFs in data/filings/<SYMBOL>/
 VECTOR_DIR = DATA_DIR / "vectors"                       # LanceDB: the embedded vector database for retrieval (free, a folder of files)
 # Official documents fetched per share for retrieval: NSE filings (results, investor presentations, concall transcripts, annual report).

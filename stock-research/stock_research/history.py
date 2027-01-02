@@ -5,7 +5,10 @@ wins. Personal research only: the data is never committed or shared, nothing fro
 orders (Plan 19)."""
 
 import json
+import re
 import sqlite3
+import urllib.parse
+import urllib.request
 import zlib
 from contextlib import closing
 from datetime import date
@@ -29,9 +32,17 @@ def _connect() -> sqlite3.Connection:
 
 def save(symbol: str, day: date, source: str, bars: pd.DataFrame) -> None:
     """One day's 5-minute bars, compressed, in the same JSON layout intraday.load_5m reads."""
-    text = bars.to_json(orient="split", date_format="iso")
+    save_many(symbol, source, {day: bars})
+
+
+def save_many(symbol: str, source: str, days: dict, replace: bool = True) -> int:
+    """Many days in one transaction; with replace=False a day already held (from another source) is kept."""
+    verb = "INSERT OR REPLACE" if replace else "INSERT OR IGNORE"
+    rows = [(symbol, d.isoformat(), source, zlib.compress(b.to_json(orient="split", date_format="iso").encode()))
+            for d, b in sorted(days.items())]
     with closing(_connect()) as conn, conn:
-        conn.execute("INSERT OR REPLACE INTO bars VALUES (?, ?, ?, ?)", (symbol, day.isoformat(), source, zlib.compress(text.encode())))
+        conn.executemany(f"{verb} INTO bars VALUES (?, ?, ?, ?)", rows)
+    return len(rows)
 
 
 def rows(symbol: str) -> list[tuple[str, str]]:
@@ -147,3 +158,167 @@ def align(symbol: str, days: dict, daily: pd.DataFrame) -> tuple[dict, list, lis
     flush()
     left.sort(key=lambda x: x["day"])
     return kept, left, stretches
+
+
+# ---- listing, the approved download, and the import
+
+REPOS = {"nifty": "technovusin/nifty50-historical-data", "shares": "aeron7/nifty-banknifty-intraday-data"}
+INDEX = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "INDIAVIX": "^INDIAVIX"}   # aeron7's index files, in the app's names
+_FUTURES = re.compile(r"_F\d+$")
+
+
+def _get_json(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "stock-research"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def _tree(repo: str) -> dict:
+    """The repo's whole file tree; when GitHub cuts it short, each top folder's tree is fetched on its own."""
+    base = f"https://api.github.com/repos/{repo}/git/trees"
+    top = _get_json(f"{base}/main?recursive=1")
+    if not top.get("truncated"):
+        return top
+    out = []
+    for e in _get_json(f"{base}/main")["tree"]:
+        if e["type"] == "tree":
+            sub = _get_json(f"{base}/{e['sha']}?recursive=1")
+            out += [x | {"path": f"{e['path']}/{x['path']}"} for x in sub["tree"]]
+        else:
+            out.append(e)
+    return {"tree": out, "truncated": False}
+
+
+def _wanted() -> tuple[set, dict]:
+    """Every symbol that was ever a Nifty 200 member, in today's names, and the old-to-current name map."""
+    from stock_research import members, scanner
+    ren = members.renames()
+    syms = set(members.changes()["symbol"])
+    try:
+        syms |= {m["symbol"] for m in scanner.members("nifty200")}
+    except Exception:
+        pass
+    return {ren.get(x, x) for x in syms} | syms, ren
+
+
+def listing(source: str, tree=None, wanted: set | None = None, ren: dict | None = None) -> list[dict]:
+    """The files to download, with sizes: technovusin's 1-minute CSVs; aeron7's share and index .txt files of wanted symbols
+    (futures, commodities, currencies and option dumps are skipped), each with the app's current symbol."""
+    entries = (tree or (lambda: _tree(REPOS[source])))()["tree"]
+    blobs = [e for e in entries if e.get("type") == "blob"]
+    if source == "nifty":
+        return sorted(({"path": e["path"], "size": e.get("size", 0), "symbol": "^NSEI"} for e in blobs
+                       if e["path"].startswith("1min/") and e["path"].endswith(".csv")), key=lambda f: f["path"])
+    if wanted is None or ren is None:
+        w, r = _wanted()
+        wanted, ren = wanted if wanted is not None else w, ren if ren is not None else r
+    out = []
+    for e in blobs:
+        path = e["path"]
+        if not path.endswith(".txt") or path.startswith("Upto_2011"):
+            continue
+        name = path.rsplit("/", 1)[-1][:-4]
+        if _FUTURES.search(name):
+            continue
+        sym = INDEX.get(name) or ren.get(name, name)
+        if name in INDEX or sym in wanted:
+            out.append({"path": path, "size": e.get("size", 0), "symbol": sym})
+    return sorted(out, key=lambda f: f["path"])
+
+
+def _raw(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "stock-research"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
+def download(source: str, files: list[dict], get=None) -> dict:
+    """Each listed file into data/imports/<source>/, 6 at a time; a file already there is kept, a failure is counted."""
+    from concurrent.futures import ThreadPoolExecutor
+    get = get or _raw
+    root = config.IMPORTS_DIR / source
+
+    def one(f):
+        dest = root / f["path"]
+        if dest.exists():
+            return "kept"
+        try:
+            data = get(f"https://raw.githubusercontent.com/{REPOS[source]}/main/{urllib.parse.quote(f['path'])}")
+        except Exception:
+            return "failed"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        return "downloaded"
+    with ThreadPoolExecutor(6) as ex:
+        got = list(ex.map(one, files))
+    return {k: got.count(k) for k in ("downloaded", "kept", "failed")}
+
+
+def import_source(source: str, files: list[dict]) -> dict:
+    """Read the downloaded files, one symbol at a time: minutes, 5-minute bars, checked against our daily prices, saved.
+    The Nifty from technovusin replaces other Nifty days; aeron7's index days only fill days not held yet."""
+    from datetime import datetime
+    from stock_research import market_data
+    parse = parse_nifty if source == "nifty" else parse_aeron
+    by_sym: dict[str, list] = {}
+    for f in files:
+        by_sym.setdefault(f["symbol"], []).append(config.IMPORTS_DIR / source / f["path"])
+    kept_total, left_out, splits, days_all, n_syms = 0, {}, [], [], 0
+    for sym, paths in sorted(by_sym.items()):
+        parts = [parse(p.read_text(errors="ignore")) for p in paths if p.exists()]
+        parts = [x for x in parts if x is not None and not x.empty]
+        if not parts:
+            continue
+        days = to_5m(_minutes(pd.concat(parts)))
+        daily = market_data.load_prices(sym)
+        if daily is None or daily.empty:
+            try:
+                market_data.update_prices(sym)
+                daily = market_data.load_prices(sym)
+            except Exception:
+                daily = pd.DataFrame()
+        kept, left, stretches = align(sym, days, daily)
+        for x in left:
+            left_out[x["reason"]] = left_out.get(x["reason"], 0) + 1
+        splits += stretches
+        if kept:
+            n_syms += 1
+            kept_total += save_many(sym, source, kept, replace=(source == "nifty" or sym not in INDEX.values()))
+            days_all += list(kept)
+    report = {"source": source, "at": datetime.now().isoformat(timespec="seconds"), "symbols": n_syms,
+              "days_kept": kept_total, "left_out": left_out, "splits": splits,
+              "period": [min(days_all).isoformat(), max(days_all).isoformat()] if days_all else None}
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT INTO history_runs VALUES (?, ?, ?)", (report["at"], source, json.dumps(report)))
+    return report
+
+
+def runs() -> list[dict]:
+    """Every import report, newest first."""
+    if not config.BARS_DB.exists():
+        return []
+    with closing(_connect()) as conn:
+        return [json.loads(r[0]) for r in conn.execute("SELECT report FROM history_runs ORDER BY at DESC")]
+
+
+def main(argv: list[str]) -> None:
+    """python -m stock_research.history list|download|import nifty|shares. `list` saves the file list and prints its size;
+    `download` needs that list and --yes, the user's approval of it; `import` reads what was downloaded."""
+    cmd, source = argv[0], argv[1]
+    saved = config.IMPORTS_DIR / f"{source}-listing.json"
+    if cmd == "list":
+        files = listing(source)
+        config.IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        saved.write_text(json.dumps(files))
+        print(f"{source}: {len(files)} files, {sum(f['size'] for f in files) / 1e6:.1f} MB, "
+              f"{len({f['symbol'] for f in files})} symbols, from github.com/{REPOS[source]}")
+        return
+    if not saved.exists() or (cmd == "download" and "--yes" not in argv):
+        raise PermissionError("run `list` first, show the user the size, and pass --yes only after their approval")
+    files = json.loads(saved.read_text())
+    print(download(source, files) if cmd == "download" else import_source(source, files))
+
+
+if __name__ == "__main__":
+    import sys
+    main(sys.argv[1:])

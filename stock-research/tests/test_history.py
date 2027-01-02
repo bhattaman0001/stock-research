@@ -125,3 +125,54 @@ def test_a_day_without_a_daily_price_is_left_out():
     days, daily = _days(3)
     kept, left, _ = history.align("X", days, daily.iloc[:2])
     assert len(kept) == 2 and left[0]["reason"] == "no_daily"
+
+
+# ---- Task 3: listing, approved download, import
+
+def _tree(paths):
+    return {"tree": [{"path": p, "type": "blob", "size": 100} for p in paths], "truncated": False}
+
+
+SHARE_PATHS = ["2017/APR/NIFTY50_APR2017/NIFTY50_APR2017/INFY.txt", "2017/APR/NIFTY50_APR2017/NIFTY50_APR2017/INFY_F1.txt",
+               "2017/CRUDEOIL_F1/CRUDEOIL_F1.txt", "2021/MAR/01MAR/01MAR/INFY.txt", "2021/MAR/01MAR/01MAR/TATAGLOBAL.txt",
+               "2021/MAR/01MAR/01MAR/NOTWANTED.txt", "2021/MAR/01MAR/01MAR/NIFTY.txt", "README.md"]
+
+
+def test_listing_keeps_wanted_share_files_in_both_folder_shapes_and_skips_futures():
+    got = history.listing("shares", tree=lambda: _tree(SHARE_PATHS), wanted={"INFY", "TATACONSUM"},
+                          ren={"TATAGLOBAL": "TATACONSUM"})
+    assert [(f["path"], f["symbol"]) for f in got] == [
+        ("2017/APR/NIFTY50_APR2017/NIFTY50_APR2017/INFY.txt", "INFY"), ("2021/MAR/01MAR/01MAR/INFY.txt", "INFY"),
+        ("2021/MAR/01MAR/01MAR/NIFTY.txt", "^NSEI"), ("2021/MAR/01MAR/01MAR/TATAGLOBAL.txt", "TATACONSUM")]
+
+
+def test_listing_the_nifty_keeps_only_1_minute_files():
+    got = history.listing("nifty", tree=lambda: _tree(["1min/2017/NIFTY50_1min_2017.csv", "15sec/2026/x.csv", "README.md"]))
+    assert [f["path"] for f in got] == ["1min/2017/NIFTY50_1min_2017.csv"]
+
+
+def test_download_skips_files_already_there_and_counts_a_failure_without_stopping(tmp_path):
+    files = [{"path": "a/INFY.txt", "size": 3, "symbol": "INFY"}, {"path": "b/TCS.txt", "size": 3, "symbol": "TCS"}]
+    (config.IMPORTS_DIR / "shares" / "a").mkdir(parents=True)
+    (config.IMPORTS_DIR / "shares" / "a" / "INFY.txt").write_text("old")
+    def get(url):
+        raise ConnectionError("no")
+    assert history.download("shares", files, get=get) == {"downloaded": 0, "kept": 1, "failed": 1}
+
+
+def test_download_needs_the_listing_and_a_yes():
+    with pytest.raises(PermissionError):
+        history.main(["download", "shares"])
+
+
+def test_import_saves_kept_days_under_current_names_and_writes_a_report(monkeypatch):
+    from stock_research import market_data
+    root = config.IMPORTS_DIR / "shares" / "2021/MAR/01MAR/01MAR"
+    root.mkdir(parents=True)
+    (root / "TATAGLOBAL.txt").write_text(_aeron(sym="TATAGLOBAL", n=375))
+    files = [{"path": "2021/MAR/01MAR/01MAR/TATAGLOBAL.txt", "size": 1, "symbol": "TATACONSUM"}]
+    daily = pd.DataFrame({"close": [100 + 374 + 0.2]}, index=pd.to_datetime(["2021-03-01"]))
+    monkeypatch.setattr(market_data, "load_prices", lambda s: daily if s == "TATACONSUM" else pd.DataFrame())
+    rep = history.import_source("shares", files)
+    assert history.symbols() == ["TATACONSUM"] and rep["symbols"] == 1 and rep["days_kept"] == 1
+    assert rep["left_out"] == {} and history.runs()[0]["source"] == "shares"
