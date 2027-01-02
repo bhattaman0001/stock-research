@@ -245,16 +245,50 @@ def listing(source: str, tree=None, wanted: set | None = None, ren: dict | None 
     return sorted(out, key=lambda f: f["path"])
 
 
-def _raw(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "stock-research"})
-    with urllib.request.urlopen(req, timeout=120, context=config.SSL_CONTEXT) as r:
-        return r.read()
+WORKERS = 16                     # parallel downloads: many small files are limited by round trips, not bandwidth
 
 
-def download(source: str, files: list[dict], get=None) -> dict:
-    """Each listed file into data/imports/<source>/, 6 at a time; a file already there is kept, a failure is counted."""
+class _Raw:
+    """GET for raw.githubusercontent.com that keeps one connection open per worker thread: a new HTTPS handshake per file
+    cost most of each file's time. A dropped connection is reopened once; a reply other than 200 raises."""
+
+    def __init__(self):
+        import threading
+        self._local = threading.local()
+
+    def _conn(self, host: str, fresh: bool = False):
+        import http.client
+        c = getattr(self._local, "conn", None)
+        if fresh or c is None:
+            if c is not None:
+                c.close()
+            c = self._local.conn = http.client.HTTPSConnection(host, timeout=120, context=config.SSL_CONTEXT)
+        return c
+
+    def __call__(self, url: str) -> bytes:
+        import http.client
+        u = urllib.parse.urlsplit(url)
+        for attempt in (0, 1):
+            c = self._conn(u.netloc, fresh=attempt == 1)
+            try:
+                c.request("GET", u.path, headers={"User-Agent": "stock-research", "Connection": "keep-alive"})
+                r = c.getresponse()
+                body = r.read()                          # read it all, so the connection can carry the next file
+            except (http.client.HTTPException, OSError):
+                if attempt == 1:
+                    raise
+                continue
+            if r.status != 200:
+                raise OSError(f"HTTP {r.status} for {u.path}")
+            return body
+        raise OSError(f"could not fetch {u.path}")
+
+
+def download(source: str, files: list[dict], get=None, workers: int = WORKERS) -> dict:
+    """Each listed file into data/imports/<source>/, `workers` at a time over kept-open connections; a file already there
+    is kept, a failure is counted."""
     from concurrent.futures import ThreadPoolExecutor
-    get = get or _raw
+    get = get or _Raw()
     root = config.IMPORTS_DIR / source
 
     def one(f):
@@ -266,9 +300,11 @@ def download(source: str, files: list[dict], get=None) -> dict:
         except Exception:
             return "failed"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        part = dest.with_name(dest.name + ".part")       # written whole, then renamed: a stopped download leaves no half file
+        part.write_bytes(data)
+        part.replace(dest)
         return "downloaded"
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(workers) as ex:
         got = list(ex.map(one, files))
     return {k: got.count(k) for k in ("downloaded", "kept", "failed")}
 

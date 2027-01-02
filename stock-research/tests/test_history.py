@@ -202,3 +202,76 @@ def test_a_month_held_both_as_a_bundle_and_as_day_folders_uses_only_the_day_fold
     paths = ["2021/MAR/B/B/INFY.txt", "2021/MAR/01MAR/01MAR/INFY.txt", "2019/JAN/B/B/INFY.txt"]
     got = history.listing("shares", tree=lambda: _tree(paths), wanted={"INFY"}, ren={})
     assert [f["path"] for f in got] == ["2019/JAN/B/B/INFY.txt", "2021/MAR/01MAR/01MAR/INFY.txt"]
+
+
+# ---- faster downloads: one kept-open connection per worker, 16 workers
+
+def test_one_connection_is_reused_for_many_files(monkeypatch):
+    import http.client
+    made = []
+
+    class Resp:
+        status = 200
+        def read(self):
+            return b"data"
+
+    class Conn:
+        def __init__(self, host, timeout=None, context=None):
+            made.append(host)
+        def request(self, method, path, headers=None):
+            self.path = path
+        def getresponse(self):
+            return Resp()
+        def close(self):
+            pass
+    monkeypatch.setattr(http.client, "HTTPSConnection", Conn)
+    get = history._Raw()
+    for p in ("a/1.txt", "a/2.txt", "a/3.txt"):
+        assert get(f"https://raw.githubusercontent.com/{history.REPOS['shares']}/main/{p}") == b"data"
+    assert made == ["raw.githubusercontent.com"]                  # one handshake, three files
+
+
+def test_a_failed_reply_raises_and_a_broken_connection_is_replaced(monkeypatch):
+    import http.client
+    made = []
+
+    class Resp:
+        def __init__(self, status): self.status = status
+        def read(self): return b""
+
+    class Conn:
+        def __init__(self, host, timeout=None, context=None):
+            made.append(1)
+            self.n = len(made)
+        def request(self, method, path, headers=None):
+            if self.n == 1:
+                raise ConnectionResetError("dropped")
+        def getresponse(self):
+            return Resp(404)
+        def close(self):
+            pass
+    monkeypatch.setattr(http.client, "HTTPSConnection", Conn)
+    get = history._Raw()
+    with pytest.raises(OSError):
+        get("https://raw.githubusercontent.com/x/main/a.txt")      # a dropped connection is reopened once, then the 404 raises
+    assert len(made) == 2
+
+
+def test_download_runs_16_workers_by_default(monkeypatch):
+    seen = {}
+    import concurrent.futures as cf
+    real = cf.ThreadPoolExecutor
+    monkeypatch.setattr(cf, "ThreadPoolExecutor", lambda n: seen.setdefault("n", n) and real(n))
+    history.download("shares", [{"path": "a/X.txt", "size": 1, "symbol": "X"}], get=lambda u: b"x")
+    assert seen["n"] == history.WORKERS == 16
+
+
+def test_a_file_appears_only_when_complete():
+    files = [{"path": "a/X.txt", "size": 1, "symbol": "X"}]
+    def get(url):
+        raise ConnectionError("dropped mid-way")
+    history.download("shares", files, get=get)
+    root = config.IMPORTS_DIR / "shares" / "a"
+    assert not (root / "X.txt").exists() and not list(root.glob("*.part")) if root.exists() else True
+    history.download("shares", files, get=lambda u: b"full")
+    assert (root / "X.txt").read_bytes() == b"full" and not list(root.glob("*.part"))
