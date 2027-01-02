@@ -276,3 +276,38 @@ def test_a_current_member_without_prices_still_counts_as_a_member(monkeypatch):
     monkeypatch.setattr(scanner, "members", lambda key: [{"symbol": s} for s in list(fr) + ["NOPRICE"]])
     out = tested.run_test(fr, fr["S1"]["close"], pit_frames=fr, official={})
     assert all(c["members"] == c["priced"] + 1 for c in out["momentum_pit"]["coverage"])
+
+
+# ---- Door 1: today's momentum rank of one share (Plan 20)
+
+def _rank_frames():
+    return {"UP": _trend(0.002, 0.01, seed=1), "FLAT": _trend(0.0, 0.01, seed=2), "DOWN": _trend(-0.001, 0.01, seed=3),
+            "NEW": _trend(0.001, 0.01, seed=4).iloc[-100:]}
+
+
+def test_momentum_rank_places_the_strongest_share_first():
+    tested._RANKS.clear()
+    r = tested.momentum_rank("UP", frames=_rank_frames())
+    assert r["status"] == "ranked" and r["rank"] == 1 and r["of"] == 3 and r["in_top"]
+
+
+def test_momentum_rank_for_a_share_not_in_the_frames_is_not_listed():
+    tested._RANKS.clear()
+    r = tested.momentum_rank("ZZZ", frames=_rank_frames())
+    assert r["status"] == "not_listed" and r["rank"] is None
+
+
+def test_momentum_rank_short_history():
+    tested._RANKS.clear()
+    assert tested.momentum_rank("NEW", frames=_rank_frames())["status"] == "short_history"
+
+
+def test_momentum_rank_scores_once_per_date(monkeypatch):
+    tested._RANKS.clear()
+    calls = []
+    real = tested.momentum_scores
+    monkeypatch.setattr(tested, "momentum_scores", lambda f, a: calls.append(1) or real(f, a))
+    frames = _rank_frames()
+    tested.momentum_rank("UP", frames=frames)
+    tested.momentum_rank("DOWN", frames=frames)
+    assert len(calls) == 1

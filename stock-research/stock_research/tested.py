@@ -212,6 +212,33 @@ def _rsi2_passed(rec: dict) -> bool:
                for p in rec["periods"].values())
 
 
+_RANKS: dict = {}                # score Series per (asof, shares scored): a lookup never rescores the same day twice
+
+
+def momentum_rank(symbol: str, frames: dict | None = None, asof=None) -> dict:
+    """Where one share stands in today's momentum scores (Door 1): scored across the Nifty 200's saved prices (no download),
+    using closes up to the newest day. Display only: never touches the paper momentum book."""
+    if frames is None:
+        from stock_research import market_data, scanner
+        frames = market_data.load_prices_many(m["symbol"] for m in scanner.members("nifty200"))
+    frames = {s: (d if isinstance(d.index, pd.DatetimeIndex) else d.set_axis(pd.to_datetime(d.index))) for s, d in frames.items()
+              if d is not None and not d.empty}
+    if asof is None:
+        newest = max((d.index.max() for d in frames.values()), default=pd.Timestamp.today().normalize())
+        asof = newest + pd.Timedelta(days=1)
+    key = (pd.Timestamp(asof), tuple(sorted(frames)))
+    if key not in _RANKS:
+        _RANKS[key] = momentum_scores(frames, pd.Timestamp(asof))
+    scores = _RANKS[key]
+    out = {"rank": None, "of": len(scores), "in_top": False, "asof": pd.Timestamp(asof).date().isoformat()}
+    if symbol not in frames:
+        return out | {"status": "not_listed"}
+    if symbol not in scores.index:
+        return out | {"status": "short_history"}
+    rank = list(scores.index).index(symbol) + 1
+    return out | {"status": "ranked", "rank": rank, "in_top": rank <= MOM_TOP}
+
+
 def _load_universe() -> tuple[dict, pd.Series]:
     from concurrent.futures import ThreadPoolExecutor
     from stock_research import market_data, scanner
